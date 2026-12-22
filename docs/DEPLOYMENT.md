@@ -26,7 +26,7 @@ Vercel is built by the Next.js team and needs no configuration for this project.
 
 From then on:
 
-- Every push to `main` triggers a **production** deployment.
+- Every push to `master` triggers a **production** deployment.
 - Every other branch or pull request gets its own **preview** URL, so you can test changes before merging.
 
 Or use the one-click button, which clones the repo and prompts for the key:
