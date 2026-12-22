@@ -1,0 +1,12 @@
+node_modules
+.next
+.git
+.github
+.vercel
+.env*
+!.env.example
+*.md
+Dockerfile
+.dockerignore
+npm-debug.log*
+docs

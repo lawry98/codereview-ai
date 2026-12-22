@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import Anthropic from '@anthropic-ai/sdk';
 import { anthropic, DEFAULT_GENERATION_CONFIG } from '@/lib/anthropic';
 import { generateCodeReviewPrompt } from '@/prompts/codeReview';
 import { checkRateLimit, incrementRateLimit, getClientIdentifier } from '@/lib/rate-limit';
-import { SUPPORTED_LANGUAGES, AnalysisResponse } from '@/types';
+import { SUPPORTED_LANGUAGES, MAX_CODE_LENGTH, AnalysisResponse } from '@/types';
 
-const MAX_CODE_LENGTH = 10000;
+// Reviews with extended thinking can take a while; give the function room to finish.
+export const maxDuration = 60;
 
 /**
  * POST /api/analyze
@@ -12,11 +14,9 @@ const MAX_CODE_LENGTH = 10000;
  */
 export async function POST(request: NextRequest) {
   try {
-    // Parse request body
     const body = await request.json();
     const { code, language } = body;
 
-    // Validation
     if (!code || typeof code !== 'string') {
       return NextResponse.json(
         { error: 'Code is required and must be a string' },
@@ -51,19 +51,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Rate limiting
     const clientId = getClientIdentifier(request.headers);
-    // TODO: Check if user is authenticated (Phase 3)
-    const isAuthenticated = false;
-
-    const rateLimit = checkRateLimit(clientId, isAuthenticated);
+    const rateLimit = checkRateLimit(clientId);
 
     if (!rateLimit.allowed) {
       return NextResponse.json(
         {
-          error: isAuthenticated
-            ? 'Daily limit reached. You can analyze up to 20 code samples per day.'
-            : 'Daily limit reached. Sign in to get 20 analyses per day, or try again tomorrow.',
+          error: `Daily limit reached (${rateLimit.limit} reviews per day). Please try again tomorrow.`,
           limit: rateLimit.limit,
           remaining: 0,
         },
@@ -71,7 +65,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Check API key
     if (!process.env.ANTHROPIC_API_KEY) {
       console.error('ANTHROPIC_API_KEY is not set');
       return NextResponse.json(
@@ -80,10 +73,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Generate prompt
     const prompt = generateCodeReviewPrompt(code, language);
 
-    // Call Claude API
     let response;
     try {
       response = await anthropic.messages.create({
@@ -95,18 +86,18 @@ export async function POST(request: NextRequest) {
           },
         ],
       });
-    } catch (error: any) {
+    } catch (error) {
       console.error('Anthropic API error:', error);
+      const status = error instanceof Anthropic.APIError ? error.status : undefined;
 
-      // Handle specific API errors
-      if (error.status === 401) {
+      if (status === 401) {
         return NextResponse.json(
           { error: 'API authentication failed. Please contact support.' },
           { status: 500 }
         );
       }
 
-      if (error.status === 429) {
+      if (status === 429 || status === 529) {
         return NextResponse.json(
           { error: 'AI service is currently busy. Please try again in a moment.' },
           { status: 503 }
@@ -125,24 +116,20 @@ export async function POST(request: NextRequest) {
       throw new Error('Unexpected response type from Claude');
     }
 
-    let analysisText = content.text;
+    const analysisText = content.text;
 
-    // Parse JSON response
     let analysis: AnalysisResponse;
     try {
-      // Try to clean up markdown fences if present
+      // Strip markdown fences if the model added them anyway
       const cleanedJson = analysisText
         .replace(/```json\n?/g, '')
         .replace(/```\n?/g, '')
         .trim();
 
       analysis = JSON.parse(cleanedJson);
-    } catch (parseError) {
-      console.error('Failed to parse Claude response:', analysisText);
-
-      // Retry once with a simpler approach
+    } catch {
+      // Fall back to extracting the outermost JSON object from the text
       try {
-        // Try to extract JSON from the response
         const jsonMatch = analysisText.match(/\{[\s\S]*\}/);
         if (jsonMatch) {
           analysis = JSON.parse(jsonMatch[0]);
@@ -150,7 +137,7 @@ export async function POST(request: NextRequest) {
           throw new Error('No JSON found in response');
         }
       } catch (retryError) {
-        console.error('Retry parse failed:', retryError);
+        console.error('Failed to parse Claude response:', retryError, analysisText);
         return NextResponse.json(
           { error: 'Failed to parse AI response. Please try again.' },
           { status: 500 }
@@ -158,7 +145,6 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Validate response structure
     if (
       !analysis ||
       typeof analysis.overallScore !== 'number' ||
@@ -172,10 +158,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Increment rate limit counter (only after successful analysis)
+    // Only count successful analyses against the daily limit
     incrementRateLimit(clientId);
 
-    // Return analysis with rate limit info
     return NextResponse.json(
       {
         ...analysis,

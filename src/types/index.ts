@@ -20,37 +20,23 @@ export interface AnalysisResponse {
   improvedCode: string | null;
 }
 
-// Database types
-export interface Review {
-  id: string;
-  user_id: string | null;
-  code: string;
-  language: string;
-  analysis: AnalysisResponse;
-  overall_score: number;
-  is_public: boolean;
-  created_at: string;
-}
-
-// API request/response types
+// API types
 export interface AnalyzeRequest {
   code: string;
-  language: string;
+  language: SupportedLanguage;
 }
 
-export interface AnalyzeResponse extends AnalysisResponse {}
-
-export interface SaveReviewRequest {
-  code: string;
-  language: string;
-  analysis: AnalysisResponse;
-  overallScore: number;
+export interface RateLimitInfo {
+  remaining: number;
+  limit: number;
 }
 
-export interface SaveReviewResponse {
-  id: string;
-  created_at: string;
+export interface AnalyzeResponse extends AnalysisResponse {
+  rateLimit: RateLimitInfo;
 }
+
+/** Maximum number of characters accepted for a single review. */
+export const MAX_CODE_LENGTH = 10_000;
 
 // UI types
 export type SupportedLanguage =
@@ -87,13 +73,3 @@ export const SUPPORTED_LANGUAGES: LanguageOption[] = [
   { value: 'swift', label: 'Swift', prismLang: 'swift' },
   { value: 'kotlin', label: 'Kotlin', prismLang: 'kotlin' },
 ];
-
-// Auth types
-export interface User {
-  id: string;
-  email?: string;
-  user_metadata?: {
-    avatar_url?: string;
-    full_name?: string;
-  };
-}
