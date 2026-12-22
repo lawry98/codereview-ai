@@ -1,6 +1,10 @@
 /**
- * Simple in-memory rate limiter for API requests
- * Tracks usage by IP address (unauthenticated) or user ID (authenticated)
+ * Simple in-memory, per-IP daily rate limiter.
+ *
+ * State lives in the server process, so on serverless platforms (e.g. Vercel)
+ * each warm instance keeps its own counters and they reset on cold starts.
+ * That is good enough to deter casual abuse; for a hard guarantee, swap the
+ * Map for a shared store such as Upstash Redis (available in the Vercel Marketplace).
  */
 
 interface RateLimitEntry {
@@ -8,12 +12,11 @@ interface RateLimitEntry {
   date: string; // Date string for daily reset (YYYY-MM-DD)
 }
 
-// In-memory store (fine for single-instance deployments like Vercel)
 const rateLimitStore = new Map<string, RateLimitEntry>();
+let lastPrunedDate = '';
 
-// Rate limits
-const UNAUTHENTICATED_LIMIT = 3; // analyses per day
-const AUTHENTICATED_LIMIT = 20; // analyses per day
+const DEFAULT_DAILY_LIMIT = 3;
+const DAILY_LIMIT = Number(process.env.RATE_LIMIT_PER_DAY) || DEFAULT_DAILY_LIMIT;
 
 /**
  * Get today's date string (YYYY-MM-DD)
@@ -23,16 +26,15 @@ function getTodayString(): string {
 }
 
 /**
- * Check if a request should be rate limited
- * @param identifier - IP address or user ID
- * @param isAuthenticated - Whether the user is authenticated
- * @returns Object with allowed status and remaining count
+ * Check whether a client may make another request today.
+ * @param identifier - Client identifier (usually the IP address)
  */
-export function checkRateLimit(
-  identifier: string,
-  isAuthenticated: boolean = false
-): { allowed: boolean; remaining: number; limit: number } {
-  const limit = isAuthenticated ? AUTHENTICATED_LIMIT : UNAUTHENTICATED_LIMIT;
+export function checkRateLimit(identifier: string): {
+  allowed: boolean;
+  remaining: number;
+  limit: number;
+} {
+  const limit = DAILY_LIMIT;
   const today = getTodayString();
 
   // Get or initialize entry
@@ -40,6 +42,7 @@ export function checkRateLimit(
 
   // Reset if it's a new day
   if (!entry || entry.date !== today) {
+    pruneStaleEntries(today);
     rateLimitStore.set(identifier, { count: 0, date: today });
     return { allowed: true, remaining: limit - 1, limit };
   }
@@ -54,7 +57,7 @@ export function checkRateLimit(
 
 /**
  * Increment the rate limit counter
- * @param identifier - IP address or user ID
+ * @param identifier - Client identifier (usually the IP address)
  */
 export function incrementRateLimit(identifier: string): void {
   const today = getTodayString();
@@ -95,11 +98,11 @@ export function getClientIdentifier(headers: Headers): string {
 }
 
 /**
- * Clean up old entries (optional, for memory management)
- * Call this periodically if needed
+ * Drop entries from previous days so the store doesn't grow without bound.
  */
-export function cleanupOldEntries(): void {
-  const today = getTodayString();
+function pruneStaleEntries(today: string): void {
+  if (lastPrunedDate === today) return;
+  lastPrunedDate = today;
   for (const [key, entry] of rateLimitStore.entries()) {
     if (entry.date !== today) {
       rateLimitStore.delete(key);

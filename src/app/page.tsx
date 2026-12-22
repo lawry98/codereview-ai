@@ -1,15 +1,14 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { SupportedLanguage, AnalysisResponse } from '@/types';
+import { SupportedLanguage, AnalysisResponse, MAX_CODE_LENGTH, SUPPORTED_LANGUAGES } from '@/types';
 import LanguageSelector from '@/components/LanguageSelector';
 import AnalyzeButton from '@/components/AnalyzeButton';
 import AnalysisResults from '@/components/AnalysisResults';
 import LoadingState from '@/components/LoadingState';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { AlertCircle, Info } from 'lucide-react';
-import Link from 'next/link';
+import { AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -25,20 +24,27 @@ export default function Home() {
   const [loading, setLoading] = useState(false);
   const [analysis, setAnalysis] = useState<AnalysisResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+
+  const languageLabel = SUPPORTED_LANGUAGES.find((l) => l.value === language)?.label ?? language;
+
+  useEffect(() => {
+    if (analysis) {
+      resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [analysis]);
 
   const handleAnalyze = async () => {
-    // Validation
     if (code.trim().length === 0) {
       toast.error('Please enter some code to analyze');
       return;
     }
 
-    if (code.length > 10000) {
-      toast.error('Code must be 10,000 characters or less');
+    if (code.length > MAX_CODE_LENGTH) {
+      toast.error(`Code must be ${MAX_CODE_LENGTH.toLocaleString()} characters or less`);
       return;
     }
 
-    // Reset state
     setError(null);
     setAnalysis(null);
     setLoading(true);
@@ -55,29 +61,23 @@ export default function Home() {
       const data = await response.json();
 
       if (!response.ok) {
-        // Handle rate limit
         if (response.status === 429) {
           setError(data.error);
           toast.error('Rate limit reached');
           return;
         }
 
-        // Handle other errors
         setError(data.error || 'Failed to analyze code');
         toast.error(data.error || 'Something went wrong');
         return;
       }
 
-      // Success
       setAnalysis(data);
       toast.success('Analysis complete!');
 
-      // Show rate limit info
-      if (data.rateLimit) {
-        const { remaining, limit } = data.rateLimit;
-        if (remaining <= 2) {
-          toast.info(`${remaining} analysis${remaining !== 1 ? 'es' : ''} remaining today`);
-        }
+      const remaining = data.rateLimit?.remaining;
+      if (typeof remaining === 'number' && remaining <= 2) {
+        toast.info(`${remaining} ${remaining === 1 ? 'analysis' : 'analyses'} remaining today`);
       }
     } catch (err) {
       console.error('Analysis error:', err);
@@ -89,7 +89,7 @@ export default function Home() {
   };
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="bg-background">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         {/* Hero Section */}
         <div className="text-center mb-12">
@@ -97,23 +97,13 @@ export default function Home() {
             CodeReview AI
           </h1>
           <p className="text-xl text-muted-foreground max-w-2xl mx-auto">
-            Get instant AI-powered feedback on your code
+            Paste your code and get instant, structured feedback on bugs, security,
+            performance, and best practices
           </p>
         </div>
 
         {/* Main Content */}
         <div className="max-w-5xl mx-auto space-y-8">
-          {/* Auth Banner */}
-          <Alert className="bg-card border-border">
-            <Info className="h-4 w-4" />
-            <AlertDescription>
-              <Link href="/auth/login" className="text-primary hover:underline font-medium">
-                Sign in
-              </Link>{' '}
-              to save your reviews and get 20 analyses per day (vs 3 for guests)
-            </AlertDescription>
-          </Alert>
-
           {/* Editor Section */}
           <div className="space-y-4">
             <div className="flex items-center justify-between">
@@ -125,13 +115,13 @@ export default function Home() {
               value={code}
               onChange={setCode}
               language={language}
-              placeholder={`// Paste your ${language} code here...\n// The AI will analyze it for bugs, security issues, performance, and more!`}
+              placeholder={`// Paste your ${languageLabel} code here...\n// The AI will analyze it for bugs, security issues, performance, and more!`}
             />
 
             <div className="flex justify-center">
               <AnalyzeButton
                 onClick={handleAnalyze}
-                disabled={code.trim().length === 0 || code.length > 10000}
+                disabled={code.trim().length === 0 || code.length > MAX_CODE_LENGTH}
                 loading={loading}
               />
             </div>
@@ -149,7 +139,11 @@ export default function Home() {
           {loading && <LoadingState />}
 
           {/* Results */}
-          {!loading && analysis && <AnalysisResults analysis={analysis} />}
+          {!loading && analysis && (
+            <div ref={resultsRef} className="scroll-mt-24">
+              <AnalysisResults analysis={analysis} />
+            </div>
+          )}
         </div>
       </div>
     </div>

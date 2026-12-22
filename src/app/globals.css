@@ -127,10 +127,12 @@
 
 @layer utilities {
   /* Code editor styles */
-  .code-editor {
-    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-    font-size: 14px;
-    line-height: 1.5;
+  .code-editor-textarea {
+    caret-color: #ffffff;
+  }
+
+  .code-editor-textarea::placeholder {
+    color: #6b7280;
   }
 
   /* Custom scrollbar for dark mode */
