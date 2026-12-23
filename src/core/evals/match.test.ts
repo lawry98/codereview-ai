@@ -9,6 +9,7 @@ import {
   aggregateResults,
   nearestRankPercentile,
   scoreCase,
+  scoreVerification,
   toEvalFinding,
   type CaseScore,
   type ScoredBug,
@@ -26,6 +27,7 @@ import {
   evalResultsId,
   type EvalCaseResult,
   type EvalExpectedBug,
+  type EvalMode,
   type EvalResults,
 } from "./schema";
 
@@ -680,45 +682,144 @@ describe("aggregateResults", () => {
       errorCase([expectedBug("b1", "security", "critical")]),
       skippedCase([expectedBug("b1", "performance", "warning")]),
     ];
-    const createdAt = "2026-12-20T10:00:00.000Z";
-    const configId = evalConfigId("single-agent", "mock", "mock-agent");
-    const price = getModelPrice("mock", "mock-agent");
-    expect(price).toBeDefined();
-    if (!price) return;
-    const results: EvalResults = {
-      v: EVAL_RESULTS_VERSION,
-      id: evalResultsId(createdAt, configId),
-      createdAt,
-      finishedAt: "2026-12-20T10:01:00.000Z",
-      simulated: true,
-      subset: true,
-      commit: null,
-      config: {
-        id: configId,
-        mode: "single-agent",
-        provider: "mock",
-        model: "mock-agent",
-        limits: { ...DEFAULT_AGENT_LIMITS },
-        budgetUsd: 10,
-      },
-      price: { ...price },
-      suite: {
-        caseCount: 4,
-        demoCount: 0,
-        evalCount: 4,
-        cleanCount: 1,
-        bugCount: 4,
-        byLanguage: { typescript: 4 },
-        byCategory: { bug: 2, security: 1, performance: 1, best_practice: 0, refactoring: 0 },
-        digest: "cd".repeat(32),
-      },
-      matching: { version: MATCHING_RULE_VERSION, lineTolerance: LINE_TOLERANCE },
-      complete: false,
-      stoppedReason: "budget",
-      ...aggregateResults(cases, { costUsd: 0 }),
-      cases,
-    };
-    const parsed = EvalResultsSchema.safeParse(results);
+    const parsed = EvalResultsSchema.safeParse(resultsFile(cases, "single-agent"));
+    expect(parsed.success ? [] : parsed.error.issues).toEqual([]);
+  });
+});
+
+/** A Mock subset results file (stopped by the budget) around `cases`, aggregated by `aggregateResults` in `mode`. */
+function resultsFile(cases: EvalCaseResult[], mode: EvalMode): EvalResults {
+  const createdAt = "2026-12-20T10:00:00.000Z";
+  const configId = evalConfigId(mode, "mock", "mock-agent");
+  const price = getModelPrice("mock", "mock-agent");
+  if (!price) throw new Error("no mock price");
+  return {
+    v: EVAL_RESULTS_VERSION,
+    id: evalResultsId(createdAt, configId),
+    createdAt,
+    finishedAt: "2026-12-20T10:01:00.000Z",
+    simulated: true,
+    subset: true,
+    commit: null,
+    config: {
+      id: configId,
+      mode,
+      provider: "mock",
+      model: "mock-agent",
+      limits: { ...DEFAULT_AGENT_LIMITS },
+      budgetUsd: 10,
+    },
+    price: { ...price },
+    suite: {
+      caseCount: 4,
+      demoCount: 0,
+      evalCount: 4,
+      cleanCount: 1,
+      bugCount: 4,
+      byLanguage: { typescript: 4 },
+      byCategory: { bug: 2, security: 1, performance: 1, best_practice: 0, refactoring: 0 },
+      digest: "cd".repeat(32),
+    },
+    matching: { version: MATCHING_RULE_VERSION, lineTolerance: LINE_TOLERANCE },
+    complete: false,
+    stoppedReason: "budget",
+    ...aggregateResults(cases, { costUsd: 0, mode }),
+    cases,
+  };
+}
+
+// --- verification (multi-agent) -----------------------------------------------------------------------------------
+
+describe("scoreVerification", () => {
+  it("scores the merged set before the verifier with the same rule and keeps the counts", () => {
+    // The merged set: a hit on b1, a finding in the neutral zone, two false positives (b2 missed).
+    const merged = [
+      finding("f1", JWT_FILE, 25, "security"),
+      finding("f3", JWT_FILE, 6, "security"),
+      finding("f4", A, 1, "bug"),
+      finding("f5", B, 50, "performance"),
+    ];
+    expect(scoreVerification({ reported: 5, merged: 1, dropped: 2, beforeVerifier: merged }, JWT_KEY)).toEqual({
+      reported: 5,
+      merged: 1,
+      dropped: 2,
+      before: { tp: 1, fp: 2, fn: 1, neutral: 1 },
+    });
+  });
+
+  it("counts every planted bug as missed when nothing was reported", () => {
+    expect(scoreVerification({ reported: 0, merged: 0, dropped: 0, beforeVerifier: [] }, JWT_KEY)).toEqual({
+      reported: 0,
+      merged: 0,
+      dropped: 0,
+      before: { tp: 0, fp: 0, fn: 2, neutral: 0 },
+    });
+  });
+
+  it("matches one-to-one before the verifier too (a second finding on a bug is a false positive)", () => {
+    const merged = [finding("f1", A, 21, "bug"), finding("f2", A, 20, "bug")];
+    expect(scoreVerification({ reported: 2, merged: 0, dropped: 1, beforeVerifier: merged }, ONE_BUG).before).toEqual(
+      { tp: 1, fp: 1, fn: 0, neutral: 0 },
+    );
+  });
+});
+
+describe("aggregateResults verification totals", () => {
+  /**
+   * After the verifier: tp 1, fp 1, fn 2 (precision 0.5). Before it: tp 1, fp 5, fn 2 (precision 1/6): the verifier
+   * dropped two false positives in each done case; the error case misses its bug either way.
+   */
+  function multiAgentCases(): EvalCaseResult[] {
+    return [
+      countedCase(1, 0, 1, {
+        verification: { reported: 4, merged: 1, dropped: 2, before: { tp: 1, fp: 2, fn: 1, neutral: 0 } },
+      }),
+      countedCase(0, 1, 0, {
+        verification: { reported: 3, merged: 0, dropped: 2, before: { tp: 0, fp: 3, fn: 0, neutral: 0 } },
+      }),
+      errorCase([expectedBug("b1", "security", "critical")]),
+      skippedCase([expectedBug("b1", "performance", "warning")]),
+    ];
+  }
+
+  it("adds none for single-agent runs (the default)", () => {
+    for (const options of [{ costUsd: 0 }, { costUsd: 0, mode: "single-agent" as const }]) {
+      const { totals } = aggregateResults([countedCase(1, 1, 1)], options);
+      expect(Object.keys(totals)).not.toContain("verification");
+    }
+  });
+
+  it("sums the counts and gives the rates before the verifier over the same cases as the headline rates", () => {
+    const { totals } = aggregateResults(multiAgentCases(), { costUsd: 0, mode: "multi-agent" });
+    expect([totals.tp, totals.fp, totals.fn]).toEqual([1, 1, 2]);
+    expect([totals.precision, totals.recall, totals.f1]).toEqual([0.5, 0.3333, 0.4]);
+    expect(totals.verification).toEqual({
+      reported: 7,
+      merged: 1,
+      dropped: 4,
+      precisionBefore: 0.1667,
+      recallBefore: 0.3333,
+      f1Before: 0.2222,
+    });
+  });
+
+  it("gives zero counts and null rates when no case ran", () => {
+    const { totals } = aggregateResults([skippedCase([expectedBug("b1", "bug", "warning")])], {
+      costUsd: 0,
+      mode: "multi-agent",
+    });
+    expect(totals.verification).toEqual({
+      reported: 0,
+      merged: 0,
+      dropped: 0,
+      precisionBefore: null,
+      recallBefore: null,
+      f1Before: null,
+    });
+  });
+
+  it("produces verification totals a multi-agent results file accepts", () => {
+    const parsed = EvalResultsSchema.safeParse(resultsFile(multiAgentCases(), "multi-agent"));
     expect(parsed.success ? [] : parsed.error.issues).toEqual([]);
   });
 });

@@ -3,7 +3,7 @@ import type { z } from "zod";
 
 import { AGENT_LIMIT_NAMES, DEFAULT_AGENT_LIMITS, HARD_AGENT_LIMITS, type AgentLimits } from "../agent/types";
 import { formatIssues, InputError } from "../errors";
-import { RUN_STOP_REASONS } from "../events";
+import { REVIEW_MODES, RUN_STOP_REASONS } from "../events";
 import { getModelPrice, type ModelPrice } from "../llm/pricing";
 import type { ProviderId } from "../llm/types";
 import { FINDING_CATEGORIES, SEVERITIES } from "../review/schema";
@@ -286,6 +286,7 @@ function withTotals(results: EvalResults): EvalResults {
       },
       stepsMean: steps.length === 0 ? null : sum(steps, (s) => s) / steps.length,
       stopReasons,
+      ...(results.config.mode === "multi-agent" ? { verification: verificationTotals(ran) } : {}),
     },
     byCategory: Object.fromEntries(
       FINDING_CATEGORIES.map((category) => [category, group((bug) => bug.category === category)]),
@@ -293,6 +294,21 @@ function withTotals(results: EvalResults): EvalResults {
     bySeverity: Object.fromEntries(
       SEVERITIES.map((severity) => [severity, group((bug) => bug.severity === severity)]),
     ) as EvalResults["bySeverity"],
+  };
+}
+
+/** Test-only: multi-agent verification totals (before counts: a done case's `before`, an error case's own score). */
+function verificationTotals(ran: readonly EvalCaseResult[]): NonNullable<EvalResults["totals"]["verification"]> {
+  const tp = sum(ran, (c) => c.verification?.before.tp ?? c.tp);
+  const fp = sum(ran, (c) => c.verification?.before.fp ?? c.fp);
+  const fn = sum(ran, (c) => c.verification?.before.fn ?? c.fn);
+  return {
+    reported: sum(ran, (c) => c.verification?.reported ?? 0),
+    merged: sum(ran, (c) => c.verification?.merged ?? 0),
+    dropped: sum(ran, (c) => c.verification?.dropped ?? 0),
+    precisionBefore: tp + fp === 0 ? null : tp / (tp + fp),
+    recallBefore: tp + fn === 0 ? null : tp / (tp + fn),
+    f1Before: tp + fp === 0 || tp + fn === 0 ? null : (2 * tp) / (2 * tp + fp + fn),
   };
 }
 
@@ -345,6 +361,27 @@ function mockResults(): EvalResults {
   };
 }
 
+/**
+ * `realResults` as a multi-agent run: each done case says what the merge step and the verifier removed. Buggy case:
+ * 6 reported, 2 merged, 1 dropped (3 kept); before the verifier tp 1 / fp 2 / fn 1 / neutral 1. Clean case: 3 reported,
+ * 0 merged, 2 dropped (1 kept); before fp 3. The error case has none.
+ */
+function multiAgentResults(): EvalResults {
+  const results = realResults();
+  const configId = evalConfigId("multi-agent", "anthropic", "claude-opus-5-5");
+  const [buggy, clean, failed] = results.cases as [EvalCaseResult, EvalCaseResult, EvalCaseResult];
+  return withTotals({
+    ...results,
+    id: evalResultsId(CREATED_AT, configId),
+    config: { ...results.config, id: configId, mode: "multi-agent" },
+    cases: [
+      { ...buggy, verification: { reported: 6, merged: 2, dropped: 1, before: { tp: 1, fp: 2, fn: 1, neutral: 1 } } },
+      { ...clean, verification: { reported: 3, merged: 0, dropped: 2, before: { tp: 0, fp: 3, fn: 0, neutral: 0 } } },
+      failed,
+    ],
+  });
+}
+
 /** A run whose last case was skipped by the budget guard. */
 function partialResults(reason: "budget" | "aborted" = "budget"): EvalResults {
   const results = realResults();
@@ -386,7 +423,8 @@ describe("constants", () => {
     expect(EVAL_RESULTS_VERSION).toBe(1);
     expect(PUBLISHED_EVAL_INDEX_VERSION).toBe(1);
     expect(MAX_EVAL_RESULTS_BYTES).toBe(2 * 1024 * 1024);
-    expect(EVAL_MODES).toEqual(["single-agent"]);
+    expect(EVAL_MODES).toBe(REVIEW_MODES);
+    expect(EVAL_MODES).toEqual(["single-agent", "multi-agent"]);
     expect(MAX_EVAL_ISSUE_CHARS).toBe(300);
   });
 });
@@ -676,7 +714,7 @@ describe("EvalResultsSchema", () => {
       "suite.bugCount",
     ],
     ["a commit that is not a commit id", (r) => void (r.commit = "main"), "commit"],
-    ["an unknown mode", (r) => void ((r.config as { mode: string }).mode = "multi-agent"), "config.mode"],
+    ["an unknown mode", (r) => void ((r.config as { mode: string }).mode = "swarm"), "config.mode"],
     ["a non-positive budget", (r) => void (r.config.budgetUsd = 0), "config.budgetUsd"],
     ["invalid limits", (r) => void (r.config.limits.maxSteps = 0), "config.limits.maxSteps"],
     ["no cases", (r) => void (r.cases = []), "cases"],
@@ -748,6 +786,163 @@ describe("EvalResultsSchema", () => {
 
   it("rejects a run marked complete although it is a subset", () => {
     expectIssue({ ...subsetResults(), complete: true }, "complete");
+  });
+});
+
+describe("multi-agent verification", () => {
+  it("accepts a multi-agent run with verification on every done case and in the totals", () => {
+    const results = multiAgentResults();
+    expect(issuesOf(results)).toEqual([]);
+    expect(EvalResultsSchema.parse(results)).toEqual(results);
+    // After the verifier: tp 1 / fp 2 / fn 2. Before it: tp 1 / fp 5 / fn 2 (the error case's miss counts in both).
+    expect(results.totals).toMatchObject({ tp: 1, fp: 2, fn: 2 });
+    expect(results.totals.verification).toEqual({
+      reported: 9,
+      merged: 2,
+      dropped: 3,
+      precisionBefore: 1 / 6,
+      recallBefore: 1 / 3,
+      f1Before: 2 / 9,
+    });
+    expect(issuesOf(results, PublishedEvalResultsSchema)).toEqual([]);
+  });
+
+  it("accepts a multi-agent run in which no case ran (zero counts, null rates)", () => {
+    const results = withTotals({
+      ...multiAgentResults(),
+      subset: true,
+      complete: false,
+      stoppedReason: "budget",
+      cases: [skippedCase("budget")],
+    });
+    expect(issuesOf(results)).toEqual([]);
+    expect(results.totals.verification).toEqual({
+      reported: 0,
+      merged: 0,
+      dropped: 0,
+      precisionBefore: null,
+      recallBefore: null,
+      f1Before: null,
+    });
+  });
+
+  it("still parses results written before multi-agent mode (no verification anywhere, v 1)", () => {
+    // A v1 file as P3 wrote it: JSON round trip of a single-agent run, which has no verification key.
+    const v1 = JSON.parse(JSON.stringify(realResults())) as Record<string, unknown>;
+    expect(JSON.stringify(v1)).not.toContain('"verification"');
+    expect(v1.v).toBe(1);
+    expect(issuesOf(v1)).toEqual([]);
+    expect(issuesOf(v1, PublishedEvalResultsSchema)).toEqual([]);
+    expect(Object.keys(EvalResultsSchema.parse(v1).totals)).not.toContain("verification");
+  });
+
+  it("keeps verification out of a parsed single-agent run", () => {
+    const parsed = EvalResultsSchema.parse(realResults());
+    expect(JSON.stringify(parsed)).not.toContain('"verification"');
+  });
+
+  const multiAgentMutations: Mutation[] = [
+    ["no verification totals", (r) => void delete r.totals.verification, "totals.verification"],
+    ["a done case without verification", (r) => void delete r.cases[0].verification, "cases.0.verification"],
+    [
+      "verification on an error case",
+      (r) => {
+        r.cases[2].verification = { reported: 0, merged: 0, dropped: 0, before: { tp: 0, fp: 0, fn: 1, neutral: 0 } };
+      },
+      "cases.2.verification",
+    ],
+    [
+      "reported that does not add up with the kept findings, merged and dropped",
+      (r) => {
+        r.cases[0].verification!.reported = 7;
+      },
+      "cases.0.verification.reported",
+    ],
+    [
+      "before that does not score every merged finding",
+      (r) => {
+        r.cases[0].verification!.before.fp = 3;
+      },
+      "cases.0.verification.before",
+    ],
+    [
+      "before that does not count every planted bug",
+      (r) => {
+        r.cases[0].verification!.before.fn = 0;
+      },
+      "cases.0.verification.before",
+    ],
+    [
+      "an unknown key in a case's verification",
+      (r) => void ((r.cases[0].verification as unknown as Record<string, unknown>).kept = 3),
+      "cases.0.verification",
+    ],
+    ["a negative merged count", (r) => void (r.cases[1].verification!.merged = -1), "cases.1.verification.merged"],
+    ["a wrong reported total", (r) => void (r.totals.verification!.reported = 8), "totals.verification.reported"],
+    ["a wrong merged total", (r) => void (r.totals.verification!.merged = 0), "totals.verification.merged"],
+    ["a wrong dropped total", (r) => void (r.totals.verification!.dropped = 1), "totals.verification.dropped"],
+    [
+      "a precisionBefore that does not follow from the counts",
+      (r) => void (r.totals.verification!.precisionBefore = 1 / 3),
+      "totals.verification.precisionBefore",
+    ],
+    [
+      "a null recallBefore although defined",
+      (r) => void (r.totals.verification!.recallBefore = null),
+      "totals.verification.recallBefore",
+    ],
+    [
+      "an f1Before that does not follow from the counts",
+      (r) => void (r.totals.verification!.f1Before = 0.4),
+      "totals.verification.f1Before",
+    ],
+    [
+      "an unknown key in the verification totals",
+      (r) => void ((r.totals.verification as unknown as Record<string, unknown>).neutralBefore = 1),
+      "totals.verification",
+    ],
+  ];
+
+  it.each(multiAgentMutations)("rejects a multi-agent run with %s", (_name, mutate, path) => {
+    expectIssue(mutated(multiAgentResults, mutate), path);
+  });
+
+  it("rejects verification in a skipped case of a multi-agent run", () => {
+    const results = withTotals({
+      ...multiAgentResults(),
+      complete: false,
+      stoppedReason: "budget",
+      cases: [
+        multiAgentResults().cases[0]!,
+        multiAgentResults().cases[1]!,
+        {
+          ...skippedCase("budget"),
+          verification: { reported: 0, merged: 0, dropped: 0, before: { tp: 0, fp: 0, fn: 0, neutral: 0 } },
+        },
+      ],
+    });
+    expectIssue(results, "cases.2.verification");
+  });
+
+  it("rejects verification in single-agent results, in a case or in the totals", () => {
+    const multi = multiAgentResults();
+    expectIssue(
+      mutated(realResults, (r) => void (r.cases[0].verification = structuredClone(multi.cases[0]!.verification))),
+      "cases.0.verification",
+    );
+    expectIssue(
+      mutated(realResults, (r) => void (r.totals.verification = structuredClone(multi.totals.verification))),
+      "totals.verification",
+    );
+  });
+
+  it("lets the published index hold one model's single-agent and multi-agent results side by side", () => {
+    const index: PublishedEvalIndex = {
+      v: PUBLISHED_EVAL_INDEX_VERSION,
+      suite: suite(),
+      results: [realResults(), multiAgentResults()] as PublishedEvalIndex["results"],
+    };
+    expect(issuesOf(index, PublishedEvalIndexSchema)).toEqual([]);
   });
 });
 

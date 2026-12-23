@@ -393,9 +393,9 @@ export {
   type PlantedBug,
 } from "./demo/schema";
 
-// Evals (P3): matching rules, results schemas, scoring, the budget guard, the suite runner and the published index.
-// The case loader (`evals/cases`), the results files (`evals/results-fs`) and `npm run eval` (`evals/cli`) are
-// Node-only (scripts and tests) and stay out of the barrel.
+// Evals (P3; multi-agent verification stats P4): matching rules, results schemas, scoring, the budget guard, the suite
+// runner and the published index. The case loader (`evals/cases`), the results files (`evals/results-fs`) and
+// `npm run eval` (`evals/cli`) are Node-only (scripts and tests) and stay out of the barrel.
 export {
   categoriesCompatible,
   COMPATIBLE_CATEGORY_PAIRS,
@@ -408,9 +408,11 @@ export {
   EVAL_MODES,
   EVAL_RESULTS_VERSION,
   EVAL_SKIP_REASONS,
+  EvalCaseVerificationSchema,
   evalConfigId,
   EvalResultsSchema,
   evalResultsId,
+  EvalVerificationTotalsSchema,
   MAX_EVAL_ISSUE_CHARS,
   parseEvalResults,
   PUBLISHED_EVAL_INDEX_VERSION,
@@ -420,6 +422,7 @@ export {
   type EvalCaseOrigin,
   type EvalCaseResult,
   type EvalCaseStatus,
+  type EvalCaseVerification,
   type EvalConfig,
   type EvalExpectedBug,
   type EvalFinding,
@@ -429,6 +432,7 @@ export {
   type EvalResults,
   type EvalSkipReason,
   type EvalTotals,
+  type EvalVerificationTotals,
   type PublishedEvalIndex,
   type PublishedEvalResults,
   type SuiteSummary,
@@ -436,10 +440,12 @@ export {
 export {
   aggregateResults,
   scoreCase,
+  scoreVerification,
   type AggregatedResults,
   type AggregateOptions,
   type CaseScore,
   type ScoringKey,
+  type VerificationCounts,
 } from "./evals/match";
 export {
   BUDGET_EXCEEDED_MESSAGE,
@@ -457,6 +463,7 @@ export {
   runEvalCase,
   runEvalSuite,
   type EvalCaseRun,
+  type EvalCaseVerificationRun,
   type RunEvalCaseOptions,
   type RunEvalSuiteOptions,
 } from "./evals/run";

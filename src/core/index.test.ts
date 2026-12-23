@@ -421,6 +421,46 @@ describe("core public API", () => {
     expect(core.EvalResultsSchema.safeParse(results).success).toBe(true);
   });
 
+  it("exposes the multi-agent eval verification stats (P4): schemas, scoring and a Mock multi-agent run", async () => {
+    expect(typeof core.scoreVerification).toBe("function");
+    expect(core.EVAL_MODES).toBe(core.REVIEW_MODES);
+
+    const slug = "js-jwt-decode";
+    const example = core.getDemoExample(slug) as core.DemoExample;
+    const bugs = example.answerKey.bugs.length;
+    const counts: core.VerificationCounts = { reported: 0, merged: 0, dropped: 0, beforeVerifier: [] };
+    const empty: core.EvalCaseVerification = core.scoreVerification(counts, example.answerKey);
+    expect(empty).toEqual({ reported: 0, merged: 0, dropped: 0, before: { tp: 0, fp: 0, fn: bugs, neutral: 0 } });
+    expect(core.EvalCaseVerificationSchema.parse(empty)).toEqual(empty);
+    expect(core.EvalCaseVerificationSchema.safeParse({ ...empty, extra: 1 }).success).toBe(false);
+
+    // One demo example as a simulated Mock multi-agent subset run (no sandbox): what merge and verifier changed.
+    const run: core.EvalCaseRun = await core.runEvalCase(
+      { id: slug, origin: "demo", example },
+      { provider: core.createMockProvider(), mode: "multi-agent" },
+    );
+    if (run.status !== "done") throw new Error("expected a done case");
+    const raw: core.EvalCaseVerificationRun | undefined = run.verification;
+    expect(raw?.reported).toBe(run.findings.length + (raw?.merged ?? 0) + (raw?.dropped ?? 0));
+
+    const results: core.EvalResults = await core.runEvalSuite({
+      cases: [{ id: slug, origin: "demo", example }],
+      suite: core.getPublishedEvals().suite,
+      provider: core.createMockProvider(),
+      price: core.getModelPrice("mock", core.MOCK_MODEL) as core.ModelPrice,
+      budgetUsd: core.DEFAULT_EVAL_BUDGET_USD,
+      mode: "multi-agent",
+      subset: true,
+    });
+    expect(core.parseEvalResults(results)).toEqual(results);
+    expect(results).toMatchObject({ simulated: true, subset: true, complete: false });
+    expect(results.config.id).toBe(core.evalConfigId("multi-agent", "mock", core.MOCK_MODEL));
+    expect(core.EvalCaseVerificationSchema.safeParse(results.cases[0].verification).success).toBe(true);
+    const totals: core.EvalVerificationTotals | undefined = results.totals.verification;
+    expect(core.EvalVerificationTotalsSchema.parse(totals)).toEqual(totals);
+    expect(totals?.reported).toBe(results.cases[0].verification?.reported);
+  });
+
   it("exposes the review modes, multi-agent review and sandbox proofs (P4) without the sandbox:check command", async () => {
     for (const name of [
       "parseReviewMode",

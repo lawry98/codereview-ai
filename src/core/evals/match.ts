@@ -11,6 +11,8 @@
  *
  * `aggregateResults` turns case results into the suite numbers of an `EvalResults` file (micro-averaged over the cases
  * that ran; skipped cases are excluded; undefined ratios are null), rounded so they satisfy `EvalResultsSchema`.
+ * `scoreVerification` scores a multi-agent case's merged set (before the verifier) with the same rule, and
+ * `aggregateResults` sums it into the multi-agent `verification` totals (DECISIONS P4-plan-15).
  *
  * Pure and SDK-free (no I/O, no clock), so the runner, tests and pages may all use it.
  */
@@ -22,11 +24,14 @@ import { categoriesCompatible, expandRange, LINE_TOLERANCE, rangesOverlap, type 
 import {
   MAX_EVAL_ISSUE_CHARS,
   type EvalCaseResult,
+  type EvalCaseVerification,
   type EvalExpectedBug,
   type EvalFinding,
   type EvalGroupRecall,
+  type EvalMode,
   type EvalResults,
   type EvalTotals,
+  type EvalVerificationTotals,
 } from "./schema";
 
 /** What scoring reads from a finding (a `FindingWithId`, or an `EvalFinding` when re-scoring a stored result). */
@@ -184,6 +189,32 @@ export function scoreCase(findings: readonly ScoredFinding[], answerKey: Scoring
   return { matches, missed, falsePositives, neutral, tp: matches.length, fp: falsePositives.length, fn: missed.length };
 }
 
+/** What a multi-agent review reports about its merge step and verifier (`runEvalCase` gives it). */
+export interface VerificationCounts {
+  /** Findings the specialists reported. */
+  reported: number;
+  /** Reported findings the merge step dropped as cross-agent duplicates. */
+  merged: number;
+  /** Merged findings the verifier dropped. */
+  dropped: number;
+  /** The merged set the verifier checked: the reported findings minus the duplicates, in report order. */
+  beforeVerifier: readonly ScoredFinding[];
+}
+
+/**
+ * A multi-agent case's `verification`: the counts, and `before` = `scoreCase` of the merged set (what the case would
+ * have scored without the verifier), as counts. Pure and deterministic.
+ */
+export function scoreVerification(counts: VerificationCounts, answerKey: ScoringKey): EvalCaseVerification {
+  const before = scoreCase(counts.beforeVerifier, answerKey);
+  return {
+    reported: counts.reported,
+    merged: counts.merged,
+    dropped: counts.dropped,
+    before: { tp: before.tp, fp: before.fp, fn: before.fn, neutral: before.neutral.length },
+  };
+}
+
 /** `text` cut to `max` UTF-16 code units, ending with "…" when cut; never splits a surrogate pair. */
 function clipText(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -238,6 +269,11 @@ function rate(numerator: number, denominator: number): number | null {
   return denominator === 0 ? null : round(numerator / denominator, 4);
 }
 
+/** F1 = 2tp / (2tp + fp + fn) to 4 decimals; null when precision or recall is undefined, 0 when tp = 0. */
+function f1(tp: number, fp: number, fn: number): number | null {
+  return tp + fp === 0 || tp + fn === 0 ? null : rate(2 * tp, 2 * tp + fp + fn);
+}
+
 function sum<T>(items: readonly T[], value: (item: T) => number): number {
   return items.reduce((total, item) => total + value(item), 0);
 }
@@ -246,9 +282,26 @@ function mean(values: readonly number[]): number | null {
   return values.length === 0 ? null : sum(values, (value) => value) / values.length;
 }
 
+/** Multi-agent `totals.verification` over the cases that ran (see `aggregateResults`). */
+function verificationTotals(ran: readonly EvalCaseResult[]): EvalVerificationTotals {
+  const tp = sum(ran, (result) => result.verification?.before.tp ?? result.tp);
+  const fp = sum(ran, (result) => result.verification?.before.fp ?? result.fp);
+  const fn = sum(ran, (result) => result.verification?.before.fn ?? result.fn);
+  return {
+    reported: sum(ran, (result) => result.verification?.reported ?? 0),
+    merged: sum(ran, (result) => result.verification?.merged ?? 0),
+    dropped: sum(ran, (result) => result.verification?.dropped ?? 0),
+    precisionBefore: rate(tp, tp + fp),
+    recallBefore: rate(tp, tp + fn),
+    f1Before: f1(tp, fp, fn),
+  };
+}
+
 export interface AggregateOptions {
   /** The suite's metered spend (the budget meter's total), which includes a case interrupted mid-review. */
   costUsd: number;
+  /** The run's mode (default `single-agent`): multi-agent totals add `verification`. */
+  mode?: EvalMode;
 }
 
 /** The suite-level numbers of an `EvalResults` file. */
@@ -269,6 +322,9 @@ export interface AggregatedResults {
  * - tokens are summed over the run cases; perReview = all their tokens (input, output, cache reads and writes) /
  *   casesRun.
  * - Rounding: USD 6 decimals, rates 4, milliseconds and tokens per review to integers, steps 2.
+ * - Multi-agent (`options.mode`) only: `totals.verification` sums the done cases' reported / merged / dropped and
+ *   gives precision, recall and F1 before the verifier over the same cases as the headline rates (a done case adds its
+ *   `verification.before`, an error case its own empty-review score), so before and after compare directly.
  */
 export function aggregateResults(cases: readonly EvalCaseResult[], options: AggregateOptions): AggregatedResults {
   const ran = cases.filter((result) => result.status !== "skipped");
@@ -308,7 +364,7 @@ export function aggregateResults(cases: readonly EvalCaseResult[], options: Aggr
     neutral: sum(ran, (result) => result.neutral.length),
     precision: rate(tp, tp + fp),
     recall: rate(tp, tp + fn),
-    f1: tp + fp === 0 || tp + fn === 0 ? null : rate(2 * tp, 2 * tp + fp + fn),
+    f1: f1(tp, fp, fn),
     clean: {
       cases: cleanRan.length,
       withFalsePositives: cleanRan.filter((result) => result.fp > 0).length,
@@ -327,6 +383,7 @@ export function aggregateResults(cases: readonly EvalCaseResult[], options: Aggr
     tokens: { ...tokens, perReview: ran.length === 0 ? null : Math.round(allTokens / ran.length) },
     stepsMean: stepsMean === null ? null : round(stepsMean, 2),
     stopReasons,
+    ...(options.mode === "multi-agent" ? { verification: verificationTotals(ran) } : {}),
   };
 
   // Planted bugs of the cases that ran, each with whether a finding matched it.

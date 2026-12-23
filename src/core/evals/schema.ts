@@ -10,6 +10,10 @@
  * Matches are not re-checked against the current matching rule: a result keeps the rule version it was scored under
  * (`matching`), and the page flags results from another rule or suite instead of rejecting them.
  *
+ * Multi-agent runs (P4, DECISIONS P4-plan-15) add `verification` to every done case and to the totals: what the merge
+ * step and the verifier removed, and the scores before the verifier. Both fields are optional and present exactly in
+ * multi-agent results, so single-agent results and every older file keep their shape and still parse (`v` stays 1).
+ *
  * SDK-free (zod and other SDK-free core modules only), so the `/evals` page may import it directly
  * (`@/core/evals/schema`).
  */
@@ -19,7 +23,7 @@ import type { AgentLimits } from "../agent/types";
 import { PROVIDER_IDS } from "../config";
 import { MAX_BUG_TITLE_LENGTH, MAX_DEMO_LANGUAGES, PLANTED_BUG_ID_PATTERN } from "../demo/schema";
 import { formatIssues, InputError } from "../errors";
-import { RUN_STOP_REASONS, TokenUsageSchema } from "../events";
+import { REVIEW_MODES, RUN_STOP_REASONS, TokenUsageSchema } from "../events";
 import { MAX_PRICE_MODEL_LENGTH, ModelPriceSchema } from "../llm/pricing";
 import type { ProviderId, TokenUsage } from "../llm/types";
 import { FINDING_CATEGORIES, LANGUAGE_IDS, SEVERITIES } from "../review/schema";
@@ -32,8 +36,8 @@ export const PUBLISHED_EVAL_INDEX_VERSION = 1;
 /** Largest results file, as written (UTF-8 JSON). */
 export const MAX_EVAL_RESULTS_BYTES = 2 * 1024 * 1024;
 
-/** How the reviewer under test is run. P4 adds `multi-agent`. */
-export const EVAL_MODES = ["single-agent"] as const;
+/** How the reviewer under test is run: the one mode vocabulary (`REVIEW_MODES`, DECISIONS P4-plan-01). */
+export const EVAL_MODES = REVIEW_MODES;
 export type EvalMode = (typeof EVAL_MODES)[number];
 
 /** Longest finding `issue` kept in a result (`toEvalFinding` cuts longer ones), in UTF-16 code units (zod's `max`). */
@@ -199,6 +203,21 @@ export type EvalFinding = z.infer<typeof EvalFindingSchema>;
 export const EvalMatchSchema = z.strictObject({ bugId: BugIdSchema, findingId: FindingIdSchema });
 export type EvalMatch = z.infer<typeof EvalMatchSchema>;
 
+/**
+ * What the merge step and the verifier changed in one done multi-agent case (`scoreVerification`). The specialists
+ * `reported` findings; `merged` of them were dropped as cross-agent duplicates and the verifier `dropped` more; the
+ * case's `findings` are the rest (kept), so `reported` = findings + merged + dropped. `before` scores the merged set
+ * (reported minus duplicates) with the same matching rule, so the verifier's effect on precision and recall is
+ * measured: tp + fp + neutral = reported - merged and tp + fn = the planted bugs.
+ */
+export const EvalCaseVerificationSchema = z.strictObject({
+  reported: Count,
+  merged: Count,
+  dropped: Count,
+  before: z.strictObject({ tp: Count, fp: Count, fn: Count, neutral: Count }),
+});
+export type EvalCaseVerification = z.infer<typeof EvalCaseVerificationSchema>;
+
 const EvalCaseResultObject = z.strictObject({
   id: CaseIdSchema,
   origin: z.enum(EVAL_CASE_ORIGINS),
@@ -239,6 +258,8 @@ const EvalCaseResultObject = z.strictObject({
   tp: Count,
   fp: Count,
   fn: Count,
+  /** Present exactly in done cases of multi-agent results (older and single-agent results have none). */
+  verification: EvalCaseVerificationSchema.optional(),
 });
 export type EvalCaseResult = z.infer<typeof EvalCaseResultObject>;
 
@@ -314,6 +335,28 @@ function checkCase(result: EvalCaseResult, ctx: Ctx): void {
   if (result.tp !== result.matches.length) issue(ctx, ["tp"], "tp must equal the number of matches");
   if (result.fp !== result.falsePositives.length) issue(ctx, ["fp"], "fp must equal the number of falsePositives");
   if (result.fn !== result.missed.length) issue(ctx, ["fn"], "fn must equal the number of missed bugs");
+
+  checkCaseVerification(result, ctx);
+}
+
+/** A case's `verification` (when present) must belong to a done case and add up with its findings and bugs. */
+function checkCaseVerification(result: EvalCaseResult, ctx: Ctx): void {
+  const { verification } = result;
+  if (verification === undefined) return;
+  if (result.status !== "done") {
+    issue(ctx, ["verification"], `A ${result.status} case has no verification`);
+    return;
+  }
+  const { reported, merged, dropped, before } = verification;
+  if (reported !== result.findings.length + merged + dropped) {
+    issue(ctx, ["verification", "reported"], "reported must equal the kept findings + merged + dropped");
+  }
+  if (before.tp + before.fp + before.neutral !== reported - merged) {
+    issue(ctx, ["verification", "before"], "before must score every merged finding (reported - merged) exactly once");
+  }
+  if (before.tp + before.fn !== result.expected.length) {
+    issue(ctx, ["verification", "before"], "before must count every planted bug as matched or missed exactly once");
+  }
 }
 
 /**
@@ -321,7 +364,8 @@ function checkCase(result: EvalCaseResult, ctx: Ctx): void {
  * for skipped, error and done cases; a done case has steps, latency, usage and model; error and skipped cases have no
  * findings, and a skipped case has no usage and is not scored. Ids are unique and every referenced id exists; in a case
  * that ran, every bug is in exactly one of matches / missed and every finding in exactly one of matches /
- * falsePositives / neutral; tp, fp and fn equal the list lengths.
+ * falsePositives / neutral; tp, fp and fn equal the list lengths. `verification` only in a done case, adding up with
+ * its findings and bugs (whether the run's mode needs it is checked by `EvalResultsSchema`).
  */
 export const EvalCaseResultSchema = EvalCaseResultObject.superRefine(checkCase);
 
@@ -330,6 +374,23 @@ export const EvalGroupRecallSchema = z
   .strictObject({ expected: Count, matched: Count, recall: Rate.nullable() })
   .refine((group) => group.matched <= group.expected, { error: "matched must be <= expected", path: ["matched"] });
 export type EvalGroupRecall = z.infer<typeof EvalGroupRecallSchema>;
+
+/**
+ * What the merge step and the verifier changed over a multi-agent run. Counts are sums of the done cases'
+ * `verification`; the rates before the verifier are micro-averaged over the same cases as `precision` / `recall` (the
+ * cases that ran: a done case counts its `verification.before`, an error case its own empty-review score, which the
+ * verifier never saw), so they compare directly. Null when undefined, as for the headline rates.
+ */
+export const EvalVerificationTotalsSchema = z.strictObject({
+  reported: Count,
+  merged: Count,
+  dropped: Count,
+  precisionBefore: Rate.nullable(),
+  recallBefore: Rate.nullable(),
+  /** Null when precisionBefore or recallBefore is; 0 when both are 0. */
+  f1Before: Rate.nullable(),
+});
+export type EvalVerificationTotals = z.infer<typeof EvalVerificationTotalsSchema>;
 
 /** Suite-level numbers. Counts are sums over the cases that ran (not skipped); derived numbers are rounded. */
 export const EvalTotalsSchema = z.strictObject({
@@ -364,6 +425,8 @@ export const EvalTotalsSchema = z.strictObject({
   stepsMean: z.number().finite().nonnegative().nullable(),
   /** Done cases per agent stop reason (a missing reason counts 0). */
   stopReasons: z.partialRecord(z.enum(RUN_STOP_REASONS), Count),
+  /** Present exactly in multi-agent results (older and single-agent results have none). */
+  verification: EvalVerificationTotalsSchema.optional(),
 });
 export type EvalTotals = z.infer<typeof EvalTotalsSchema>;
 
@@ -417,6 +480,15 @@ function checkRate(ctx: Ctx, path: PropertyKey[], actual: number | null, numerat
     if (actual !== null) issue(ctx, path, "must be null when undefined (0/0)");
   } else if (actual === null || Math.abs(actual - numerator / denominator) > RATE_TOLERANCE) {
     issue(ctx, path, `must equal ${numerator}/${denominator}`);
+  }
+}
+
+/** F1 = 2tp / (2tp + fp + fn): null when precision or recall is undefined. */
+function checkF1(ctx: Ctx, path: PropertyKey[], actual: number | null, tp: number, fp: number, fn: number): void {
+  if (tp + fp === 0 || tp + fn === 0) {
+    if (actual !== null) issue(ctx, path, "must be null when precision or recall is undefined");
+  } else {
+    checkRate(ctx, path, actual, 2 * tp, 2 * tp + fp + fn);
   }
 }
 
@@ -483,11 +555,25 @@ function checkTotals(results: EvalResults, ran: readonly EvalCaseResult[], ctx: 
   const { tp, fp, fn } = totals;
   checkRate(ctx, at("precision"), totals.precision, tp, tp + fp);
   checkRate(ctx, at("recall"), totals.recall, tp, tp + fn);
-  if (tp + fp === 0 || tp + fn === 0) {
-    if (totals.f1 !== null) issue(ctx, at("f1"), "must be null when precision or recall is undefined");
-  } else {
-    checkRate(ctx, at("f1"), totals.f1, 2 * tp, 2 * tp + fp + fn);
+  checkF1(ctx, at("f1"), totals.f1, tp, fp, fn);
+
+  if (totals.verification !== undefined) checkVerificationTotals(totals.verification, ran, ctx);
+}
+
+/** Verification totals: sums of the done cases' `verification`, rates before the verifier over the cases that ran. */
+function checkVerificationTotals(totals: EvalVerificationTotals, ran: readonly EvalCaseResult[], ctx: Ctx): void {
+  const at = (...path: PropertyKey[]) => ["totals", "verification", ...path];
+  for (const field of ["reported", "merged", "dropped"] as const) {
+    const expected = sum(ran, (r) => r.verification?.[field] ?? 0);
+    checkCount(ctx, at(field), totals[field], expected, `the sum of the cases' verification ${field}`);
   }
+
+  const tp = sum(ran, (r) => r.verification?.before.tp ?? r.tp);
+  const fp = sum(ran, (r) => r.verification?.before.fp ?? r.fp);
+  const fn = sum(ran, (r) => r.verification?.before.fn ?? r.fn);
+  checkRate(ctx, at("precisionBefore"), totals.precisionBefore, tp, tp + fp);
+  checkRate(ctx, at("recallBefore"), totals.recallBefore, tp, tp + fn);
+  checkF1(ctx, at("f1Before"), totals.f1Before, tp, fp, fn);
 }
 
 function checkGroups(results: EvalResults, ran: readonly EvalCaseResult[], ctx: Ctx): void {
@@ -522,6 +608,7 @@ function checkResults(results: EvalResults, ctx: Ctx): void {
   if (results.price.provider !== results.config.provider) {
     issue(ctx, ["price", "provider"], "price must be a row of the run's provider");
   }
+  checkVerificationPresence(results, ctx);
 
   const skipped = cases.filter((result) => result.status === "skipped");
   if (results.complete !== (skipped.length === 0 && !results.subset)) {
@@ -551,6 +638,26 @@ function checkResults(results: EvalResults, ctx: Ctx): void {
   const ran = cases.filter((result) => result.status !== "skipped");
   checkTotals(results, ran, ctx);
   checkGroups(results, ran, ctx);
+}
+
+/**
+ * `verification` is present exactly in multi-agent results: in the totals, and in every done case (`checkCase` rejects
+ * it in other cases). Single-agent and older results have none.
+ */
+function checkVerificationPresence(results: EvalResults, ctx: Ctx): void {
+  const multiAgent = results.config.mode === "multi-agent";
+  if (multiAgent && results.totals.verification === undefined) {
+    issue(ctx, ["totals", "verification"], "Multi-agent results must have verification totals");
+  } else if (!multiAgent && results.totals.verification !== undefined) {
+    issue(ctx, ["totals", "verification"], `${results.config.mode} results have no verification`);
+  }
+  results.cases.forEach((result, i) => {
+    if (multiAgent && result.status === "done" && result.verification === undefined) {
+      issue(ctx, ["cases", i, "verification"], "A done multi-agent case must have verification");
+    } else if (!multiAgent && result.verification !== undefined) {
+      issue(ctx, ["cases", i, "verification"], `${results.config.mode} results have no verification`);
+    }
+  });
 }
 
 /** One run of the suite (or of a `--case` subset): what a results file holds. */

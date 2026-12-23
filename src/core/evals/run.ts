@@ -1,23 +1,27 @@
 /**
- * The eval suite runner (ARCHITECTURE.md "Evals (P3)", DECISIONS P3-plan-04/06/09/10): every case goes through the
- * unchanged agent (`createExampleSource` -> `runAgentReview`, exactly like the demo), is scored with `scoreCase`, and
- * the run becomes one validated `EvalResults`.
+ * The eval suite runner (ARCHITECTURE.md "Evals (P3)", DECISIONS P3-plan-04/06/09/10, P4-plan-15): every case goes
+ * through the unchanged reviewer of the run's mode (`createExampleSource` -> `runAgentReview` for `single-agent`, or
+ * `runMultiAgentReview` with no sandbox for `multi-agent`, exactly like the demo), is scored with `scoreCase`, and the
+ * run becomes one validated `EvalResults`.
  *
  * - `runEvalCase` reviews one case and reports `done` (findings, usage, stop reason, steps, model, harness latency) or
- *   `error` (the error code). Budget refusals and caller aborts are rethrown, because they stop the whole suite.
+ *   `error` (the error code). Budget refusals and caller aborts are rethrown, because they stop the whole suite. In
+ *   multi-agent mode the scored findings are the ones the verifier kept, and `done` also carries what the merge step
+ *   and the verifier changed (the merged set before the verifier is scored too, as the case's `verification`).
  * - `runEvalSuite` wraps the provider once with the budget guard, runs the cases sequentially, meters each case's
  *   spend, marks the cases a budget refusal or an abort prevented as `skipped`, aggregates the numbers and validates
  *   the result with `EvalResultsSchema` before returning it.
  *
  * Bias: nothing model-facing names a case. The source label is the PR title (no `label` is passed), the run id is
  * `eval-<n>` (never the case id), and the answer key is used only for scoring, after the review. The bias guard in
- * run.test.ts checks every request of every case.
+ * run.test.ts checks every request of every case in both modes (agent turns, specialist turns and verifier calls).
  *
  * No I/O and no SDK: cases come in already loaded (`loadEvalCases`, Node-only) and results go out as data (the
  * results writer decides where they are stored).
  */
+import { runMultiAgentReview, type MultiAgentOutcome } from "../agent/multi-agent";
 import { runAgentReview, type AgentClock } from "../agent/run-agent";
-import { resolveAgentLimits, type AgentLimits, type AgentStopReason } from "../agent/types";
+import { resolveAgentLimits, type AgentLimits, type AgentOutcome, type AgentStopReason } from "../agent/types";
 import { createExampleSource } from "../demo/source";
 import { ConfigError, formatIssues, InputError, toErrorInfo } from "../errors";
 import { getModelPrice, ModelPriceSchema, type ModelPrice } from "../llm/pricing";
@@ -25,7 +29,7 @@ import type { LLMProvider, TokenUsage } from "../llm/types";
 import type { FindingWithId } from "../review/schema";
 import { createBudgetedProvider, isBudgetExceededError } from "./budget";
 import type { EvalCase } from "./cases";
-import { aggregateResults, scoreCase, toEvalFinding } from "./match";
+import { aggregateResults, scoreCase, scoreVerification, toEvalFinding, type VerificationCounts } from "./match";
 import { LINE_TOLERANCE, MATCHING_RULE_VERSION } from "./rules";
 import {
   EVAL_COMMIT_PATTERN,
@@ -63,7 +67,15 @@ export interface RunEvalCaseOptions {
   now?: AgentClock;
   /** 0-based position in the suite, for the run id `eval-<index + 1>` (default 0). */
   index?: number;
+  /**
+   * How the reviewer runs (default `single-agent`): `runAgentReview`, or `runMultiAgentReview` with no sandbox
+   * (proofs off: they are not scored, DECISIONS P4-plan-15).
+   */
+  mode?: EvalMode;
 }
+
+/** What the merge step and the verifier changed in a multi-agent review; the merged set is scored as `before`. */
+export type EvalCaseVerificationRun = VerificationCounts & { beforeVerifier: FindingWithId[] };
 
 /** How one case's review ended. */
 export type EvalCaseRun =
@@ -77,6 +89,8 @@ export type EvalCaseRun =
       model: string;
       /** Harness wall time for the case (source + review), whole milliseconds. */
       latencyMs: number;
+      /** Multi-agent only: `findings` are the kept ones; this is what the merge step and the verifier removed. */
+      verification?: EvalCaseVerificationRun;
     }
   | {
       status: "error";
@@ -85,35 +99,55 @@ export type EvalCaseRun =
     };
 
 /**
- * Reviews one case with the unchanged agent: `createExampleSource(example, { maxFileBytes })` -> `runAgentReview`
- * (run id `eval-<n>`, no label, so the source label is the PR title). A review that ends returns `done`; one that
- * fails returns `error` with its error code. A budget refusal (`BudgetExceededError`) and a caller abort are rethrown
- * so the suite can stop.
+ * The merged set and counts of a multi-agent review: `merged` = the reported findings with a merge verdict (cross-agent
+ * duplicates), the merged set = the rest (what the verifier checked), `dropped` = the verifier's drops. The kept
+ * findings (`result.findings`) are what is scored.
+ */
+function verificationOf(outcome: MultiAgentOutcome): EvalCaseVerificationRun {
+  const duplicates = new Set(
+    outcome.verdicts
+      .filter((verdict) => verdict.stage === "merge" && verdict.decision === "dropped")
+      .map((verdict) => verdict.findingId),
+  );
+  const dropped = outcome.verdicts.filter((verdict) => verdict.stage === "verify" && verdict.decision === "dropped");
+  return {
+    reported: outcome.reported.length,
+    merged: duplicates.size,
+    dropped: dropped.length,
+    beforeVerifier: outcome.reported.filter((finding) => !duplicates.has(finding.id)),
+  };
+}
+
+/**
+ * Reviews one case with the unchanged reviewer of `mode`: `createExampleSource(example, { maxFileBytes })` ->
+ * `runAgentReview`, or `runMultiAgentReview` without a sandbox (run id `eval-<n>`, no label, so the source label is the
+ * PR title; every model call, specialists and verifier alike, goes through `provider`). A review that ends returns
+ * `done` (multi-agent: the kept findings plus `verification`); one that fails returns `error` with its error code. A
+ * budget refusal (`BudgetExceededError`) and a caller abort are rethrown so the suite can stop.
  */
 export async function runEvalCase(evalCase: EvalCase, options: RunEvalCaseOptions): Promise<EvalCaseRun> {
   const { provider, signal } = options;
+  const mode = options.mode ?? "single-agent";
   const clock = options.now ?? defaultClock;
   const limits = resolveAgentLimits(options.limits);
   const startedAt = clock();
+  const done = (outcome: AgentOutcome) => ({
+    status: "done" as const,
+    findings: outcome.result.findings,
+    usage: outcome.usage,
+    stopReason: outcome.stopReason,
+    steps: outcome.steps,
+    model: outcome.model,
+    latencyMs: Math.max(0, Math.round(clock() - startedAt)),
+  });
   try {
     const source = createExampleSource(evalCase.example, { maxFileBytes: limits.maxFileBytes });
-    const outcome = await runAgentReview({
-      provider,
-      source,
-      limits,
-      signal,
-      runId: evalRunId(options.index ?? 0),
-      now: clock,
-    });
-    return {
-      status: "done",
-      findings: outcome.result.findings,
-      usage: outcome.usage,
-      stopReason: outcome.stopReason,
-      steps: outcome.steps,
-      model: outcome.model,
-      latencyMs: Math.max(0, Math.round(clock() - startedAt)),
-    };
+    const review = { provider, source, limits, signal, runId: evalRunId(options.index ?? 0), now: clock };
+    if (mode === "multi-agent") {
+      const outcome = await runMultiAgentReview(review);
+      return { ...done(outcome), verification: verificationOf(outcome) };
+    }
+    return done(await runAgentReview(review));
   } catch (error) {
     if (isBudgetExceededError(error) || signal?.aborted) throw error;
     return { status: "error", errorCode: toErrorInfo(error).code };
@@ -131,6 +165,7 @@ export interface RunEvalSuiteOptions {
   price: ModelPrice;
   /** The spend cap in USD (`parseEvalBudgetUsd`). */
   budgetUsd: number;
+  /** How every case is reviewed (default `single-agent`); recorded in `config.mode` and the config id. */
   mode?: EvalMode;
   /** True for a run over part of the suite (never published). */
   subset?: boolean;
@@ -195,6 +230,10 @@ function doneResult(evalCase: EvalCase, run: Extract<EvalCaseRun, { status: "don
     model: run.model,
     findings: run.findings.map(toEvalFinding),
     ...scoreCase(run.findings, evalCase.example.answerKey),
+    // Only multi-agent cases have the key, so single-agent results keep their exact shape.
+    ...(run.verification === undefined
+      ? {}
+      : { verification: scoreVerification(run.verification, evalCase.example.answerKey) }),
   };
 }
 
@@ -282,17 +321,18 @@ function checkRun(options: RunEvalSuiteOptions, config: EvalConfig, subset: bool
 }
 
 /**
- * Runs `cases` through the agent and returns one validated `EvalResults`.
+ * Runs `cases` through the reviewer of `mode` and returns one validated `EvalResults`.
  *
- * The provider is wrapped once with `createBudgetedProvider` (so the cap covers the whole run) and the cases run
- * sequentially with `DEFAULT_AGENT_LIMITS` unless `limits` overrides them. Each case's `costUsd` is the meter's delta
- * over that case, an errored or interrupted case's partial spend included. A budget refusal marks that case and every
- * later one `skipped` / `budget` (`stoppedReason: 'budget'`, no further provider call); an abort marks the case in
- * progress and the rest `skipped` / `aborted`. Done cases are scored with `scoreCase`, error cases count their bugs as
- * missed, and `aggregateResults` gives the totals (`totals.costUsd` = the meter's total). `simulated` comes from the
- * provider. Throws `InputError` / `ConfigError` before any call for a run that could not produce valid results (no
- * cases, duplicate ids, a price row of another provider or model, a full run that does not match `suite`, an invalid
- * budget).
+ * The provider is wrapped once with `createBudgetedProvider` (so the cap covers the whole run, every specialist and
+ * verifier call included) and the cases run sequentially with `DEFAULT_AGENT_LIMITS` unless `limits` overrides them.
+ * Each case's `costUsd` is the meter's delta over that case, an errored or interrupted case's partial spend included.
+ * A budget refusal marks that case and every later one `skipped` / `budget` (`stoppedReason: 'budget'`, no further
+ * provider call); an abort marks the case in progress and the rest `skipped` / `aborted`. Done cases are scored with
+ * `scoreCase` (multi-agent: the kept findings, plus `verification` for the merged set before the verifier), error
+ * cases count their bugs as missed, and `aggregateResults` gives the totals (`totals.costUsd` = the meter's total;
+ * multi-agent adds `totals.verification`). `simulated` comes from the provider. Throws `InputError` / `ConfigError`
+ * before any call for a run that could not produce valid results (no cases, duplicate ids, a price row of another
+ * provider or model, a full run that does not match `suite`, an invalid budget).
  */
 export async function runEvalSuite(options: RunEvalSuiteOptions): Promise<EvalResults> {
   const { cases, provider, price, budgetUsd, signal, onCase } = options;
@@ -327,7 +367,14 @@ export async function runEvalSuite(options: RunEvalSuiteOptions): Promise<EvalRe
       const spentBefore = budgeted.spentUsd();
       const caseCost = () => roundUsd(budgeted.spentUsd() - spentBefore);
       try {
-        const run = await runEvalCase(evalCase, { provider: budgeted.provider, limits, signal, now: clock, index });
+        const run = await runEvalCase(evalCase, {
+          provider: budgeted.provider,
+          limits,
+          signal,
+          now: clock,
+          index,
+          mode,
+        });
         result =
           run.status === "done"
             ? doneResult(evalCase, run, caseCost())
@@ -365,7 +412,7 @@ export async function runEvalSuite(options: RunEvalSuiteOptions): Promise<EvalRe
     matching: { version: MATCHING_RULE_VERSION, lineTolerance: LINE_TOLERANCE },
     complete: stoppedReason === null && !subset,
     stoppedReason,
-    ...aggregateResults(results, { costUsd: budgeted.spentUsd() }),
+    ...aggregateResults(results, { costUsd: budgeted.spentUsd(), mode }),
     cases: results,
   } satisfies EvalResults);
 }
