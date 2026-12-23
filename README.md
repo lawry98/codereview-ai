@@ -5,25 +5,41 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 
-An AI-powered code reviewer. Give it a GitHub pull request or repository URL and a tool-using agent reviews the code while you watch, or paste a snippet and pick a language. Either way you get a structured review from Claude covering bugs, security vulnerabilities, performance, best practices, and refactoring opportunities, with an overall quality score and suggested fixes.
+An AI-powered code reviewer. Try it on a bundled example pull request with planted bugs, give it a GitHub pull request or repository URL and a tool-using agent reviews the code while you watch, or paste a snippet and pick a language. Either way you get a structured review from Claude covering bugs, security vulnerabilities, performance, best practices, and refactoring opportunities, with an overall quality score and suggested fixes.
 
 ![CodeReview AI screenshot](docs/screenshot.png)
 
 ## Features
 
+- **Demo examples:** six small pull requests with planted bugs (TypeScript, Python, Go, JavaScript, React, Java) to replay or review live, each with a revealable answer key (see [Try the demo](#try-the-demo)).
 - **GitHub PR and repo reviews:** paste a pull request or repository URL and a tool-using agent reviews it while each step streams onto a live timeline (see [Review a GitHub PR](#review-a-github-pr)).
 - **Structured reviews:** feedback is grouped into five categories (Bugs, Security, Performance, Best Practices, Refactoring), each item tagged `critical`, `warning`, or `info` with a line reference.
 - **Overall score:** a 1–10 quality rating with a one-line summary.
 - **Suggested fixes:** per-issue code snippets, plus a fully improved version of the code when changes are significant.
 - **Syntax-highlighted editor:** for 12 languages, with a live line and character count.
 - **One-click copy:** for any suggestion or the improved code.
-- **Built-in rate limiting:** per-IP daily limit to keep API costs predictable.
+- **Free-run credits and bring-your-own-key:** capped free live runs per visitor, per IP and per day keep API costs predictable; visitors with their own key skip the cap.
+- **Share links:** every streamed run gets a link (`/r/<id>`) that replays it step by step.
 
 **Supported languages:** JavaScript, TypeScript, Python, Java, C++, Go, Rust, C#, PHP, Ruby, Swift, Kotlin
 
+## Try the demo
+
+The home page opens on **Try an example**: a gallery of the bundled demo pull requests (see [Demo examples](#demo-examples)), each a small change with planted bugs.
+
+- **Watch recorded run** replays the example's bundled recording step by step: no key and no credits. Recordings made with the deterministic Mock provider (all six bundled ones today) are labelled **Simulated** on the card, the timeline and the share page; they are never presented as real AI results.
+- **Run live** reviews the example's pull request now, exactly like a GitHub PR (`POST /api/review` with `{ "demo": "<slug>" }`). Without an AI key on the server the live run is simulated too.
+- **Reveal planted bugs** shows the example's answer key, to compare against what the reviewer found.
+
+**Free-run credits.** Live runs on the server's AI key (examples, GitHub URLs and snippets alike) draw on one daily budget: `RATE_LIMIT_PER_DAY` runs per visitor (default 3, tracked by a signed `cr_vid` cookie), three times that per IP address (stored only as an HMAC hash) and `DEMO_DAILY_LIMIT` across all visitors (default 30). A credit is used when a run starts and is not refunded; counters reset at UTC midnight. When a cap is reached the API answers `429` with `code: "credits_exhausted"`. `GET /api/credits` reports what is left without using a credit, and replays never use one.
+
+**Bring your own key.** **Use your own API key** takes an Anthropic or OpenAI key for your runs: they skip the free-run cap. The key is kept in the browser tab's memory only (never Web Storage, cookies or the URL), sent only with your review requests, used for that request alone, and never stored, logged, written to run events or included in share links (streams and stored runs are redacted of it). Forget it with **Forget key** or by closing the tab.
+
+**Share links.** Every streamed run that is not cancelled is saved (sanitized of keys and tokens) and gets a link, `/r/<id>`, with a random 128-bit id. The share page shows the summary and replays the run at `?speed=` (0.5 to 8). Links expire after `SHARE_TTL_DAYS` (default 30; at most 24 hours without Upstash), and bundled recordings are always at `/r/demo-<slug>`. **Anyone with a link can view that run, including runs of private repositories**: share pages are never indexed (`X-Robots-Tag: noindex`), but treat a link as public. Snippet reviews (`/api/analyze`) are not saved.
+
 ## Review a GitHub PR
 
-The home page opens in **GitHub PR or repo** mode. Paste a pull request or repository URL and press **Review**, or click the **Example PR** / **Example repo** chip to start a run on this repository in one click, then watch the review agent work: each step, tool call, tool result and finding streams onto a live timeline, followed by the summary and score. **Cancel** stops a run and keeps what it found so far. Snippet reviews are still there: switch to **Paste code**.
+Switch to **GitHub PR or repo** mode. Paste a pull request or repository URL and press **Review**, or click the **Example PR** / **Example repo** chip to start a run on this repository in one click, then watch the review agent work: each step, tool call, tool result and finding streams onto a live timeline, followed by the summary and score. **Cancel** stops a run and keeps what it found so far. Snippet reviews are still there: switch to **Paste code**.
 
 - **Input:** `https://github.com/owner/repo/pull/123` (also `/files` and `/commits`), `https://github.com/owner/repo`, `https://github.com/owner/repo/tree/<branch>`, or the shorthands `owner/repo` and `owner/repo#123`. Only `github.com` URLs are accepted; anything else gets a `400` before the run starts. A repository URL is reviewed at its default branch (or the given branch), without a diff.
 - **Tools:** the agent reads the diff (`get_pr_diff`, pull requests only), explores the code (`list_files`, `read_file`, `search_code`), records each issue with `report_finding` (validated, and the file must exist) and ends with `finish`. It only reads: nothing is written to GitHub.
@@ -36,7 +52,7 @@ The same run is available from the command line: `POST /api/review` streams it a
 curl -N -X POST http://localhost:3000/api/review -H 'content-type: application/json' -d '{"url":"https://github.com/lawry98/codereview-ai/pull/1"}'
 ```
 
-Invalid input, an oversized body, the daily limit and configuration errors are answered with `400`/`413`/`429`/`500` JSON (`{ "error": string }`) before anything streams. A run that ends with `done` counts toward the same daily limit as snippet reviews. Hosting needs (5-minute requests, unbuffered streaming, `GITHUB_TOKEN`) are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#github-pr-reviews-apireview).
+Invalid input, an oversized body, exhausted free-run credits and configuration errors are answered with `400`/`413`/`429`/`500` JSON (`{ "error": string }`) before anything streams. A run on the server's key uses one free-run credit when it starts, from the same budget as snippet reviews; add `"byok": { "provider": "anthropic", "apiKey": "..." }` to the body to run on your own key instead. The `X-Share-Id` response header carries the run's share id. Hosting needs (5-minute requests, unbuffered streaming, `GITHUB_TOKEN`) are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#github-pr-reviews-apireview).
 
 > **No AI key? The run is simulated.** Without `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, the Mock provider's deterministic agent still fetches the real pull request from GitHub and calls the same tools (the diff or file list, up to 3 file reads, up to 5 findings, `finish`), but its findings come from simple pattern checks, not an AI. These runs are labelled **Simulated**: the `done` event has `"simulated": true` and the summary starts with "Simulated review".
 
@@ -57,14 +73,14 @@ Invalid input, an oversized body, the daily limit and configuration errors are a
 ```
 Browser ──POST /api/analyze──▶ Next.js route ──▶ src/core review engine ──▶ LLM provider
    ▲                              │  validate input     │  structured output       (Anthropic / OpenAI / Mock)
-   │                              │  check rate limit   │  Zod validation + 1 repair retry
+   │                              │  use a credit       │  Zod validation + 1 repair retry
    └────── JSON review ◀──────────┴─────────────────────┘
 ```
 
 1. The client sends `{ code, language }` to `/api/analyze`.
-2. The route validates the input (non-empty, ≤ 10,000 characters, supported language) and checks the caller's daily limit.
+2. The route validates the input (non-empty, ≤ 10,000 characters, supported language) and uses one of the caller's free-run credits (unless the request brings its own key).
 3. The framework-agnostic engine in `src/core/` (prompt in `src/core/review/prompt.ts`) asks the configured provider for a review through provider-native structured output.
-4. The result is validated against a Zod schema (`src/core/review/schema.ts`, one repair retry on failure) and returned to the UI. Only successful reviews count toward the limit.
+4. The result is validated against a Zod schema (`src/core/review/schema.ts`, one repair retry on failure) and returned to the UI.
 
 With no API key the app runs on a deterministic **Mock** provider; its results are marked `simulated: true` and badged "Simulated" in the UI. API keys never reach the browser: all provider calls happen server-side.
 
@@ -98,10 +114,13 @@ All variables are optional; with none set the app runs in simulated (Mock) mode.
 | `AI_PROVIDER`                                        | auto           | Force `anthropic`, `openai` or `mock`.                             |
 | `ANTHROPIC_MODEL` / `OPENAI_MODEL`                   | see `src/core/config.ts` | Override the model per provider.                         |
 | `GITHUB_TOKEN`                                       | —              | GitHub API token for URL reviews (read-only; higher rate limit, private repos). Unset: anonymous, public repos only. |
-| `RATE_LIMIT_PER_DAY`                                 | `3`            | Reviews allowed per IP address per day (snippet and URL reviews combined). |
-| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | —             | Shared rate-limit store; without them each instance counts in memory. |
+| `RATE_LIMIT_PER_DAY`                                 | `3`            | Free live runs per visitor per UTC day on the server's key (examples, URL and snippet reviews combined); each IP gets 3x this. |
+| `DEMO_DAILY_LIMIT`                                   | `30`           | Free live runs across all visitors per UTC day.                    |
+| `DEMO_SIGNING_SECRET`                                | ephemeral      | HMAC key for the visitor cookie and IP hashes, at least 32 characters (`openssl rand -base64 48`). Unset: a random secret per server process, so cookies stop verifying after a restart. |
+| `SHARE_TTL_DAYS`                                     | `30`           | Days a share link (`/r/<id>`) stays available (1-365).             |
+| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | —             | Shared store for credits and share links; without them each instance keeps its own in memory (share links last at most 24 hours). |
 
-See [`.env.example`](.env.example) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for details. `GET /api/health` reports the active provider, model, store and whether output is simulated.
+See [`.env.example`](.env.example) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for details. `GET /api/health` reports the active provider, model, store, whether output is simulated, the demo catalog (examples, recordings, simulated recordings), the credit caps, whether the signing secret is `configured` or `ephemeral`, and the share TTL. It never returns a secret value.
 
 ### Scripts
 
@@ -113,6 +132,25 @@ See [`.env.example`](.env.example) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) 
 | `npm run lint`      | Run ESLint                       |
 | `npm run typecheck` | Run the TypeScript compiler      |
 | `npm test`          | Run the Vitest suite             |
+| `npm run demo:catalog` | Rebuild the demo catalog from `demo/` (see [Demo examples](#demo-examples)) |
+| `npm run record`    | Re-record the demo runs (see [Recordings](#recordings)) |
+
+## Demo examples
+
+Each example lives in `demo/examples/<slug>/`: `example.json` (gallery title and summary, languages, and the pull request title and description the reviewer sees), `answer-key.json` (the planted bugs: file, 1-based line range in the head version, category, severity, explanation and an exact evidence string), `base/` (the repository before the change), `head/` (only the files the pull request adds or modifies) and a generated `pr.diff`. Answer keys are used by the gallery and the evals only; they never reach a model, a run event or a recording.
+
+`npm run demo:catalog` builds and checks every example, writes each `pr.diff` and regenerates `src/core/demo/catalog.generated.json`, the catalog bundled with the app (no filesystem access at runtime). A test fails when the committed catalog or a `pr.diff` is out of date.
+
+To add an example: create the directory as above (3-6 small base files, no hints in code or PR text, no credential-shaped strings), run `npm run demo:catalog`, check that every answer-key range points at the planted lines in the generated `pr.diff`, then commit the example, its `pr.diff` and the catalog together. The full format and authoring rules are in [demo/README.md](demo/README.md).
+
+## Recordings
+
+`demo/recordings/<slug>.json` is the bundled recorded run of each example (id `demo-<slug>`, replayed by **Watch recorded run** and at `/r/demo-<slug>`).
+
+- `npm run record` re-records every example with the Mock provider: no key, no network, no cost. These recordings have `"simulated": true` and are labelled **Simulated**. Add `-- --slug <slug>` (repeatable) to record only some examples.
+- `npm run record -- --live` records with the configured provider (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`; it exits with an error if only the Mock is available). **It spends real tokens**, capped by a spend guard: `--max-tokens <n>` (default 600,000 tokens across all runs); examples left once the cap is reached are skipped. Behind an HTTPS proxy, prefix it with `NODE_USE_ENV_PROXY=1`.
+
+Both regenerate the catalog afterwards. Every recording is sanitized of keys and tokens before it is written.
 
 ## Deployment
 
@@ -168,22 +206,28 @@ See **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)** for step-by-step instructions, 
 
 `category` is one of `bug`, `security`, `performance`, `best_practice`, `refactoring`. `simulated: true` means the Mock provider produced the result.
 
-**Errors:** `400` invalid input · `413` request body too large · `429` daily limit reached · `503` AI service busy · `500` upstream or parsing failure. Every error body has the shape `{ "error": string }`.
+**Errors:** `400` invalid input · `413` request body too large · `415` not JSON · `429` free-run credits used up (`code: "credits_exhausted"`) · `503` AI service busy · `500` upstream or parsing failure. Every error body has the shape `{ "error": string }`.
 
 ### `POST /api/review`
 
-Request `{ "url": "https://github.com/owner/repo/pull/123" }`; the response is an SSE stream of run events. See [Review a GitHub PR](#review-a-github-pr).
+Request `{ "url": "https://github.com/owner/repo/pull/123" }` or `{ "demo": "<slug>" }`, optionally with `byok`; the response is an SSE stream of run events. See [Review a GitHub PR](#review-a-github-pr).
+
+### `GET /api/runs/<id>`
+
+A saved run (or `demo-<slug>` for a bundled recording) as JSON, for replays; `404` when unknown or expired. The page `/r/<id>` shows and replays the same run.
 
 ## Project Structure
 
 ```
 src/
 ├── app/
-│   ├── api/analyze/route.ts   # Review endpoint (validation, rate limit, calls src/core)
+│   ├── api/analyze/route.ts   # Snippet review endpoint (validation, demo credits, BYOK, calls src/core)
 │   ├── api/review/route.ts    # GitHub PR/repo review: streams the agent run over SSE
-│   ├── api/health/route.ts    # Health check (provider, model, store, simulated)
+│   ├── api/health/route.ts    # Health check (modes, demo catalog, credit caps, share TTL; no secrets)
+│   ├── api/runs/[id]/route.ts # A saved or bundled run as JSON, for replays and share links
 │   ├── layout.tsx             # Root layout, metadata, navbar/footer
-│   ├── page.tsx               # Home page: GitHub URL mode (default) and Paste code mode
+│   ├── page.tsx               # Home page: Try an example (default), GitHub URL and Paste code modes
+│   ├── r/[id]/page.tsx        # Share page: summary and replay of one run
 │   └── globals.css            # Theme tokens and editor styles
 ├── components/
 │   ├── ui/                    # shadcn/ui primitives
@@ -200,7 +244,9 @@ src/
 │   ├── review/                # Review schema, prompt, reviewCode()
 │   ├── source/                # CodeSource interface, path guards, in-memory source, search
 │   ├── store/                 # Key-value store (memory, Upstash)
-│   ├── rate-limit.ts          # Store-backed per-IP daily limiter
+│   ├── demo/                  # Demo example format, builder and bundled catalog
+│   ├── runs/                  # Run recordings, sanitizing, replay pacing, share links
+│   ├── credits.ts, byok.ts    # Demo credits (visitor/IP/global caps) and bring-your-own-key
 │   ├── config.ts, events.ts, errors.ts
 │   └── index.ts               # Public API
 ├── lib/                       # UI helpers, SSE encoding/parsing (sse.ts), useReviewRun hook, category labels
@@ -211,7 +257,7 @@ src/
 
 - [ ] User accounts (OAuth) with higher limits
 - [ ] Saved review history
-- [ ] Shareable review links
+- [x] Shareable review links
 - [x] Shared rate-limit store (Upstash Redis) for multi-instance deployments
 - [x] Streaming agent runs (live timeline over SSE)
 

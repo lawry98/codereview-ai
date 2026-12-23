@@ -1,6 +1,6 @@
 # Deployment Guide
 
-CodeReview AI is a standard Next.js app, so it runs anywhere Node.js 22 or Docker runs. **Every environment variable is optional**: with none set it starts in [zero-key simulated mode](#zero-key-simulated-mode), and you add an AI provider key and a shared store when you want real reviews and shared rate limits. Below are the recommended options, easiest first.
+CodeReview AI is a standard Next.js app, so it runs anywhere Node.js 22 or Docker runs. **Every environment variable is optional**: with none set it starts in [zero-key simulated mode](#zero-key-simulated-mode), and you add an AI provider key and a shared store when you want real reviews, demo credits that hold across instances and lasting share links. Below are the recommended options, easiest first.
 
 | Option | Best for | Cost | Effort |
 | --- | --- | --- | --- |
@@ -22,8 +22,11 @@ All are read on the server at request time, never at build time, and none is exp
 | `OPENAI_API_KEY` | Enables the OpenAI provider (Responses API). Get one from the [OpenAI dashboard](https://platform.openai.com/api-keys). |
 | `OPENAI_MODEL` | OpenAI model ID. Default `gpt-5`. |
 | `GITHUB_TOKEN` | Authenticates the GitHub API calls behind [GitHub PR reviews](#github-pr-reviews-apireview): 5,000 requests/hour and private repositories the token can read. Unset: anonymous requests, public repositories only, 60 requests/hour per outbound IP. Read access is enough: a fine-grained token with **Public repositories** (read-only) access, or, for private repos, **Contents** and **Pull requests** set to Read-only on the selected repositories. Create one at [github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new). |
-| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | When **both** are set, rate-limit counters live in [Upstash Redis](https://upstash.com/) and are shared by every server instance. Otherwise each instance keeps its own in-memory counters. See [Shared rate limits with Upstash](#shared-rate-limits-with-upstash). |
-| `RATE_LIMIT_PER_DAY` | Successful reviews allowed per client IP per UTC day, shared by `/api/analyze` and `/api/review`. Default `3`; invalid values fall back to the default. Failed reviews don't count; a URL review that ends with `done` counts, even when an agent limit stopped it. |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | When **both** are set, demo-credit counters and saved runs (share links) live in [Upstash Redis](https://upstash.com/) and are shared by every server instance. Otherwise each instance keeps its own in-memory store, which resets on restart. **Required in production** for credits and share links to hold across instances; see [Shared store with Upstash](#shared-store-with-upstash). |
+| `RATE_LIMIT_PER_DAY` | Free live runs per visitor per UTC day on the server's AI key ([demo credits](#demo-credits-byok-and-share-links)), shared by `/api/review` (GitHub URLs and demo examples) and `/api/analyze` (snippets). Default `3`. Each client IP gets three times this. A credit is used when a run starts and is never refunded. Invalid or non-positive values fall back to the default. |
+| `DEMO_DAILY_LIMIT` | Free live runs across all visitors per UTC day: the most the public demo can spend on your key in a day. Default `30`; invalid or non-positive values fall back to the default. |
+| `DEMO_SIGNING_SECRET` | HMAC key that signs the visitor cookie (`cr_vid`) and hashes client IPs. At least 32 characters (shorter is a configuration error: `/api/health` reports `degraded`). Generate one with `openssl rand -base64 48`. Unset: a random secret per server process (`"signingSecret": "ephemeral"` in `/api/health`), so cookies stop verifying after a restart or on another instance and visitors get a new id (the IP and global caps still hold). **Set it in production.** |
+| `SHARE_TTL_DAYS` | Days a finished run stays available at its share link `/r/<id>`. Integer 1-365, default `30`; invalid values fall back to the default. The in-memory store keeps runs for at most 24 hours whatever this says. |
 
 The deploy workflow also uses three **GitHub Actions secrets**: `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`. They are not app variables; see [Option 1C](#c-through-the-github-actions-deploy-workflow).
 
@@ -35,25 +38,47 @@ GitHub URL reviews work the same way: the Mock provider's default agent policy r
 
 Add `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` to switch to real reviews; no code change or rebuild is needed beyond restarting or redeploying so the new variables are picked up.
 
+The bundled demo recordings (`demo/recordings/`, replayed by **Watch recorded run** and at `/r/demo-<slug>`) are separate from the server's mode: they are files committed with the app, and those made with the Mock provider stay labelled **Simulated** whatever key the server has. `/api/health` reports how many are simulated (`demo.simulatedRecordings`); re-record them with `npm run record -- --live` (see the README, "Recordings").
+
+### Demo credits, BYOK and share links
+
+- **Demo credits.** Every live run on the server's AI key (`/api/review` and `/api/analyze`) uses one credit from three daily caps: per visitor (`RATE_LIMIT_PER_DAY`, tracked by the signed, HttpOnly `cr_vid` cookie), per client IP (three times that; IPs are stored only as HMAC hashes) and across all visitors (`DEMO_DAILY_LIMIT`). Counters reset at UTC midnight. When a cap is reached the run is refused with `429` and `{ "code": "credits_exhausted", "scope": "visitor" | "ip" | "global", "resetAt": "...", "byokAccepted": true }`. Responses carry `X-Demo-Credits-Remaining` and `X-Demo-Credits-Limit`; `GET /api/credits` reports the same without using a credit. Replays of recorded or shared runs never use credits.
+- **Bring your own key (BYOK).** A request may carry `"byok": { "provider": "anthropic" | "openai", "apiKey": "..." }`. That run uses the visitor's key for that request only and skips credits. The key is never logged, stored, written to run events or saved with a share link (BYOK streams and saved runs are redacted of it), and the browser keeps it in the tab's memory only.
+- **Share links.** `/api/review` saves every run that is not cancelled, sanitized of keys and tokens, under a random 128-bit id sent up front in the `X-Share-Id` header; `/r/<id>` shows and replays it and `GET /api/runs/<id>` returns it as JSON, until `SHARE_TTL_DAYS` pass. **Anyone with a link can view that run, including runs of private repositories.** Share pages and run JSON are sent with `X-Robots-Tag: noindex` and rendered per request, never from a shared cache, but treat a link as public. Snippet reviews are not saved.
+- **What production needs.** Without Upstash each instance counts credits on its own (serverless platforms run many instances, so the real caps multiply) and a share link only opens on the instance that ran it, for at most 24 hours. Without `DEMO_SIGNING_SECRET` each instance signs cookies with its own random secret. So on Vercel or any multi-instance host, set [Upstash](#shared-store-with-upstash) and `DEMO_SIGNING_SECRET` (for example `openssl rand -base64 48 | npx vercel@latest env add DEMO_SIGNING_SECRET production`), then check `/api/health` for `"store": "upstash"` and `"signingSecret": "configured"`.
+
 ### Health check
 
-`GET /api/health` reports which modes the running server uses. It never returns key or token values.
+`GET /api/health` reports which modes the running server uses. It never returns key, token or signing-secret values.
 
 ```bash
 curl -s https://<your-app>/api/health
 ```
 
 ```json
-{ "status": "ok", "provider": "anthropic", "model": "claude-opus-5-5", "simulated": false, "store": "upstash", "commit": "3f2c1e0..." }
+{
+  "status": "ok",
+  "provider": "anthropic",
+  "model": "claude-opus-5-5",
+  "simulated": false,
+  "store": "upstash",
+  "commit": "3f2c1e0...",
+  "demo": { "examples": 6, "recordings": 6, "simulatedRecordings": 6 },
+  "credits": { "perVisitor": 3, "perIp": 9, "globalDaily": 30, "signingSecret": "configured" },
+  "shareTtlDays": 30
+}
 ```
 
 | Field | Meaning |
 | --- | --- |
-| `status` | `ok`, or `degraded` when the configuration is invalid (for example `AI_PROVIDER=openai` without `OPENAI_API_KEY`, or a `UPSTASH_REDIS_REST_URL` that isn't an http(s) URL). A degraded response is still HTTP 200, sets `provider`, `model`, `simulated` and `store` to `null`, and adds an `error` message that names the variable to fix (never its value). |
+| `status` | `ok`, or `degraded` when the configuration is invalid (for example `AI_PROVIDER=openai` without `OPENAI_API_KEY`, a `UPSTASH_REDIS_REST_URL` that isn't an http(s) URL, or a `DEMO_SIGNING_SECRET` shorter than 32 characters). A degraded response is still HTTP 200, sets `provider`, `model`, `simulated`, `store`, `demo`, `credits` and `shareTtlDays` to `null`, and adds an `error` message that names the variable to fix (never its value). |
 | `provider` / `model` | The provider and model `/api/analyze` and `/api/review` will use. |
 | `simulated` | `true` when the Mock provider is active (zero-key mode). |
-| `store` | `upstash` (shared counters) or `memory` (per instance). |
+| `store` | `upstash` (shared credits and share links) or `memory` (per instance). |
 | `commit` | `VERCEL_GIT_COMMIT_SHA` on Vercel deployments linked to Git; `null` elsewhere (local, Docker, and CLI deploys where Vercel doesn't set it). |
+| `demo` | The bundled demo catalog: `examples`, `recordings` (examples with a bundled recording) and `simulatedRecordings` (of those, how many were made with the Mock provider). |
+| `credits` | The daily caps in force (`perVisitor`, `perIp`, `globalDaily`) and `signingSecret`: `configured` when `DEMO_SIGNING_SECRET` is set, `ephemeral` when each process uses a random one. Never the secret itself. |
+| `shareTtlDays` | `SHARE_TTL_DAYS` as applied (at most 1 day of it is kept on the `memory` store). |
 
 Responses are never cached (`Cache-Control: no-store`), so the endpoint is safe to use for uptime monitors. It does not report `GITHUB_TOKEN`; to check GitHub access, run the [stream check](#check-the-stream) below.
 
@@ -61,7 +86,7 @@ Responses are never cached (`Cache-Control: no-store`), so the endpoint is safe 
 
 ## GitHub PR reviews (`/api/review`)
 
-`POST /api/review` takes `{ "url": "<GitHub pull request or repository URL>" }` and streams the review agent's run as Server-Sent Events: one `RunEvent` per frame (`id: <seq>`, `event: <type>`, `data: <json>`; `step_started`, `tool_call`, `tool_result` and `finding` events, schemas in `src/core/events.ts`), ending with `event: done` or, if the run fails, `event: error`. Invalid input (`400`, including any non-`github.com` URL), an oversized body (`413`), the daily limit (`429`) and configuration errors (`500`) are answered with plain JSON `{ "error": string }` before anything streams. The server needs outbound HTTPS to `api.github.com`, and to the AI provider when a key is set.
+`POST /api/review` takes `{ "url": "<GitHub pull request or repository URL>" }` and streams the review agent's run as Server-Sent Events: one `RunEvent` per frame (`id: <seq>`, `event: <type>`, `data: <json>`; `step_started`, `tool_call`, `tool_result` and `finding` events, schemas in `src/core/events.ts`), ending with `event: done` or, if the run fails, `event: error`. It also takes `{ "demo": "<slug>" }` for a bundled demo example, and an optional `byok` (see [Demo credits, BYOK and share links](#demo-credits-byok-and-share-links)). Invalid input (`400`, including any non-`github.com` URL), an oversized body (`413`), a body that isn't JSON (`415`), exhausted demo credits (`429`) and configuration errors (`500`) are answered with plain JSON `{ "error": string }` before anything streams. The server needs outbound HTTPS to `api.github.com`, and to the AI provider when a key is set.
 
 What the host has to allow:
 
@@ -70,7 +95,7 @@ What the host has to allow:
 - **Unbuffered streaming.** Responses carry `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-cache, no-transform` (no caching, and no compression that would hold events back) and `X-Accel-Buffering: no` (nginx honours it by default), plus a `: ping` comment every 15 seconds so idle connections stay open. Any other proxy you add must pass the stream through without buffering, or the timeline only appears when the run ends.
 - **GitHub API quota.** A run makes several GitHub API requests (pull request or repository metadata, the changed files, the file tree, one per file read). Anonymous requests are limited to 60 per hour per outbound IP, and serverless functions share outbound IPs with other projects, so set `GITHUB_TOKEN` in production. When GitHub refuses, the stream ends with an `event: error` frame whose code is `source_rate_limit`.
 
-A run that ends with `done` counts toward `RATE_LIMIT_PER_DAY` (the same counter as `/api/analyze`); a run that fails or whose client disconnects (the run is then cancelled) does not.
+A run on the server's key uses one demo credit when it starts (the same budget as `/api/analyze`), whatever its outcome; BYOK runs use none. Every run that is not cancelled is saved for its share link (`X-Share-Id`).
 
 ### Check the stream
 
@@ -104,8 +129,9 @@ Vercel is built by the Next.js team and needs no configuration for this project.
 4. Under **Environment Variables**, add what you need (all optional; see [Environment variables](#environment-variables)):
    - `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY` for real reviews (without them the deploy runs in simulated mode)
    - `GITHUB_TOKEN` for GitHub PR reviews (strongly recommended: without it every function shares the anonymous limit of 60 GitHub requests per hour per IP; see [GitHub PR reviews](#github-pr-reviews-apireview))
-   - `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` for shared rate limits
-   - *(optional)* `AI_PROVIDER`, `ANTHROPIC_MODEL`, `OPENAI_MODEL`, `RATE_LIMIT_PER_DAY`
+   - `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` so demo credits and share links hold across instances
+   - `DEMO_SIGNING_SECRET` (generate with `openssl rand -base64 48`) so visitor cookies verify on every instance
+   - *(optional)* `AI_PROVIDER`, `ANTHROPIC_MODEL`, `OPENAI_MODEL`, `RATE_LIMIT_PER_DAY`, `DEMO_DAILY_LIMIT`, `SHARE_TTL_DAYS`
 5. Click **Deploy**. You'll get a URL like `https://codereview-ai-<you>.vercel.app`. Open `/api/health` on it to confirm the modes.
 
 From then on:
@@ -135,7 +161,11 @@ vercel env add ANTHROPIC_API_KEY production
 vercel --prod
 ```
 
-Repeat `vercel env add <NAME> production` for any other variable you want (for example `GITHUB_TOKEN`, `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`).
+Repeat `vercel env add <NAME> production` for any other variable you want (for example `GITHUB_TOKEN`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `DEMO_DAILY_LIMIT` and `SHARE_TTL_DAYS`). For the cookie signing secret, generate and add it in one go:
+
+```bash
+openssl rand -base64 48 | vercel env add DEMO_SIGNING_SECRET production
+```
 
 ### C. Through the GitHub Actions deploy workflow
 
@@ -192,9 +222,9 @@ Setup:
 
 If `VERCEL_TOKEN` is set but `VERCEL_ORG_ID` or `VERCEL_PROJECT_ID` is missing, the first step fails with an error that says so.
 
-### Shared rate limits with Upstash
+### Shared store with Upstash
 
-Without Upstash each serverless instance keeps its own in-memory counters, which reset on cold starts. To share them:
+Without Upstash each serverless instance keeps its own in-memory store, which resets on cold starts: demo credits are counted per instance and a share link only opens on the instance that ran it, for at most 24 hours. To share them:
 
 1. In the Vercel dashboard open the project → **Storage** → **Create Database**, and pick **Upstash for Redis** from the Marketplace (or create a database at [console.upstash.com](https://console.upstash.com)).
 2. Make sure the project has `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` (the database's REST URL and REST token). If the integration created them under other names (for example `KV_REST_API_URL` / `KV_REST_API_TOKEN`), add the two `UPSTASH_*` variables with the same values; the app only reads the `UPSTASH_*` names.
@@ -232,7 +262,7 @@ Both platforms deploy straight from GitHub using the included `Dockerfile`.
 
 ## Option 3: Fly.io or Google Cloud Run
 
-These run the Docker image and can scale to zero when there's no traffic. With several instances, set the `UPSTASH_*` variables so rate limits are shared.
+These run the Docker image and can scale to zero when there's no traffic. With several instances, set the `UPSTASH_*` variables and `DEMO_SIGNING_SECRET` so demo credits and share links are shared.
 
 ### Fly.io
 
@@ -280,7 +310,7 @@ docker run -p 3000:3000 codereview-ai
 With a real provider and shared store:
 
 ```bash
-docker run -p 3000:3000 -e ANTHROPIC_API_KEY=sk-ant-... -e GITHUB_TOKEN=github_pat_... -e UPSTASH_REDIS_REST_URL=https://... -e UPSTASH_REDIS_REST_TOKEN=... codereview-ai
+docker run -p 3000:3000 -e ANTHROPIC_API_KEY=sk-ant-... -e GITHUB_TOKEN=github_pat_... -e UPSTASH_REDIS_REST_URL=https://... -e UPSTASH_REDIS_REST_TOKEN=... -e DEMO_SIGNING_SECRET="$(openssl rand -base64 48)" codereview-ai
 ```
 
 ```bash
@@ -296,7 +326,9 @@ The image uses Next.js [standalone output](https://nextjs.org/docs/app/api-refer
 - [ ] **Check `/api/health` after every deploy.** `provider`, `simulated` and `store` should be what you expect. `"simulated": true` means no provider key reached the server; `"status": "degraded"` names the variable to fix.
 - [ ] **Set `GITHUB_TOKEN`** (read-only) so GitHub PR reviews don't run into the anonymous 60 requests/hour limit, then run the [stream check](#check-the-stream): the last event must be `event: done`.
 - [ ] **Set spend limits** in the [Anthropic Console](https://console.anthropic.com/settings/limits) and/or the [OpenAI dashboard](https://platform.openai.com/settings/organization/limits). This is your real safety net against unexpected bills.
-- [ ] **Tune `RATE_LIMIT_PER_DAY`.** The default is 3 successful reviews per IP per day.
-- [ ] **Share rate-limit counters across instances.** Set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` ([see above](#shared-rate-limits-with-upstash)) so every instance uses the same counts and they survive cold starts. Without them the limiter falls back to per-instance memory, which only deters casual abuse. Even with Upstash, a few concurrent requests can slightly overshoot the limit, because usage is recorded after a review succeeds.
+- [ ] **Tune the demo credits.** `RATE_LIMIT_PER_DAY` (default 3 free live runs per visitor per day, 3x per IP) and `DEMO_DAILY_LIMIT` (default 30 across all visitors) bound what the public demo spends on your key; visitors with their own key (BYOK) are not capped.
+- [ ] **Share credits and share links across instances.** Set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` ([see above](#shared-store-with-upstash)) so every instance uses the same counts, they survive cold starts, and share links open everywhere for `SHARE_TTL_DAYS`. Without them each instance counts and stores on its own, which only deters casual abuse. Credit checks increment atomically, so concurrent requests are never allowed past a cap.
+- [ ] **Set `DEMO_SIGNING_SECRET`** (`openssl rand -base64 48`) so visitor cookies verify on every instance and after restarts; `/api/health` should show `"signingSecret": "configured"`.
+- [ ] **Know what share links expose.** Anyone with a `/r/<id>` link can view that run, private-repository runs included, until `SHARE_TTL_DAYS` pass.
 - [ ] **Never expose keys client-side.** Don't rename them to `NEXT_PUBLIC_*`; they're only read on the server.
 - [ ] **Watch the logs.** Configuration errors, provider errors and AI output that fails validation are logged with `console.error` (never with key values) and appear in your platform's log viewer.
