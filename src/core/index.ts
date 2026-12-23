@@ -6,7 +6,8 @@
  * pulls in the provider SDKs and Octokit: server code only. Client components that need schemas or constants (e.g.
  * `LANGUAGE_IDS`, `MAX_CODE_LENGTH`, `RUN_STOP_REASONS`) should import the SDK-free modules directly
  * (`@/core/review/schema`, `@/core/events`, `@/core/source/types`, `@/core/agent/types`, `@/core/runs/recording`,
- * `@/core/byok`, `@/core/runs/replay`), and use `import type` for types.
+ * `@/core/byok`, `@/core/runs/replay`, `@/core/evals/{published,schema,rules}`, `@/core/llm/pricing`), and use
+ * `import type` for types.
  */
 
 // Review engine
@@ -145,6 +146,7 @@ export {
 // Providers
 export { createProvider, type CreateProviderOptions } from "./llm";
 export { createMockProvider, MOCK_MODEL, type MockProvider, type MockProviderOptions } from "./llm/mock";
+export { ANY_MODEL, costUsd, getModelPrice, ModelPriceSchema, PRICE_TABLE, type ModelPrice } from "./llm/pricing";
 export type {
   AssistantMessage,
   AssistantPart,
@@ -313,8 +315,78 @@ export {
   type DemoExample,
   type DemoExampleMeta,
   type DemoExampleSummary,
+  type NeutralZone,
   type PlantedBug,
 } from "./demo/schema";
+
+// Evals (P3): matching rules, results schemas, scoring, the budget guard, the suite runner and the published index.
+// The case loader (`evals/cases`), the results files (`evals/results-fs`) and `npm run eval` (`evals/cli`) are
+// Node-only (scripts and tests) and stay out of the barrel.
+export {
+  categoriesCompatible,
+  COMPATIBLE_CATEGORY_PAIRS,
+  LINE_TOLERANCE,
+  MATCHING_RULE_VERSION,
+} from "./evals/rules";
+export {
+  EVAL_CASE_ORIGINS,
+  EVAL_CASE_STATUSES,
+  EVAL_MODES,
+  EVAL_RESULTS_VERSION,
+  EVAL_SKIP_REASONS,
+  evalConfigId,
+  EvalResultsSchema,
+  evalResultsId,
+  MAX_EVAL_ISSUE_CHARS,
+  parseEvalResults,
+  PUBLISHED_EVAL_INDEX_VERSION,
+  PublishedEvalIndexSchema,
+  PublishedEvalResultsSchema,
+  SuiteSummarySchema,
+  type EvalCaseOrigin,
+  type EvalCaseResult,
+  type EvalCaseStatus,
+  type EvalConfig,
+  type EvalExpectedBug,
+  type EvalFinding,
+  type EvalGroupRecall,
+  type EvalMatch,
+  type EvalMode,
+  type EvalResults,
+  type EvalSkipReason,
+  type EvalTotals,
+  type PublishedEvalIndex,
+  type PublishedEvalResults,
+  type SuiteSummary,
+} from "./evals/schema";
+export {
+  aggregateResults,
+  scoreCase,
+  type AggregatedResults,
+  type AggregateOptions,
+  type CaseScore,
+  type ScoringKey,
+} from "./evals/match";
+export {
+  BUDGET_EXCEEDED_MESSAGE,
+  BudgetExceededError,
+  createBudgetedProvider,
+  DEFAULT_EVAL_BUDGET_USD,
+  EVAL_BUDGET_ENV_VAR,
+  isBudgetExceededError,
+  parseEvalBudgetUsd,
+  type BudgetedProvider,
+  type BudgetOptions,
+} from "./evals/budget";
+export {
+  evalRunId,
+  runEvalCase,
+  runEvalSuite,
+  type EvalCaseRun,
+  type RunEvalCaseOptions,
+  type RunEvalSuiteOptions,
+} from "./evals/run";
+export { getPublishedEvals } from "./evals/published";
 
 // Run events
 export {

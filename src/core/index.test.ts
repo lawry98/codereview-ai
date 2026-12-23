@@ -329,6 +329,98 @@ describe("core public API", () => {
     });
   });
 
+  it("exposes prices, the eval rules, schemas, runner and published index (P3) without the Node-only modules", async () => {
+    for (const name of [
+      "getModelPrice",
+      "costUsd",
+      "categoriesCompatible",
+      "getPublishedEvals",
+      "parseEvalResults",
+      "evalConfigId",
+      "evalResultsId",
+      "scoreCase",
+      "aggregateResults",
+      "parseEvalBudgetUsd",
+      "createBudgetedProvider",
+      "isBudgetExceededError",
+      "runEvalCase",
+      "runEvalSuite",
+      "evalRunId",
+    ]) {
+      expect(typeof core[name as keyof typeof core], name).toBe("function");
+    }
+    // Node-only: the case loader (evals/cases), the results files (evals/results-fs) and the CLI (evals/cli).
+    for (const name of [
+      "loadEvalCases",
+      "summarizeSuite",
+      "DEFAULT_EVAL_CASES_ROOT",
+      "writeEvalResults",
+      "readPublishedResults",
+      "buildPublishedIndex",
+      "writePublishedIndex",
+      "serializePublishedIndex",
+      "DEFAULT_EVAL_RESULTS_DIR",
+      "DEFAULT_EVAL_LOCAL_DIR",
+      "runEvalCommand",
+      "EVAL_USAGE",
+    ]) {
+      expect(name in core, name).toBe(false);
+    }
+
+    // Prices: one table, exact ids only, cost from usage.
+    expect(core.PRICE_TABLE.length).toBeGreaterThan(0);
+    const price: core.ModelPrice | null = core.getModelPrice("anthropic", core.DEFAULT_ANTHROPIC_MODEL);
+    expect(price).not.toBeNull();
+    expect(core.ModelPriceSchema.parse(price)).toEqual(price);
+    expect(core.getModelPrice("anthropic", "unpriced-x")).toBeNull();
+    expect(core.getModelPrice("mock", core.MOCK_MODEL)?.model).toBe(core.ANY_MODEL);
+    const usage = { inputTokens: 1_000_000, outputTokens: 0 };
+    expect(core.costUsd(usage, price as core.ModelPrice)).toBe((price as core.ModelPrice).inputPerMTok);
+
+    // Matching rules.
+    expect(core.LINE_TOLERANCE).toBe(3);
+    expect(core.MATCHING_RULE_VERSION).toBe(1);
+    expect(core.categoriesCompatible("bug", "security")).toBe(true);
+    expect(core.categoriesCompatible("security", "performance")).toBe(false);
+    expect(core.COMPATIBLE_CATEGORY_PAIRS.length).toBeGreaterThan(0);
+
+    // Budget.
+    expect(core.EVAL_BUDGET_ENV_VAR).toBe("EVAL_BUDGET_USD");
+    expect(core.parseEvalBudgetUsd(undefined)).toBe(core.DEFAULT_EVAL_BUDGET_USD);
+    expect(() => core.parseEvalBudgetUsd("abc")).toThrow(core.ConfigError);
+    expect(core.isBudgetExceededError(new core.BudgetExceededError(1, 1))).toBe(true);
+
+    // Published index: the committed one, with the suite summary and no results yet.
+    const index: core.PublishedEvalIndex = core.getPublishedEvals();
+    expect(index.v).toBe(core.PUBLISHED_EVAL_INDEX_VERSION);
+    expect(core.PublishedEvalIndexSchema.parse(index)).toEqual(index);
+    const suite: core.SuiteSummary = index.suite;
+    expect(suite.caseCount).toBe(40);
+
+    // One demo example as a Mock subset run, scored and validated through the barrel.
+    const slug = "js-jwt-decode";
+    const example = core.getDemoExample(slug) as core.DemoExample;
+    const zone: core.NeutralZone | undefined = example.answerKey.neutral?.[0];
+    expect(zone?.categories).toEqual(["security"]);
+    const results: core.EvalResults = await core.runEvalSuite({
+      cases: [{ id: slug, origin: "demo", example }],
+      suite,
+      provider: core.createMockProvider(),
+      price: core.getModelPrice("mock", core.MOCK_MODEL) as core.ModelPrice,
+      budgetUsd: core.DEFAULT_EVAL_BUDGET_USD,
+      subset: true,
+    });
+    expect(core.parseEvalResults(results)).toEqual(results);
+    expect(results).toMatchObject({ v: core.EVAL_RESULTS_VERSION, simulated: true, subset: true, complete: false });
+    expect(results.stoppedReason).toBeNull();
+    expect(results.config.id).toBe(core.evalConfigId("single-agent", "mock", core.MOCK_MODEL));
+    expect(results.id).toBe(core.evalResultsId(results.createdAt, results.config.id));
+    const caseResult: core.EvalCaseResult = results.cases[0];
+    expect(caseResult).toMatchObject({ id: slug, status: "done" });
+    expect(core.PublishedEvalResultsSchema.safeParse(results).success).toBe(false);
+    expect(core.EvalResultsSchema.safeParse(results).success).toBe(true);
+  });
+
   it("reviews a demo example with zero secrets through the barrel", async () => {
     const provider = core.createProvider({ config: core.getConfig({}) });
     const events: core.RunEvent[] = [];
