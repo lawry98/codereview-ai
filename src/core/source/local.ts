@@ -12,9 +12,12 @@
  * - `listFiles` walks the tree with `readdir` / `lstat` in sorted order. Symbolic links (to files or directories) and
  *   special files (FIFOs, sockets, devices) are skipped and never followed (a directory that is no longer its own
  *   `realpath` when read is dropped). `.git` entries (any letter case, any type) and the heavy or generated
- *   directories in `LOCAL_IGNORED_DIRS` are skipped at any depth, as are `.env` secret files and names
- *   `normaliseSourcePath` rejects. The walk stops at `maxFiles` files, `maxDepth` directory levels and `maxEntries`
- *   directory entries examined.
+ *   directories in `LOCAL_IGNORED_DIRS` are skipped at any depth, as are names `normaliseSourcePath` rejects. The walk
+ *   stops at `maxFiles` files, `maxDepth` directory levels and `maxEntries` directory entries examined.
+ * - A local review sends file contents to the chosen AI provider, so common secret files are never listed (or read):
+ *   `.env` / `.env.*`, the credential files in `LOCAL_SECRET_FILES` (registry and login tokens, saved git credentials,
+ *   private SSH keys) and names ending in `LOCAL_SECRET_EXTENSIONS` (private keys and certificate bundles). Templates
+ *   (`LOCAL_TEMPLATE_SUFFIXES`: `.env.example`, `.npmrc.sample`, ...) are listed.
  * - `readFile` serves listed paths only and checks them again at read time: the joined path must be its own
  *   `realpath` (no file or directory component swapped for a symlink since listing), a regular file, and the same
  *   file once opened (`O_NOFOLLOW`, plus `O_NONBLOCK` so a swapped-in FIFO cannot block). At most `maxFileBytes + 1`
@@ -60,8 +63,38 @@ export const LOCAL_IGNORED_DIRS = [
   ".cache",
 ] as const;
 
-/** `.env.*` files that are templates, not secrets, so they are listed. Every other `.env` / `.env.*` is skipped. */
+/**
+ * `.env.*` files that are templates, not secrets, so they are listed. Every other `.env` / `.env.*` is skipped. These
+ * are the `.env` cases of `LOCAL_TEMPLATE_SUFFIXES`, which apply to every secret-file name.
+ */
 export const LOCAL_ENV_TEMPLATE_FILES = [".env.example", ".env.sample", ".env.template"] as const;
+
+/**
+ * File names (any letter case, at any depth) that commonly hold credentials in a working tree and are skipped like
+ * `.env`: npm and PyPI registry tokens, `.netrc` logins, saved git credentials and the default OpenSSH private-key
+ * names (no extension; public keys such as `id_rsa.pub` are listed).
+ */
+export const LOCAL_SECRET_FILES = [
+  ".npmrc",
+  ".pypirc",
+  ".netrc",
+  ".git-credentials",
+  "id_rsa",
+  "id_dsa",
+  "id_ecdsa",
+  "id_ed25519",
+  "id_ecdsa_sk",
+  "id_ed25519_sk",
+] as const;
+
+/** File-name endings (any letter case) of private keys and certificate bundles, skipped: `tls.key`, `cert.pem`, ... */
+export const LOCAL_SECRET_EXTENSIONS = [".pem", ".key", ".p12", ".pfx"] as const;
+
+/**
+ * File-name endings (any letter case) that mark a template rather than a secret: a name that would be skipped as a
+ * secret file is listed when it ends with one of these (`.env.example`, `.npmrc.sample`, `server.key.template`).
+ */
+export const LOCAL_TEMPLATE_SUFFIXES = [".example", ".sample", ".template"] as const;
 
 export interface LocalSourceOptions {
   /** Largest file `readFile` returns, in bytes (usually `AgentLimits.maxFileBytes`). Invalid -> the agent default. */
@@ -75,7 +108,7 @@ export interface LocalSourceOptions {
 }
 
 const IGNORED_DIRS: ReadonlySet<string> = new Set(LOCAL_IGNORED_DIRS);
-const ENV_TEMPLATES: ReadonlySet<string> = new Set(LOCAL_ENV_TEMPLATE_FILES);
+const SECRET_FILES: ReadonlySet<string> = new Set(LOCAL_SECRET_FILES);
 
 // `O_NOFOLLOW` / `O_NONBLOCK` are undefined on Windows; there the realpath and file-identity checks still apply.
 const optionalConstants = constants as Partial<typeof constants>;
@@ -164,9 +197,15 @@ function isGitEntry(name: string): boolean {
   return name.toLowerCase() === ".git";
 }
 
-function isEnvSecretFile(name: string): boolean {
+/**
+ * True for a file name that commonly holds credentials (`.env` / `.env.*`, `LOCAL_SECRET_FILES`, a
+ * `LOCAL_SECRET_EXTENSIONS` ending), in any letter case, unless it ends with a `LOCAL_TEMPLATE_SUFFIXES` suffix.
+ */
+function isSecretFile(name: string): boolean {
   const lower = name.toLowerCase();
-  return (lower === ".env" || lower.startsWith(".env.")) && !ENV_TEMPLATES.has(lower);
+  if (LOCAL_TEMPLATE_SUFFIXES.some((suffix) => lower.endsWith(suffix))) return false;
+  if (lower === ".env" || lower.startsWith(".env.") || SECRET_FILES.has(lower)) return true;
+  return LOCAL_SECRET_EXTENSIONS.some((extension) => lower.endsWith(extension));
 }
 
 /** UTF-16 code-unit order, the same order the GitHub and memory sources sort paths in. */
@@ -230,7 +269,8 @@ async function walkTree(realRoot: string, limits: WalkLimits, signal: AbortSigna
       const isDirectory = entry.isDirectory();
       if (!isDirectory && !entry.isFile()) continue;
       if (isDirectory && (IGNORED_DIRS.has(name) || depth + 1 > limits.maxDepth)) continue;
-      if (!isDirectory && isEnvSecretFile(name)) continue;
+      // Secret files are never listed, so `readFile` (listed paths only) cannot send them to the provider either.
+      if (!isDirectory && isSecretFile(name)) continue;
 
       const relative = prefix === "" ? name : `${prefix}/${name}`;
       let path: string;

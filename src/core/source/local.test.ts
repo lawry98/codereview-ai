@@ -19,7 +19,10 @@ import {
   LOCAL_MAX_DEPTH,
   LOCAL_MAX_ENTRIES,
   LOCAL_MAX_FILES,
+  LOCAL_SECRET_EXTENSIONS,
+  LOCAL_SECRET_FILES,
   LOCAL_SOURCE_REF,
+  LOCAL_TEMPLATE_SUFFIXES,
 } from "./local";
 import { searchSource } from "./search";
 import type { CodeSource } from "./types";
@@ -117,6 +120,27 @@ describe("local source constants", () => {
       ".cache",
     ]);
     expect(LOCAL_ENV_TEMPLATE_FILES).toEqual([".env.example", ".env.sample", ".env.template"]);
+  });
+
+  it("exports the secret-file skip lists (orchestrator-04)", () => {
+    expect(LOCAL_SECRET_FILES).toEqual([
+      ".npmrc",
+      ".pypirc",
+      ".netrc",
+      ".git-credentials",
+      "id_rsa",
+      "id_dsa",
+      "id_ecdsa",
+      "id_ed25519",
+      "id_ecdsa_sk",
+      "id_ed25519_sk",
+    ]);
+    expect(LOCAL_SECRET_EXTENSIONS).toEqual([".pem", ".key", ".p12", ".pfx"]);
+    expect(LOCAL_TEMPLATE_SUFFIXES).toEqual([".example", ".sample", ".template"]);
+    // The `.env` templates are the `.env` cases of the general template suffixes.
+    for (const template of LOCAL_ENV_TEMPLATE_FILES) {
+      expect(LOCAL_TEMPLATE_SUFFIXES.some((suffix) => template === `.env${suffix}`)).toBe(true);
+    }
   });
 
   it("is Node-only, imports no SDK and stays out of the core barrel (P5-plan-01)", () => {
@@ -252,6 +276,70 @@ describe("createLocalSource: info and listing", () => {
     expect(await paths(source)).toEqual([".env.example", ".env.sample", ".env.template", "app/main.ts", "env.ts"]);
     expect(await errorKind(source.readFile(".env"), root)).toBe("not_found");
     expect(await errorKind(source.readFile("app/.env.test"), root)).toBe("not_found");
+  });
+
+  it("skips credential files, private SSH keys and key or certificate bundles (orchestrator-04)", async () => {
+    const { root, source } = await treeSource({
+      ".npmrc": "//registry.example.invalid/:_authToken=placeholder\n",
+      ".pypirc": "[pypi]\npassword = placeholder\n",
+      ".netrc": "machine example.invalid login user password placeholder\n",
+      ".git-credentials": "https://user:placeholder@example.invalid\n",
+      "pkg/.NpmRC": "placeholder\n",
+      "home/.ssh/id_rsa": "placeholder\n",
+      "home/.ssh/id_dsa": "placeholder\n",
+      "home/.ssh/id_ecdsa": "placeholder\n",
+      "home/.ssh/ID_ED25519": "placeholder\n",
+      "home/.ssh/id_ecdsa_sk": "placeholder\n",
+      "home/.ssh/id_ed25519_sk": "placeholder\n",
+      "home/.ssh/id_rsa.pub": "ssh-rsa placeholder\n",
+      "certs/server.pem": "placeholder\n",
+      "certs/tls.key": "placeholder\n",
+      "certs/client.p12": "placeholder\n",
+      "certs/client.PFX": "placeholder\n",
+      "certs/CA.Pem": "placeholder\n",
+      "certs/.pem": "placeholder\n",
+      "src/keys.ts": "export const keys = [];\n",
+      "src/monkey": "not a key\n",
+      "src/pem.ts": "export const pem = '';\n",
+      "docs/id_rsa.md": "How to make an SSH key.\n",
+    });
+    expect(await paths(source)).toEqual([
+      "docs/id_rsa.md",
+      "home/.ssh/id_rsa.pub",
+      "src/keys.ts",
+      "src/monkey",
+      "src/pem.ts",
+    ]);
+    for (const skipped of [".npmrc", ".git-credentials", "home/.ssh/id_rsa", "certs/tls.key", "certs/client.PFX"]) {
+      expect(await errorKind(source.readFile(skipped), root)).toBe("not_found");
+    }
+  });
+
+  it("lists templates of secret files and walks directories with secret-file names", async () => {
+    const { source } = await treeSource({
+      ".npmrc.example": "//registry.example.invalid/:_authToken=${NPM_TOKEN}\n",
+      ".pypirc.sample": "[pypi]\n",
+      ".netrc.TEMPLATE": "machine example.invalid\n",
+      ".env.local.example": "API_KEY=\n",
+      "certs/server.pem.template": "placeholder\n",
+      "certs/tls.key.sample": "placeholder\n",
+      "keys/id_ed25519.example": "placeholder\n",
+      // Only files are skipped: a directory named like a secret file is walked (as for `.env`, P5-BV1-03).
+      "bundle.pem/readme.md": "x",
+      "id_rsa/readme.md": "x",
+    });
+    expect(await paths(source)).toEqual([
+      ".env.local.example",
+      ".netrc.TEMPLATE",
+      ".npmrc.example",
+      ".pypirc.sample",
+      "bundle.pem/readme.md",
+      "certs/server.pem.template",
+      "certs/tls.key.sample",
+      "id_rsa/readme.md",
+      "keys/id_ed25519.example",
+    ]);
+    expect((await source.readFile(".npmrc.example")).content).toContain("${NPM_TOKEN}");
   });
 
   it.skipIf(NO_SYMLINKS)("never lists or reads through symlinks to files or directories", async () => {
