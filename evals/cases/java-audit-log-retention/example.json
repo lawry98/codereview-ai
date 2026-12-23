@@ -1,0 +1,11 @@
+{
+  "slug": "java-audit-log-retention",
+  "title": "Retention cleanup for an audit log (Java)",
+  "summary": "A Java audit log module adds a configurable retention period and a nightly job that deletes expired events in batches through the repository.",
+  "languages": ["java"],
+  "pr": {
+    "title": "Delete audit events past the retention period every night",
+    "description": "The audit_events table is at about 180M rows and the admin audit pages are getting slow. Compliance has confirmed we need to keep one year of audit history and nothing older.\n\n- `AUDIT_RETENTION_DAYS` (default 365) in `AuditSettings`, validated like the page size\n- `AuditEventRepository.deleteCreatedBefore(epochMillis, limit)`: deletes the oldest matching events first, at most `limit` per call. The JDBC implementation in audit-persistence (separate PR) uses `created_at_ms` and its existing index\n- `AuditRetentionJob`: works out the cutoff from the injected clock and deletes in batches of 5,000 so that no single statement holds locks for long, then logs how many events went\n\nThe maintenance scheduler in the admin app will run the job at 02:00 (follow-up PR). Ran it against a staging copy with `AUDIT_RETENTION_DAYS=7`: it removed everything older than a week and the remaining count matched a manual query."
+  },
+  "deleted": []
+}

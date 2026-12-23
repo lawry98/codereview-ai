@@ -1,0 +1,11 @@
+{
+  "slug": "clean-java-session-expiry",
+  "title": "Idle session sweep for a push gateway (Java)",
+  "summary": "Decoy: a session registry removes idle entries while iterating over its entry set, which is safe because the map is a ConcurrentHashMap, and remove(key, value) keeps sessions touched meanwhile.",
+  "languages": ["java"],
+  "pr": {
+    "title": "Close idle client sessions",
+    "description": "Clients that drop off the network without disconnecting (phones going into a tunnel, laptops shut mid-session) leave their session in the registry forever. On the busiest gateway that is a few hundred thousand abandoned sessions after a week, and every one of them still gets fan-out work.\n\n`SessionRegistry.closeIdle(idleTimeout)` closes every session whose last activity is more than `idleTimeout` ago and returns how many it closed, for the gateway's metrics. A session that sees activity while the sweep is running is kept: it is only removed if it is still the same idle session.\n\nThe gateway's housekeeping thread will call it every minute with a 30-minute timeout (wiring in the gateway PR). Tests cover idle and active sessions, the exact-timeout boundary and a sweep that closes every session."
+  },
+  "deleted": []
+}

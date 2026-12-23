@@ -1,0 +1,15 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "src/main/java/com/example/inventory/StockDao.java",
+      "startLine": 54,
+      "endLine": 64,
+      "category": "bug",
+      "severity": "warning",
+      "title": "JDBC resources are released only on the success path, so a failed query leaks a pooled connection",
+      "explanation": "The new method closes the result set, statement and connection by hand at the end. If prepareStatement, executeQuery, next() or the row mapping throws (a statement timeout, a cancelled query, a dropped connection), none of them is closed and the connection never goes back to the shared Hikari pool. Every failure permanently takes one connection, so a spell of slow or failing queries drains the pool and then every other query in the service blocks until it times out. Use try-with-resources for the connection, statement and result set, as find and adjust already do.",
+      "evidence": "Connection connection = dataSource.getConnection();"
+    }
+  ]
+}

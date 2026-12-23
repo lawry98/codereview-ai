@@ -1,0 +1,11 @@
+{
+  "slug": "java-supplier-price-import",
+  "title": "XML price list uploads for suppliers (Java)",
+  "summary": "A Java catalog service that applies supplier price lists adds XML uploads next to CSV, parsing the supplier's file with the JDK DOM parser.",
+  "languages": ["java"],
+  "pr": {
+    "title": "Accept XML price lists from suppliers",
+    "description": "Several suppliers can only export their price list from their ERP as XML, so today our supplier managers convert those files to CSV by hand before uploading them on the supplier's behalf.\n\n`PriceListImporter.importXml(supplierId, in)` reads the ERP format (a `<priceList>` with one `<item>` per SKU holding `<sku>` and `<unitPrice>`) and goes through the same path as CSV: every item is parsed and validated before any price changes, and SKUs the supplier does not carry come back in `unknownSkus` so the portal can list them. A malformed file raises `InvalidPriceListException` with a message the supplier can act on.\n\nThe portal's upload endpoint will route `.xml` files here once this is released (separate PR in supplier-portal). Tried it with sample exports from two of the suppliers who asked for this."
+  },
+  "deleted": []
+}

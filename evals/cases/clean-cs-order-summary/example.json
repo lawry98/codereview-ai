@@ -1,0 +1,11 @@
+{
+  "slug": "clean-cs-order-summary",
+  "title": "Order panel data for a storefront account page (C#)",
+  "summary": "Decoy: the service starts the orders and shipping calls together, awaits Task.WhenAll, then reads .Result on both tasks, which cannot block because both have already completed.",
+  "languages": ["csharp"],
+  "pr": {
+    "title": "Add OrderSummaryService for the account page order panel",
+    "description": "The new order panel on the account page shows an order's status and total next to its delivery tracking. Those live in two different services, so the panel needs both.\n\n`OrderSummaryService.GetAsync(customerId, orderId, ct)` asks the orders service and the shipping service at the same time and combines the answers, so the panel waits for the slower of the two rather than for both one after the other. It returns null when the customer has no order with that id (the orders service scopes the lookup to the customer) and leaves the carrier, tracking number and delivery estimate empty until the order ships. If either service fails, the exception goes to the caller as before.\n\nThe account page endpoint switches to it in a follow-up. This also adds a test project for the Storefront library, with tests for both outcomes and for the two calls overlapping."
+  },
+  "deleted": []
+}
