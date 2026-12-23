@@ -24,7 +24,6 @@ import {
 import {
   FINDING_CATEGORIES,
   groupFindingsByCategory,
-  type FindingCategory,
   type FindingWithId,
 } from '@/core/review/schema';
 import CategoryCard from '@/components/CategoryCard';
@@ -32,6 +31,7 @@ import ScoreBadge from '@/components/ScoreBadge';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
+import { CATEGORY_CONFIG } from '@/lib/categories';
 import { cn, getSeverityColor } from '@/lib/utils';
 
 /**
@@ -98,14 +98,6 @@ const RUN_STEP_ID = '__run';
 const SHORT_INPUT_CHARS = 80;
 const FULL_INPUT_CHARS = 500;
 const MAX_SANDBOX_OUTPUT_CHARS = 4_000;
-
-const CATEGORY_CONFIG: Record<FindingCategory, { title: string; label: string; icon: string }> = {
-  bug: { title: 'Bugs', label: 'Bug', icon: '🐛' },
-  security: { title: 'Security', label: 'Security', icon: '🔒' },
-  performance: { title: 'Performance', label: 'Performance', icon: '⚡' },
-  best_practice: { title: 'Best Practices', label: 'Best practice', icon: '📝' },
-  refactoring: { title: 'Refactoring', label: 'Refactoring', icon: '♻️' },
-};
 
 const STOP_REASON_LABELS: Record<string, string> = {
   step_limit: 'step limit',

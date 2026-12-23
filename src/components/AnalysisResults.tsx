@@ -9,6 +9,7 @@ import CategoryCard from '@/components/CategoryCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { CATEGORY_CONFIG } from '@/lib/categories';
 import { copyToClipboard } from '@/lib/utils';
 import { toast } from 'sonner';
 
@@ -17,13 +18,6 @@ interface AnalysisResultsProps {
 }
 
 /** The five category cards, in display order. Keyed by core's finding categories. */
-const CATEGORY_CONFIG: Record<FindingCategory, { title: string; icon: string }> = {
-  bug: { title: 'Bugs', icon: '🐛' },
-  security: { title: 'Security', icon: '🔒' },
-  performance: { title: 'Performance', icon: '⚡' },
-  best_practice: { title: 'Best Practices', icon: '📝' },
-  refactoring: { title: 'Refactoring', icon: '♻️' },
-};
 const CATEGORY_ORDER = Object.keys(CATEGORY_CONFIG) as FindingCategory[];
 
 export default function AnalysisResults({ analysis }: AnalysisResultsProps) {
