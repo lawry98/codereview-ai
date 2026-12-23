@@ -16,7 +16,13 @@ import {
   mockTextResponse,
   mockToolCallResponse,
 } from "./mock";
-import { MOCK_VERDICT_PREFIX } from "./mock-verify";
+import {
+  buildProverSystemPrompt,
+  buildProverUserPrompt,
+  SANDBOX_PLAN_FORMAT,
+  SandboxPlanSchema,
+} from "../sandbox/protocol";
+import { MOCK_PROVER_DECLINE_REASON, MOCK_VERDICT_PREFIX } from "./mock-verify";
 import { generateStructured } from "./structured";
 import type { ChatRequest, ChatResponse, StreamEvent } from "./types";
 
@@ -319,6 +325,78 @@ describe("default verifier mode", () => {
       decision: "dropped",
       reason: "Scripted.",
     });
+  });
+});
+
+/** A prover request as sandbox/runSandboxProofs builds it. */
+function proverRequest(): ChatRequest {
+  const finding = {
+    id: "f1",
+    category: "security" as const,
+    severity: "critical" as const,
+    file: "src/run.js",
+    line: 3,
+    endLine: null,
+    issue: "eval on input.",
+    suggestion: "Do not eval.",
+    fixedCode: null,
+  };
+  return {
+    system: buildProverSystemPrompt("javascript"),
+    messages: [
+      {
+        role: "user",
+        content: buildProverUserPrompt({
+          finding,
+          files: [{ path: "src/run.js", content: VERIFY_JS }],
+          language: "javascript",
+        }),
+      },
+    ],
+    maxTokens: 8_000,
+    responseFormat: { name: SANDBOX_PLAN_FORMAT, schema: SandboxPlanSchema },
+  };
+}
+
+describe("default prover mode", () => {
+  it("declines every sandbox_plan request with the simulated reason", async () => {
+    const provider = createMockProvider();
+    const plan = SandboxPlanSchema.parse(JSON.parse((await provider.chat(proverRequest())).text));
+    expect(plan).toEqual({
+      testable: false,
+      reason: MOCK_PROVER_DECLINE_REASON,
+      testPath: null,
+      testCode: null,
+      edits: [],
+    });
+    expect(provider.requests).toHaveLength(1);
+  });
+
+  it("works end to end through generateStructured", async () => {
+    const req = proverRequest();
+    const result = await generateStructured({
+      provider: createMockProvider(),
+      schema: SandboxPlanSchema,
+      name: SANDBOX_PLAN_FORMAT,
+      system: req.system,
+      messages: req.messages,
+      maxTokens: 8_000,
+    });
+    expect(result.attempts).toBe(1);
+    expect(result.value.testable).toBe(false);
+    expect(result.value.reason).toBe(MOCK_PROVER_DECLINE_REASON);
+  });
+
+  it("dispatches on the format name only: without it the same prompt gets the snippet heuristic", async () => {
+    const plain: ChatRequest = { ...proverRequest(), responseFormat: undefined };
+    const response = await createMockProvider().chat(plain);
+    expect(ReviewResultSchema.safeParse(JSON.parse(response.text)).success).toBe(true);
+  });
+
+  it("lets a script take precedence over the prover", async () => {
+    const scripted = '{"testable":true,"reason":"Scripted.","testPath":"test/run.test.js","testCode":"x","edits":[]}';
+    const provider = createMockProvider({ script: [mockTextResponse(scripted)] });
+    expect((await provider.chat(proverRequest())).text).toBe(scripted);
   });
 });
 

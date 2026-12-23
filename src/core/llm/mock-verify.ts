@@ -12,10 +12,15 @@
  *
  * Everything it returns is simulated pattern matching, never a real AI check: every reason starts with
  * `MOCK_VERDICT_PREFIX`. Pure and deterministic. mock.ts injects its rule matcher, so there is no import cycle.
+ *
+ * The Mock prover (`mockProverResponse`, same decision) always declines a `sandbox_plan` request: a made-up test or
+ * test output would be a fabricated result even if labelled, so the Mock never writes a sandbox test and no sandbox
+ * runs for a Mock proof.
  */
 import { UNTRUSTED_FINDING_TAG, type FindingVerdict } from "../agent/verify-protocol";
 import { categoriesCompatible } from "../evals/rules";
 import { FINDING_CATEGORIES, type FindingCategory } from "../review/schema";
+import type { SandboxPlan } from "../sandbox/protocol";
 import { languageFromPath } from "../source/paths";
 import { UNTRUSTED_CODE_TAG } from "../untrusted";
 import { estimateTokens, MOCK_MODEL, serializeRequest } from "./mock-agent";
@@ -47,6 +52,33 @@ export function isCommentOnlyLine(line: string): boolean {
 export function mockVerifierResponse(req: ChatRequest, deps: MockVerifierDeps): ChatResponse {
   const verdict = judge(req, deps);
   const text = JSON.stringify(verdict);
+  return {
+    message: { role: "assistant", content: [{ type: "text", text }] },
+    text,
+    toolCalls: [],
+    stopReason: "end_turn",
+    usage: { inputTokens: estimateTokens(serializeRequest(req)), outputTokens: estimateTokens(text) },
+    model: MOCK_MODEL,
+  };
+}
+
+/** The reason of the Mock prover's decline: it is simulated and never writes a sandbox test. */
+export const MOCK_PROVER_DECLINE_REASON = "Simulated: the Mock provider does not write sandbox tests.";
+
+/**
+ * The Mock provider's answer to a prover request (`responseFormat.name === SANDBOX_PLAN_FORMAT`): always the same
+ * declined `sandbox_plan` (`testable: false`, `MOCK_PROVER_DECLINE_REASON`, no test, no edits), whatever the request
+ * says, with a usage estimate. Pure and deterministic.
+ */
+export function mockProverResponse(req: ChatRequest): ChatResponse {
+  const plan: SandboxPlan = {
+    testable: false,
+    reason: MOCK_PROVER_DECLINE_REASON,
+    testPath: null,
+    testCode: null,
+    edits: [],
+  };
+  const text = JSON.stringify(plan);
   return {
     message: { role: "assistant", content: [{ type: "text", text }] },
     text,

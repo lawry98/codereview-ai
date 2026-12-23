@@ -6,6 +6,9 @@
  * - Default mode (no script), verifier requests (`responseFormat.name` is `FINDING_VERDICT_FORMAT`): the
  *   deterministic Mock verifier of mock-verify.ts (re-runs the pattern heuristics on the cited lines; "Simulated
  *   check ..." reasons).
+ * - Default mode (no script), prover requests (`responseFormat.name` is `SANDBOX_PLAN_FORMAT`): the Mock prover of
+ *   mock-verify.ts, which always declines ("Simulated: the Mock provider does not write sandbox tests."), so no
+ *   fake test or sandbox output exists anywhere.
  * - Default mode (no script), agent requests (`req.tools` includes `finish`): plays the deterministic agent policy
  *   of mock-agent.ts (diff or file list -> read -> report heuristic findings -> finish).
  * - Default mode, any other request: returns a `ReviewResult` JSON computed from the code in the request with simple
@@ -17,6 +20,7 @@
 import { scoreFromFindings } from "../agent/findings";
 import { FINDING_VERDICT_FORMAT } from "../agent/verify-protocol";
 import type { FindingCategory, LanguageId, ReviewResult, Severity } from "../review/schema";
+import { SANDBOX_PLAN_FORMAT } from "../sandbox/protocol";
 import {
   estimateTokens,
   MOCK_MODEL,
@@ -24,7 +28,7 @@ import {
   mockAgentResponse,
   serializeRequest,
 } from "./mock-agent";
-import { mockVerifierResponse } from "./mock-verify";
+import { mockProverResponse, mockVerifierResponse } from "./mock-verify";
 import type {
   ChatOptions,
   ChatRequest,
@@ -62,6 +66,7 @@ export function createMockProvider(options: MockProviderOptions = {}): MockProvi
     requests.push(req);
     if (!script) {
       if (isVerifierRequest(req)) return mockVerifierResponse(req, { matchesRule: mockRuleCategories });
+      if (isProverRequest(req)) return mockProverResponse(req);
       return isAgentRequest(req) ? mockAgentResponse(req, { buildReview: buildMockReview }) : heuristicResponse(req);
     }
     const entry = script[cursor];
@@ -147,6 +152,11 @@ function splitIntoDeltas(text: string): string[] {
 /** Verifier calls ask for the `finding_verdict` structured output (agent/verify-protocol.ts). */
 function isVerifierRequest(req: ChatRequest): boolean {
   return req.responseFormat?.name === FINDING_VERDICT_FORMAT;
+}
+
+/** Prover calls ask for the `sandbox_plan` structured output (sandbox/protocol.ts). */
+function isProverRequest(req: ChatRequest): boolean {
+  return req.responseFormat?.name === SANDBOX_PLAN_FORMAT;
 }
 
 /** Agent runs offer the agent tools, which always include `finish` (agent/tools.ts). */

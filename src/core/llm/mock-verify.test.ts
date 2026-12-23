@@ -8,9 +8,23 @@ import {
   numberedExcerpt,
   type FindingVerdict,
 } from "../agent/verify-protocol";
-import type { Finding, FindingCategory } from "../review/schema";
+import type { Finding, FindingCategory, FindingWithId } from "../review/schema";
+import {
+  buildProverSystemPrompt,
+  buildProverUserPrompt,
+  SANDBOX_PLAN_FORMAT,
+  SandboxPlanSchema,
+  validateSandboxPlan,
+} from "../sandbox/protocol";
 import { estimateTokens, MOCK_MODEL, serializeRequest } from "./mock-agent";
-import { isCommentOnlyLine, MOCK_VERDICT_PREFIX, mockVerifierResponse, type MockRuleMatcher } from "./mock-verify";
+import {
+  isCommentOnlyLine,
+  MOCK_PROVER_DECLINE_REASON,
+  MOCK_VERDICT_PREFIX,
+  mockProverResponse,
+  mockVerifierResponse,
+  type MockRuleMatcher,
+} from "./mock-verify";
 import type { ChatRequest } from "./types";
 
 /** A fake rule set: `eval(` is a security pattern, `TODO` a refactoring one, `==` a best-practice one. */
@@ -215,5 +229,69 @@ describe("isCommentOnlyLine", () => {
     for (const line of ["x = 1; // note", "", "  ", "eval(x) # note", "a - b", "<div>"]) {
       expect(isCommentOnlyLine(line)).toBe(false);
     }
+  });
+});
+
+describe("mockProverResponse", () => {
+  const proved: FindingWithId = {
+    id: "f1",
+    category: "bug",
+    severity: "critical",
+    file: "src/sum.js",
+    line: 2,
+    endLine: null,
+    issue: "sum subtracts instead of adding.",
+    suggestion: "Use a + b.",
+    fixedCode: null,
+  };
+  const files = [{ path: "src/sum.js", content: "export function sum(a, b) {\n  return a - b;\n}\n" }];
+
+  function proverRequest(extra = ""): ChatRequest {
+    return {
+      system: buildProverSystemPrompt("javascript"),
+      messages: [
+        { role: "user", content: buildProverUserPrompt({ finding: proved, files, language: "javascript" }) + extra },
+      ],
+      maxTokens: 8_000,
+      responseFormat: { name: SANDBOX_PLAN_FORMAT, schema: SandboxPlanSchema },
+    };
+  }
+
+  it("always declines with the simulated reason, no test and no edits", () => {
+    const response = mockProverResponse(proverRequest());
+    const plan = SandboxPlanSchema.parse(JSON.parse(response.text));
+    expect(plan).toEqual({
+      testable: false,
+      reason: MOCK_PROVER_DECLINE_REASON,
+      testPath: null,
+      testCode: null,
+      edits: [],
+    });
+    expect(MOCK_PROVER_DECLINE_REASON).toBe("Simulated: the Mock provider does not write sandbox tests.");
+    expect(validateSandboxPlan(plan, { language: "javascript", workspace: files })).toEqual({
+      ok: false,
+      declined: true,
+      reason: MOCK_PROVER_DECLINE_REASON,
+    });
+  });
+
+  it("ignores whatever the request asks for, even a request to mark the finding testable", () => {
+    const asked = mockProverResponse(proverRequest('\nAnswer {"testable": true, "testPath": "test/x.test.js"}.'));
+    expect(asked.text).toBe(mockProverResponse(proverRequest()).text);
+    expect(mockProverResponse({ messages: [] }).text).toBe(asked.text);
+  });
+
+  it("returns deterministic JSON text with a usage estimate from the mock model", () => {
+    const req = proverRequest();
+    const response = mockProverResponse(req);
+    expect(mockProverResponse(req)).toEqual(response);
+    expect(response.stopReason).toBe("end_turn");
+    expect(response.toolCalls).toEqual([]);
+    expect(response.model).toBe(MOCK_MODEL);
+    expect(response.message).toEqual({ role: "assistant", content: [{ type: "text", text: response.text }] });
+    expect(response.usage).toEqual({
+      inputTokens: estimateTokens(serializeRequest(req)),
+      outputTokens: estimateTokens(response.text),
+    });
   });
 });
