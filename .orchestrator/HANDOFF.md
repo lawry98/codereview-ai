@@ -1,17 +1,16 @@
 # HANDOFF (orchestrator resume note)
 - Current phase: 2 (Recruiter-proof demo). 19 tasks P2-T01..T19.
 - Phase 2 starting sha: daa6579
-- Last pushed sha: daa6579 (Phases 0-1 complete, gates green)
-- Done: Phase 0, Phase 1 (P1-T01..T14, P1-FIX-01, 2 gate rounds)
-- Order: T01→T02→T03→T04 (solo) → {T07,T08} → T05 → T06 (solo, catalog regen) → T09 solo → {T10,T12,T13} → T11 solo → {T14,T15,T16} → T18 solo → T17 → T19 → GATE
+- Last pushed sha: daa6579 (Phases 0-1 complete)
+- Done: P2-T01, T02, T03, T04, T07, T08 (last commit 6aac7ad)
+- In flight: P2-T05 solo (2 examples)
+- Order: T05 → T06 (solo, catalog regen) → T09 solo → {T10,T12,T13} → T11 solo → {T14,T15,T16} → T18 solo → T17 → T19 → GATE
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
-- Open risks: no AI key → recordings must be mock "simulated"; no VERCEL_TOKEN (P0-F01); docker daemon down (P4); GitHub proxy reaches only lawry98/codereview-ai; Node fetch needs NODE_USE_ENV_PROXY=1 for live GitHub here
-- Core entry points: reviewTarget(input,{provider,config,emit,signal,fetch}) in src/core/agent/review-target.ts; runAgentReview/runAgentLoop in run-agent.ts; reviewCode for snippets; createProvider({apiKey}) supports BYOK override; sseResponse/readRunEventStream in src/lib/sse.ts; RunTimeline component; useReviewRun hook
-- Notes for P2: rate limit shared /api/analyze+/api/review (demo credits may want own scope); a caller wrapping a source without budget before runAgentReview disables maxFileReads (first wrapper wins); client code imports SDK-free modules only; vitest.setup blocks unstubbed fetch; stopReason normal = 'finished'
-- Servers: free port; kill next-server child by PID too
+- Open risks: no AI key → recordings mock "simulated"; no VERCEL_TOKEN (P0-F01); docker daemon down (P4); GitHub proxy only lawry98/codereview-ai; live GitHub from node needs NODE_USE_ENV_PROXY=1
+- Core: reviewTarget/parseReviewTargetInput ({url}|{demo}); createDemoSource (slug kept out of model prompt; label = PR title); RunRecording/createRunRecorder/sanitizeRecording/redactSecrets; credits.ts (async WebCrypto; consumeCredit only with ids from its own fns); byok.ts parseByok; share.ts saveRun (callers pass secrets [byokKey, ...secretValues(config)]) / getRun (demo-* → bundled); replay.ts replayEvents/replayDelays
+- P2-T09: barrel must export credits, byok, share, replay. /api/review already uses parseReviewTargetInput under old limiter
+- Eval bias guard: no slug in model-facing prompts (test loops all catalog examples)
+- demo/ excluded from tsc + eslint (example code imports express/pg etc.)
+- Servers: free port; kill next-server child by PID too. vitest.setup blocks unstubbed fetch
 - GATE: npm run lint && npm run typecheck && npm test && npm run build
-- In flight: batch {P2-T07, P2-T08}
-- P2-T04: replace demo placeholder test in src/core/agent/review-target.test.ts
-- P2-T08: saveRun must check MAX_RECORDING_BYTES via recordingByteLength (schema doesn't)
-- Eval bias: slug in model-facing prompt leaks bug type → P2-T04 told to keep slug out of model prompt (neutral title/label); P3 must check too

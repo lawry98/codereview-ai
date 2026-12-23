@@ -1,0 +1,26 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "catalog/pagination.py",
+      "startLine": 42,
+      "endLine": 46,
+      "category": "bug",
+      "severity": "warning",
+      "title": "Page slice starts one item late, so the first item of every page is never returned",
+      "explanation": "first is the 1-based position used for the from/to metadata, but it is also used as the 0-based slice start: items[first:last] returns indices first..last-1, one past the page's real start. Every page drops its first item and returns per_page - 1 results (with 45 courses and per_page=20, courses 1, 21 and 41 never appear on any page), and a listing with a single match returns an empty page even though total is 1. from/to and total no longer agree with the items returned. Slice with items[first - 1:last] (or compute a 0-based start = (number - 1) * size and use items[start:start + size]).",
+      "evidence": "items[first:last]"
+    },
+    {
+      "id": "b2",
+      "file": "catalog/routes.py",
+      "startLine": 17,
+      "endLine": 22,
+      "category": "bug",
+      "severity": "warning",
+      "title": "Mutable default argument makes filters persist across requests",
+      "explanation": "The filters={} default is created once, when the function is defined, and parse_filters mutates and returns that same dict on every call that omits the argument, which is every call from _course_page. Filters therefore accumulate across requests and across users: after one request with ?level=advanced, a plain GET /courses (or any category listing) keeps returning only advanced courses until the process restarts, and a later ?language=en is combined with the stale level. Values can be overwritten but never removed, and concurrent requests mutate the shared dict. Use filters: dict[str, str] | None = None and start from a fresh dict (filters = dict(filters or {})), or simply build and return a new dict.",
+      "evidence": "filters: dict[str, str] = {}"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "slug": "py-pagination-off-by-one",
+  "title": "Paginated course listings (Python, Flask)",
+  "summary": "A small Flask course-catalog service adds page-based pagination and level/language filters to its listing endpoints.",
+  "languages": ["python"],
+  "pr": {
+    "title": "Paginate course listings and add level/language filters",
+    "description": "The catalog is past 400 courses and `GET /courses` returns all of them in a single response, which makes the browse page slow to load and render.\n\nThis adds page-based pagination to both listing endpoints (`/courses` and `/categories/<category>/courses`):\n\n- `page` (default 1) and `per_page` (default 20, capped at 100); values that are not positive integers return 400\n- responses include `page`, `per_page`, `total`, `pages`, `from` and `to`, so the UI can render \"Showing 21-40 of 412\" and the pager\n- optional `level` and `language` filters, matched case-insensitively\n\nThe helper lives in `catalog/pagination.py` so the instructor and review listings can use it next.\n\nHeads-up for API consumers: the listings now return the first page only unless `page`/`per_page` are passed.\n\nChecked locally:\n\n```\ncurl 'localhost:8000/courses?per_page=5'\ncurl 'localhost:8000/courses?page=2&level=beginner'\ncurl 'localhost:8000/categories/data-science/courses?language=en'\n```"
+  },
+  "deleted": []
+}
