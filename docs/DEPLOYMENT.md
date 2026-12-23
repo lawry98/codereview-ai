@@ -16,19 +16,24 @@ All are read on the server at request time, never at build time, and none is exp
 
 | Variable | Effect |
 | --- | --- |
-| `AI_PROVIDER` | `anthropic`, `openai` or `mock`. Unset: `anthropic` if `ANTHROPIC_API_KEY` is set, else `openai` if `OPENAI_API_KEY` is set, else `mock`. Naming `anthropic`/`openai` without its key is a configuration error (`/api/analyze` answers 500, `/api/health` reports `degraded`). |
+| `AI_PROVIDER` | `anthropic`, `openai` or `mock`. Unset: `anthropic` if `ANTHROPIC_API_KEY` is set, else `openai` if `OPENAI_API_KEY` is set, else `mock`. Naming `anthropic`/`openai` without its key is a configuration error (`/api/analyze` and `/api/review` answer 500, `/api/health` reports `degraded`). |
 | `ANTHROPIC_API_KEY` | Enables the Anthropic provider (the default when set). Get one from the [Anthropic Console](https://console.anthropic.com/settings/keys). |
 | `ANTHROPIC_MODEL` | Anthropic model ID. Default `claude-opus-5-5`. |
 | `OPENAI_API_KEY` | Enables the OpenAI provider (Responses API). Get one from the [OpenAI dashboard](https://platform.openai.com/api-keys). |
 | `OPENAI_MODEL` | OpenAI model ID. Default `gpt-5`. |
+| `GITHUB_TOKEN` | Authenticates the GitHub API calls behind [GitHub PR reviews](#github-pr-reviews-apireview): 5,000 requests/hour and private repositories the token can read. Unset: anonymous requests, public repositories only, 60 requests/hour per outbound IP. Read access is enough: a fine-grained token with **Public repositories** (read-only) access, or, for private repos, **Contents** and **Pull requests** set to Read-only on the selected repositories. Create one at [github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new). |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | When **both** are set, rate-limit counters live in [Upstash Redis](https://upstash.com/) and are shared by every server instance. Otherwise each instance keeps its own in-memory counters. See [Shared rate limits with Upstash](#shared-rate-limits-with-upstash). |
-| `RATE_LIMIT_PER_DAY` | Successful reviews allowed per client IP per UTC day. Default `3`; invalid values fall back to the default. Failed reviews don't count. |
+| `RATE_LIMIT_PER_DAY` | Successful reviews allowed per client IP per UTC day, shared by `/api/analyze` and `/api/review`. Default `3`; invalid values fall back to the default. Failed reviews don't count; a URL review that ends with `done` counts, even when an agent limit stopped it. |
 
 The deploy workflow also uses three **GitHub Actions secrets**: `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`. They are not app variables; see [Option 1C](#c-through-the-github-actions-deploy-workflow).
 
 ### Zero-key simulated mode
 
-With no provider key the app uses a deterministic **Mock** provider: the same code always gets the same review, built from simple pattern checks, with no network calls. Every mock result is marked `simulated: true` in the API response and carries a **Simulated** badge in the UI, so it is never mistaken for a real AI review. This is what CI, the tests and a fresh deploy without keys run on. Add `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` to switch to real reviews; no code change or rebuild is needed beyond restarting or redeploying so the new variables are picked up.
+With no provider key the app uses a deterministic **Mock** provider: the same code always gets the same review, built from simple pattern checks, with no network calls. Every mock result is marked `simulated: true` in the API response and carries a **Simulated** badge in the UI, so it is never mistaken for a real AI review. This is what CI, the tests and a fresh deploy without keys run on.
+
+GitHub URL reviews work the same way: the Mock provider's default agent policy really fetches the pull request or repository from GitHub and drives the real agent tools (the diff or file list, up to 3 file reads, up to 5 pattern-based findings, then `finish`), so the live timeline shows a genuine event stream. Its findings come from simple heuristics, not an AI, and the run is labelled accordingly: the `done` event has `simulated: true` and its summary starts with "Simulated review".
+
+Add `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` to switch to real reviews; no code change or rebuild is needed beyond restarting or redeploying so the new variables are picked up.
 
 ### Health check
 
@@ -45,12 +50,45 @@ curl -s https://<your-app>/api/health
 | Field | Meaning |
 | --- | --- |
 | `status` | `ok`, or `degraded` when the configuration is invalid (for example `AI_PROVIDER=openai` without `OPENAI_API_KEY`, or a `UPSTASH_REDIS_REST_URL` that isn't an http(s) URL). A degraded response is still HTTP 200, sets `provider`, `model`, `simulated` and `store` to `null`, and adds an `error` message that names the variable to fix (never its value). |
-| `provider` / `model` | The provider and model `/api/analyze` will use. |
+| `provider` / `model` | The provider and model `/api/analyze` and `/api/review` will use. |
 | `simulated` | `true` when the Mock provider is active (zero-key mode). |
 | `store` | `upstash` (shared counters) or `memory` (per instance). |
 | `commit` | `VERCEL_GIT_COMMIT_SHA` on Vercel deployments linked to Git; `null` elsewhere (local, Docker, and CLI deploys where Vercel doesn't set it). |
 
-Responses are never cached (`Cache-Control: no-store`), so the endpoint is safe to use for uptime monitors.
+Responses are never cached (`Cache-Control: no-store`), so the endpoint is safe to use for uptime monitors. It does not report `GITHUB_TOKEN`; to check GitHub access, run the [stream check](#check-the-stream) below.
+
+---
+
+## GitHub PR reviews (`/api/review`)
+
+`POST /api/review` takes `{ "url": "<GitHub pull request or repository URL>" }` and streams the review agent's run as Server-Sent Events: one `RunEvent` per frame (`id: <seq>`, `event: <type>`, `data: <json>`; `step_started`, `tool_call`, `tool_result` and `finding` events, schemas in `src/core/events.ts`), ending with `event: done` or, if the run fails, `event: error`. Invalid input (`400`, including any non-`github.com` URL), an oversized body (`413`), the daily limit (`429`) and configuration errors (`500`) are answered with plain JSON `{ "error": string }` before anything streams. The server needs outbound HTTPS to `api.github.com`, and to the AI provider when a key is set.
+
+What the host has to allow:
+
+- **Node.js runtime, never cached.** The route sets `runtime = 'nodejs'` and `dynamic = 'force-dynamic'`.
+- **Requests of up to 5 minutes.** Each run has hard limits: 240 seconds of agent wall time, 20 model turns, 60 tool calls, 400,000 tokens and 200,000 bytes per file (`DEFAULT_AGENT_LIMITS` in `src/core/agent/types.ts`). The route sets `maxDuration = 300` to leave room for the GitHub fetches before the first step and the final events. On Vercel that needs **Fluid compute**, the default on new projects (check Project → Settings → Functions); without it the Hobby plan caps functions at 60 seconds. On other hosts, every proxy and load balancer in front of the app must allow 5-minute responses (Cloud Run's default request timeout is 300 seconds).
+- **Unbuffered streaming.** Responses carry `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-cache, no-transform` (no caching, and no compression that would hold events back) and `X-Accel-Buffering: no` (nginx honours it by default), plus a `: ping` comment every 15 seconds so idle connections stay open. Any other proxy you add must pass the stream through without buffering, or the timeline only appears when the run ends.
+- **GitHub API quota.** A run makes several GitHub API requests (pull request or repository metadata, the changed files, the file tree, one per file read). Anonymous requests are limited to 60 per hour per outbound IP, and serverless functions share outbound IPs with other projects, so set `GITHUB_TOKEN` in production. When GitHub refuses, the stream ends with an `event: error` frame whose code is `source_rate_limit`.
+
+A run that ends with `done` counts toward `RATE_LIMIT_PER_DAY` (the same counter as `/api/analyze`); a run that fails or whose client disconnects (the run is then cancelled) does not.
+
+### Check the stream
+
+```bash
+BASE=https://<your-app>
+```
+
+```bash
+curl -N -X POST $BASE/api/review -H 'content-type: application/json' -d '{"url":"https://github.com/lawry98/codereview-ai/pull/1"}'
+```
+
+Frames arrive one by one while the agent works, and the output ends with an `event: done` frame followed by its `data:` line. To check only the event types:
+
+```bash
+curl -sN -X POST $BASE/api/review -H 'content-type: application/json' -d '{"url":"https://github.com/lawry98/codereview-ai/pull/1"}' | grep '^event:' | tail -n 1
+```
+
+It must print `event: done`. If it prints `event: error`, run the first command to see that frame's `data:` line: its `code` and `message` name the cause (for example `source_rate_limit`: set `GITHUB_TOKEN`). Without an AI key the `done` data contains `"simulated":true`; with one, `"simulated":false`. If everything arrives at once at the end, something between you and the app is buffering the response.
 
 ---
 
@@ -65,6 +103,7 @@ Vercel is built by the Next.js team and needs no configuration for this project.
 3. Vercel detects Next.js automatically. Leave the build settings as they are.
 4. Under **Environment Variables**, add what you need (all optional; see [Environment variables](#environment-variables)):
    - `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY` for real reviews (without them the deploy runs in simulated mode)
+   - `GITHUB_TOKEN` for GitHub PR reviews (strongly recommended: without it every function shares the anonymous limit of 60 GitHub requests per hour per IP; see [GitHub PR reviews](#github-pr-reviews-apireview))
    - `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` for shared rate limits
    - *(optional)* `AI_PROVIDER`, `ANTHROPIC_MODEL`, `OPENAI_MODEL`, `RATE_LIMIT_PER_DAY`
 5. Click **Deploy**. You'll get a URL like `https://codereview-ai-<you>.vercel.app`. Open `/api/health` on it to confirm the modes.
@@ -96,7 +135,7 @@ vercel env add ANTHROPIC_API_KEY production
 vercel --prod
 ```
 
-Repeat `vercel env add <NAME> production` for any other variable you want (for example `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`).
+Repeat `vercel env add <NAME> production` for any other variable you want (for example `GITHUB_TOKEN`, `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`).
 
 ### C. Through the GitHub Actions deploy workflow
 
@@ -166,7 +205,7 @@ Without Upstash each serverless instance keeps its own in-memory counters, which
 - **Custom domain:** Project → Settings → Domains.
 - **Rename the URL:** Project → Settings → General → Project Name controls the `*.vercel.app` subdomain.
 - **Analytics:** enable Web Analytics in the project dashboard for page-view stats.
-- **Function duration:** `/api/analyze` sets `maxDuration = 60` seconds, which every plan allows. If reviews of very large files time out (`504` in the logs), raise it in `src/app/api/analyze/route.ts` to whatever your plan permits; with Fluid compute that's up to 300 seconds.
+- **Function duration:** `/api/analyze` sets `maxDuration = 60` seconds, which every plan allows. If reviews of very large files time out (`504` in the logs), raise it in `src/app/api/analyze/route.ts` to whatever your plan permits; with Fluid compute that's up to 300 seconds. `/api/review` already sets `maxDuration = 300` and needs Fluid compute (see [GitHub PR reviews](#github-pr-reviews-apireview)).
 
 > **Note:** Vercel's Hobby plan is for non-commercial use. For a portfolio project that's fine; move to Pro if you monetize it.
 
@@ -241,7 +280,7 @@ docker run -p 3000:3000 codereview-ai
 With a real provider and shared store:
 
 ```bash
-docker run -p 3000:3000 -e ANTHROPIC_API_KEY=sk-ant-... -e UPSTASH_REDIS_REST_URL=https://... -e UPSTASH_REDIS_REST_TOKEN=... codereview-ai
+docker run -p 3000:3000 -e ANTHROPIC_API_KEY=sk-ant-... -e GITHUB_TOKEN=github_pat_... -e UPSTASH_REDIS_REST_URL=https://... -e UPSTASH_REDIS_REST_TOKEN=... codereview-ai
 ```
 
 ```bash
@@ -255,6 +294,7 @@ The image uses Next.js [standalone output](https://nextjs.org/docs/app/api-refer
 ## Production checklist
 
 - [ ] **Check `/api/health` after every deploy.** `provider`, `simulated` and `store` should be what you expect. `"simulated": true` means no provider key reached the server; `"status": "degraded"` names the variable to fix.
+- [ ] **Set `GITHUB_TOKEN`** (read-only) so GitHub PR reviews don't run into the anonymous 60 requests/hour limit, then run the [stream check](#check-the-stream): the last event must be `event: done`.
 - [ ] **Set spend limits** in the [Anthropic Console](https://console.anthropic.com/settings/limits) and/or the [OpenAI dashboard](https://platform.openai.com/settings/organization/limits). This is your real safety net against unexpected bills.
 - [ ] **Tune `RATE_LIMIT_PER_DAY`.** The default is 3 successful reviews per IP per day.
 - [ ] **Share rate-limit counters across instances.** Set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` ([see above](#shared-rate-limits-with-upstash)) so every instance uses the same counts and they survive cold starts. Without them the limiter falls back to per-instance memory, which only deters casual abuse. Even with Upstash, a few concurrent requests can slightly overshoot the limit, because usage is recorded after a review succeeds.
