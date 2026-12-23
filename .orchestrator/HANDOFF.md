@@ -2,8 +2,8 @@
 - Current phase: 1 (Make it an agent). 14 tasks P1-T01..T14.
 - Phase 1 starting sha: c7ac14e
 - Last pushed sha: c7ac14e (Phase 0 complete)
-- Done: P1-T01..T09, T12 (last commit 1e1499c)
-- In flight: T10 solo
+- Done: P1-T01..T10, T12 (last commit 1dc77e2)
+- In flight: T11 solo (SSE route)
 - Next: T11 → {T13, T14} parallel → PHASE GATE
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
