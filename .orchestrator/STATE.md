@@ -1,7 +1,7 @@
 live_provider: no
 live_spend_usd: 0
 deployed_url: none
-current_phase: 3
+current_phase: 4
 env: GITHUB_TOKEN yes; VERCEL_TOKEN no; UPSTASH no; docker CLI yes, daemon not running; ffmpeg 6.1.1 yes
 
 # Tasks
@@ -80,4 +80,9 @@ P3-T15 | done | 1 | 949d16f | eval CLI + barrel; P3-F01: do not commit 0-case ea
 P3-T16 | done | 1 | e1ea1f5 | /evals page
 P3-BV6 | done | 1 | a986aeb | role=article a11y fix
 P3-T17 | done | 1 | 76167f1 | README evals (pending), evals/README, P3-F01
-P3-gate | in-progress | 0 | - | round 1
+P3-gate | done | 1 | ea4d7f8 | pushed; budget holds worst case of aborted calls
+P4-plan | done | 1 | dbe7a8b | 20 tasks, 7 waves, 16 decisions
+P4-T01 | implemented | 1 | - | awaiting BV
+P4-T04 | implemented | 1 | - | awaiting BV; verdict reason cap 500 must equal events MAX_VERDICT_REASON_CHARS
+P4-T07 | implemented | 1 | - | awaiting BV; needs T01 events committed first
+P4-BV1 | in-progress | 0 | - | verify T01+T04+T07

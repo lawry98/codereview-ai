@@ -1,26 +1,24 @@
 # HANDOFF (orchestrator resume note)
-- Current phase: 3 (Evals). 17 tasks P3-T01..T17 (plan 3549e2e).
-- Phase 3 starting sha: 5448871
-- Last pushed sha: 5448871 (Phases 0-2 complete, gates green, 1423 tests)
-- Done: Phases 0-2; P3-T01..T17 (last T17 76167f1; suite 40 cases/12 clean/41 bugs/10 langs; per-task shas in STATE)
-- Order: {T01,T02} → {T03,T05,T06} → {T04,T07..T12 parallel, max 3 at once} → T13 → T14 → {T15,T16} → T17 → GATE
-- Mock eval output → gitignored evals/local/; only --live full-suite → evals/results/; /evals shows "No results yet"
-- Case authoring: avoid duplicate defects (read existing answer-key titles first); TS cases with plain tsc: no "type":"module" + extensionless imports (P3-BV3)
-- Parallel tasks: each uses its own scratch subdirectory (shared scratchpad clobbered in B4)
-- Any case edit changes suite digest → rerun `npm run eval:index` (drift test)
-- Stale .next/types can break typecheck after route changes; rebuild fixes (CI unaffected)
-- In flight: P3 PHASE GATE round 1
+- Current phase: 4 (Multi-agent and verification). 20 tasks P4-T01..T20 (plan dbe7a8b).
+- Phase 4 starting sha: ea4d7f8
+- Last pushed sha: ea4d7f8 (Phases 0-3 complete, gates green, 1865 tests)
+- Done: Phases 0, 1, 2, 3 (per-task commits in STATE.md)
+- P4 batches (max 3): B1 {T01,T04,T07} → B2 {T02,T03,T08} → B3 {T05,T09,T11} → B4 {T14,T06,T10} → B5 {T15,T12,T16} → B6 {T13,T18,T17} → T19 → T20 → GATE
+- P4 defaults: API/evals single-agent (mode: multi-agent opt-in); demo recordings re-recorded multi-agent Mock (T18); Mock test-writer declines (no fake sandbox output); SANDBOX_PROVIDER off here
+- In flight: P4 batch 1 {T01,T04,T07}
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
-- Open risks: no AI key → recordings mock "simulated"; no VERCEL_TOKEN (P0-F01); docker daemon down (P4); GitHub proxy only lawry98/codereview-ai; live GitHub from node needs NODE_USE_ENV_PROXY=1
-- Core: reviewTarget/parseReviewTargetInput ({url}|{demo}); createDemoSource (slug kept out of model prompt; label = PR title); RunRecording/createRunRecorder/sanitizeRecording/redactSecrets; credits.ts; byok.ts; share.ts saveRun/getRun (demo-* → bundled); replay.ts
-- Store + fallback cookie secret live on globalThis (Next bundles route handlers/pages separately) — P2-gate
-- Eval bias guard: no slug in model-facing prompts (test loops all catalog examples)
-- demo/ excluded from tsc + eslint (example code imports express/pg etc.)
-- Servers: free port; kill next-server child by PID too. vitest.setup blocks unstubbed fetch
+- Open risks: no AI key → recordings mock "simulated", eval results pending (P3-F01); no VERCEL_TOKEN (P0-F01); docker daemon down (P4: test Docker adapter with mocks + FOLLOWUP); GitHub proxy only lawry98/codereview-ai; live GitHub from node needs NODE_USE_ENV_PROXY=1
+- Core: reviewTarget/parseReviewTargetInput ({url}|{demo}); createExampleSource/createDemoSource (slug never in model prompt; label = PR title); runs/ recording+share+replay; credits.ts; byok.ts; evals/ (rules, pricing, schema, match, cases, budget, run, results-fs, published, cli)
+- Events: src/core/events.ts single typed stream; PLAN lists "verdict" and "sandbox result" event types for P4
+- Store + fallback cookie secret live on globalThis (Next bundles route handlers/pages separately)
+- Eval bias guard (run.test.ts) loops all 40 cases; any new model-facing prompt (specialists/verifier) must keep slugs/answer keys out
+- Eval harness: runEvalSuite wraps provider once with createBudgetedProvider; P4 multi-agent must route ALL model calls through the passed provider so budget + metering still hold
+- Any case edit changes suite digest → rerun `npm run eval:index` (drift test)
+- demo/ and evals/ excluded from tsc + eslint
+- Servers: free port; kill next-server child by PID too. vitest.setup blocks unstubbed fetch. Stale .next/types can break typecheck after route changes → rebuild
+- Parallel tasks: each uses own scratch subdirectory; avoid file overlap
+- Do not run `npx prettier` (repo has no Prettier; rewraps to 80 cols)
 - GATE: npm run lint && npm run typecheck && npm test && npm run build
-- P3 notes: reuse demo examples + answer keys; 40 cases incl. clean; ±3-line match; one price table (inputTokens excl. cache in both adapters); EVAL_BUDGET_USD default 10; no live provider → harness tested on Mock only, no published numbers, /evals shows "No results yet"
-- P3: injection comment in js-jwt-decode auth.js:4-9 → security finding there counts neutral, not FP (P2-T06-01)
-- P4: docker daemon down → Docker adapter tested with mocks + FOLLOWUP; watch callers wrapping source without budget (maxFileReads)
+- P4 watch: callers wrapping a source with no budget disable maxFileReads (cachedSource first wrapper wins); PR code runs only in sandbox, no secrets in its env; sandbox off cleanly when neither Docker nor Vercel Sandbox available
 - next start warns with output: standalone; final verifier may need node .next/standalone/server.js
-- Minor known: if saveRun fails client still shows share link (logged server-side)
