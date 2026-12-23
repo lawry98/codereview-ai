@@ -1,7 +1,8 @@
 /**
  * Turns a `ReviewTarget` into the `CodeSource` that serves it. The one place a surface's target becomes a source,
  * so the web route, GitHub App, MCP server and CLI never build GitHub clients themselves. Kinds: GitHub PR/repo and
- * (P2) `demo { slug }`; a later phase adds (P5) `local { root }`.
+ * (P2) `demo { slug }`. A local directory is never a `ReviewTarget` (P5-plan-01): only the CLI builds one, with
+ * `createLocalSource` (./local.ts), and reviews it through `reviewSource`; `{ kind: "local" }` is rejected here.
  *
  * Server-only: it pulls in the GitHub SDK (Octokit) and the bundled demo catalog. Client components import `./types`
  * instead.

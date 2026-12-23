@@ -74,7 +74,10 @@ describe("ReviewTargetSchema", () => {
     ["a ref with a space", { kind: "github_repo", owner: "o", repo: "r", ref: "my branch" }],
     ["a demo without a slug", { kind: "demo" }],
     ["a demo with an invalid slug", { kind: "demo", slug: "../x" }],
-    ["a local target (not yet supported)", { kind: "local", root: "/" }],
+    // `local` is a source kind only, never a target (P5-plan-01): no surface input may name a filesystem path.
+    ["a local target with a root", { kind: "local", root: "/" }],
+    ["a local target with a path", { kind: "local", path: "." }],
+    ["a bare local target", { kind: "local" }],
   ])("rejects %s", (_name, value) => {
     expect(ReviewTargetSchema.safeParse(value).success).toBe(false);
   });
@@ -178,8 +181,15 @@ describe("isValidGitRef", () => {
 
 describe("source contract constants", () => {
   it("lists the source kinds and changed-file statuses", () => {
-    expect(SOURCE_KINDS).toEqual(["github_pr", "github_repo", "memory", "demo"]);
+    expect(SOURCE_KINDS).toEqual(["github_pr", "github_repo", "memory", "demo", "local"]);
     expect(CHANGED_FILE_STATUSES).toEqual(["added", "modified", "removed", "renamed", "other"]);
+  });
+
+  it("keeps local a source kind only, never a review target kind", () => {
+    const targetKinds = ReviewTargetSchema.options.map((option) => option.shape.kind.value);
+    expect(targetKinds).toEqual(["github_pr", "github_repo", "demo"]);
+    expect(SOURCE_KINDS).toContain("local");
+    expect(targetKinds).not.toContain("local");
   });
 
   it("types a minimal CodeSource implementation", async () => {

@@ -1,5 +1,5 @@
 /**
- * Review targets and the `CodeSource` contract every source (GitHub, memory, demo; later local) implements.
+ * Review targets and the `CodeSource` contract every source (GitHub, memory, demo, local) implements.
  *
  * Zod schemas and types only: this module is SDK-free so client components may import it directly
  * (`@/core/source/types`). The agent tools, search and the web UI depend only on these shapes, never on a
@@ -98,7 +98,9 @@ export const GitHubTargetSchema = z.discriminatedUnion("kind", [GitHubPrTargetSc
 /**
  * What to review. GitHub targets are built from untrusted input by `parseGitHubUrl` (src/core/github/url.ts), demo
  * targets from a `{ demo: slug }` request body; this schema validates them again wherever a target crosses a trust
- * boundary. A later phase adds (P5) `local { root }`.
+ * boundary. There is deliberately no `local` target (P5-plan-01): a local directory is only a source kind, built by
+ * the CLI with `createLocalSource` (src/core/source/local.ts, outside the barrel), so no web, MCP or webhook input can
+ * name a filesystem path and recordings never hold host paths. This schema rejects `{ kind: "local" }`.
  */
 export const ReviewTargetSchema = z.discriminatedUnion("kind", [
   GitHubPrTargetSchema,
@@ -113,20 +115,29 @@ export type DemoTarget = z.infer<typeof DemoTargetSchema>;
 export type ReviewTarget = z.infer<typeof ReviewTargetSchema>;
 export type ReviewTargetKind = ReviewTarget["kind"];
 
-/** Kinds of `CodeSource`. A later phase adds (P5) `local`. */
-export const SOURCE_KINDS = ["github_pr", "github_repo", "memory", "demo"] as const;
+/**
+ * Kinds of `CodeSource`. `local` (P5, a directory on the CLI's machine) is a source kind only, never a
+ * `ReviewTarget` kind: `ReviewTargetSchema` and `createSourceForTarget` reject it.
+ */
+export const SOURCE_KINDS = ["github_pr", "github_repo", "memory", "demo", "local"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 
 /** Metadata about what is being reviewed. `title` and `description` are untrusted (PR author's text). */
 export interface SourceInfo {
   kind: SourceKind;
-  /** Short human-readable label, e.g. `owner/repo#12`, `owner/repo`, `owner/repo@ref` or `demo/<slug>`. */
+  /**
+   * Short human-readable label, e.g. `owner/repo#12`, `owner/repo`, `owner/repo@ref`, `demo/<slug>` or, for a local
+   * source, the directory's base name (never an absolute path).
+   */
   label: string;
   /** PR title; null for repository and memory sources without one. Untrusted. */
   title: string | null;
   /** PR description or repository description. Untrusted. */
   description: string | null;
-  /** Revision every read uses: the PR head sha, the resolved commit sha, or a fixed id for memory sources. */
+  /**
+   * Revision every read uses: the PR head sha, the resolved commit sha, or a fixed id for memory sources (`memory`)
+   * and local sources (`working-tree`).
+   */
   ref: string;
   /** PR base sha; null when there is no base (repository and memory sources). */
   baseRef: string | null;
