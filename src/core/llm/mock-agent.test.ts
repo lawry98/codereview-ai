@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createFindingCollector, scoreFromFindings, type FindingCollector } from "../agent/findings";
 import { buildAgentSystemPrompt, buildAgentUserPrompt } from "../agent/prompt";
 import { AGENT_TOOL_INPUT_SCHEMAS, buildAgentTools, executeAgentTool, type AgentToolFinish } from "../agent/tools";
+import { focusCategoriesLine, SPECIALISTS, specialistById, type Specialist } from "../agent/specialists";
 import { isAgentToolName, resolveAgentLimits, type AgentLimits } from "../agent/types";
 import { createMemorySource } from "../source/memory";
 import type { ChangedFile, CodeSource } from "../source/types";
@@ -13,6 +14,7 @@ import {
   MOCK_MODEL,
   MOCK_SUMMARY_PREFIX,
   mockAgentResponse,
+  mockFocusCategories,
   serializeRequest,
 } from "./mock-agent";
 import type { ChatRequest, ChatResponse, Message, StreamEvent, ToolCall, UserPart } from "./types";
@@ -34,6 +36,31 @@ const EVAL_LINE = 4;
 const LOOSE_EQUALITY_LINE = 5;
 
 const CLEAN_TS = "export const add = (a: number, b: number): number => a + b;\n";
+
+/** One finding of every category: 6 in all, one more than the Mock's cap of 5. */
+const MIXED_TS = [
+  'import { db } from "./db";',
+  "",
+  "export async function run(input: string, ids: string[]) {",
+  "  const value = eval(input);",
+  "  if (value == null) return 0;",
+  "  ids.forEach(async (id) => { await db.drop(id); });",
+  "  const copy = JSON.parse(JSON.stringify(value));",
+  "  // TODO: validate ids",
+  "  const hash = md5(input);",
+  "  return db.save(copy, hash);",
+  "}",
+  "",
+].join("\n");
+/** Line, severity and category of each MIXED_TS finding, in line order. */
+const MIXED = {
+  eval: "4:critical:security",
+  looseEquality: "5:info:best_practice",
+  forEachAsync: "6:warning:bug",
+  jsonClone: "7:info:performance",
+  todo: "8:info:refactoring",
+  md5: "9:warning:security",
+} as const;
 
 function changed(path: string, status: ChangedFile["status"], patch = "@@ -1 +1 @@\n-old\n+new"): ChangedFile {
   return { path, previousPath: null, status, additions: 1, deletions: 1, patch };
@@ -60,8 +87,12 @@ interface Played {
  * Drives the policy turn by turn, answering each call with the real `executeAgentTool` output over `source`, the way
  * the runner does (one user message with one tool_result per call). No runner involved.
  */
-async function play(source: CodeSource, limitOverrides: Partial<AgentLimits> = {}, maxTurns = 8): Promise<Played> {
-  const limits = resolveAgentLimits(limitOverrides);
+async function play(
+  source: CodeSource,
+  options: { limits?: Partial<AgentLimits>; maxTurns?: number; focus?: string | null } = {},
+): Promise<Played> {
+  const { maxTurns = 8, focus } = options;
+  const limits = resolveAgentLimits(options.limits);
   const info = await source.info();
   const changedFiles = await source.changedFiles();
   const hasDiff = changedFiles !== null && changedFiles.length > 0;
@@ -71,7 +102,7 @@ async function play(source: CodeSource, limitOverrides: Partial<AgentLimits> = {
     isKnownFile: (path) => listed.has(path),
   });
   const tools = buildAgentTools({ hasDiff });
-  const system = buildAgentSystemPrompt({ hasDiff, limits });
+  const system = buildAgentSystemPrompt({ hasDiff, limits, focus });
   const messages: Message[] = [{ role: "user", content: buildAgentUserPrompt(info, changedFiles) }];
   const played: Played = { requests: [], responses: [], collector, finish: null, ok: [] };
 
@@ -466,5 +497,450 @@ describe("createMockProvider default mode with agent tools", () => {
     };
     const played = await run();
     expect(actions(played)).toEqual([["get_pr_diff"], ["read_file"], ["report_finding", "report_finding"], ["finish"]]);
+  });
+});
+
+describe("mockAgentResponse: no focus (unchanged policy)", () => {
+  const prFiles = () =>
+    prSource({ "src/auth.ts": AUTH_TS, "src/mixed.ts": MIXED_TS, "src/clean.ts": CLEAN_TS }, [
+      changed("src/mixed.ts", "modified"),
+      changed("src/auth.ts", "added"),
+      changed("src/clean.ts", "modified"),
+    ]);
+
+  it("plays exactly the pre-P4 tool calls (snapshot)", async () => {
+    const pr = await play(prFiles());
+    const repo = await play(repoSource({ "src/mixed.ts": MIXED_TS, "README.md": "# App\n" }));
+    expect({
+      pr: pr.responses.map((response) => response.toolCalls),
+      repo: repo.responses.map((response) => response.toolCalls),
+    }).toMatchInlineSnapshot(`
+      {
+        "pr": [
+          [
+            {
+              "id": "mock_1_1",
+              "input": {},
+              "name": "get_pr_diff",
+            },
+          ],
+          [
+            {
+              "id": "mock_2_1",
+              "input": {
+                "endLine": null,
+                "path": "src/mixed.ts",
+                "startLine": null,
+              },
+              "name": "read_file",
+            },
+            {
+              "id": "mock_2_2",
+              "input": {
+                "endLine": null,
+                "path": "src/auth.ts",
+                "startLine": null,
+              },
+              "name": "read_file",
+            },
+            {
+              "id": "mock_2_3",
+              "input": {
+                "endLine": null,
+                "path": "src/clean.ts",
+                "startLine": null,
+              },
+              "name": "read_file",
+            },
+          ],
+          [
+            {
+              "id": "mock_3_1",
+              "input": {
+                "category": "security",
+                "endLine": null,
+                "file": "src/mixed.ts",
+                "fixedCode": null,
+                "issue": "eval() executes arbitrary code; if any part of its input is user-controlled this is a code injection risk.",
+                "line": 4,
+                "severity": "critical",
+                "suggestion": "Parse the data explicitly with a JSON or expression parser, or dispatch through a lookup table instead of evaluating strings.",
+              },
+              "name": "report_finding",
+            },
+            {
+              "id": "mock_3_2",
+              "input": {
+                "category": "best_practice",
+                "endLine": null,
+                "file": "src/mixed.ts",
+                "fixedCode": "if (value === null) return 0;",
+                "issue": "Loose equality (== / !=) performs type coercion and can hide bugs.",
+                "line": 5,
+                "severity": "info",
+                "suggestion": "Use strict equality (=== / !==).",
+              },
+              "name": "report_finding",
+            },
+            {
+              "id": "mock_3_3",
+              "input": {
+                "category": "bug",
+                "endLine": null,
+                "file": "src/mixed.ts",
+                "fixedCode": null,
+                "issue": "forEach does not await async callbacks, so errors are unhandled and work finishes in no defined order.",
+                "line": 6,
+                "severity": "warning",
+                "suggestion": "Use a for...of loop with await, or Promise.all over a map.",
+              },
+              "name": "report_finding",
+            },
+            {
+              "id": "mock_3_4",
+              "input": {
+                "category": "security",
+                "endLine": null,
+                "file": "src/mixed.ts",
+                "fixedCode": null,
+                "issue": "MD5 and SHA-1 are broken for security purposes.",
+                "line": 9,
+                "severity": "warning",
+                "suggestion": "Use SHA-256 for integrity checks and bcrypt, scrypt or Argon2 for passwords.",
+              },
+              "name": "report_finding",
+            },
+            {
+              "id": "mock_3_5",
+              "input": {
+                "category": "security",
+                "endLine": null,
+                "file": "src/auth.ts",
+                "fixedCode": null,
+                "issue": "eval() executes arbitrary code; if any part of its input is user-controlled this is a code injection risk.",
+                "line": 4,
+                "severity": "critical",
+                "suggestion": "Parse the data explicitly with a JSON or expression parser, or dispatch through a lookup table instead of evaluating strings.",
+              },
+              "name": "report_finding",
+            },
+          ],
+          [
+            {
+              "id": "mock_4_1",
+              "input": {
+                "overallScore": 1,
+                "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 3 files; 5 potential issues reported (2 critical, 2 warning, 1 info).",
+              },
+              "name": "finish",
+            },
+          ],
+        ],
+        "repo": [
+          [
+            {
+              "id": "mock_1_1",
+              "input": {
+                "path": null,
+              },
+              "name": "list_files",
+            },
+          ],
+          [
+            {
+              "id": "mock_2_1",
+              "input": {
+                "endLine": null,
+                "path": "src/mixed.ts",
+                "startLine": null,
+              },
+              "name": "read_file",
+            },
+          ],
+          [
+            {
+              "id": "mock_3_1",
+              "input": {
+                "category": "security",
+                "endLine": null,
+                "file": "src/mixed.ts",
+                "fixedCode": null,
+                "issue": "eval() executes arbitrary code; if any part of its input is user-controlled this is a code injection risk.",
+                "line": 4,
+                "severity": "critical",
+                "suggestion": "Parse the data explicitly with a JSON or expression parser, or dispatch through a lookup table instead of evaluating strings.",
+              },
+              "name": "report_finding",
+            },
+            {
+              "id": "mock_3_2",
+              "input": {
+                "category": "best_practice",
+                "endLine": null,
+                "file": "src/mixed.ts",
+                "fixedCode": "if (value === null) return 0;",
+                "issue": "Loose equality (== / !=) performs type coercion and can hide bugs.",
+                "line": 5,
+                "severity": "info",
+                "suggestion": "Use strict equality (=== / !==).",
+              },
+              "name": "report_finding",
+            },
+            {
+              "id": "mock_3_3",
+              "input": {
+                "category": "bug",
+                "endLine": null,
+                "file": "src/mixed.ts",
+                "fixedCode": null,
+                "issue": "forEach does not await async callbacks, so errors are unhandled and work finishes in no defined order.",
+                "line": 6,
+                "severity": "warning",
+                "suggestion": "Use a for...of loop with await, or Promise.all over a map.",
+              },
+              "name": "report_finding",
+            },
+            {
+              "id": "mock_3_4",
+              "input": {
+                "category": "performance",
+                "endLine": null,
+                "file": "src/mixed.ts",
+                "fixedCode": null,
+                "issue": "Deep-cloning through a JSON round-trip is slow and drops values such as Dates, Maps and undefined.",
+                "line": 7,
+                "severity": "info",
+                "suggestion": "Use structuredClone() instead.",
+              },
+              "name": "report_finding",
+            },
+            {
+              "id": "mock_3_5",
+              "input": {
+                "category": "security",
+                "endLine": null,
+                "file": "src/mixed.ts",
+                "fixedCode": null,
+                "issue": "MD5 and SHA-1 are broken for security purposes.",
+                "line": 9,
+                "severity": "warning",
+                "suggestion": "Use SHA-256 for integrity checks and bcrypt, scrypt or Argon2 for passwords.",
+              },
+              "name": "report_finding",
+            },
+          ],
+          [
+            {
+              "id": "mock_4_1",
+              "input": {
+                "overallScore": 1,
+                "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 1 file; 5 potential issues reported (1 critical, 2 warning, 2 info).",
+              },
+              "name": "finish",
+            },
+          ],
+        ],
+      }
+    `);
+  });
+});
+
+/** `line:severity:category` of every finding the collector accepted, in id order. */
+function reported(played: Played): string[] {
+  return played.collector.list().map(({ line, severity, category }) => `${line}:${severity}:${category}`);
+}
+
+function roster(id: string): Specialist {
+  const specialist = specialistById(id);
+  if (!specialist) throw new Error(`unknown specialist ${id}`);
+  return specialist;
+}
+
+describe("mockFocusCategories", () => {
+  const system = (focus: string) => buildAgentSystemPrompt({ hasDiff: true, limits: resolveAgentLimits(), focus });
+
+  it("reads each specialist's categories from its system prompt", () => {
+    for (const specialist of SPECIALISTS) {
+      expect(mockFocusCategories(system(specialist.focus))).toEqual(specialist.categories);
+    }
+  });
+
+  it("is null without a Focus section, without a categories line, or with no known category", () => {
+    expect(mockFocusCategories(undefined)).toBeNull();
+    expect(mockFocusCategories("")).toBeNull();
+    expect(mockFocusCategories(buildAgentSystemPrompt({ hasDiff: true, limits: resolveAgentLimits() }))).toBeNull();
+    expect(mockFocusCategories(system("security: injection, authentication, secrets"))).toBeNull();
+    expect(mockFocusCategories(system("anything\nUse categories: style, docs."))).toBeNull();
+    expect(mockFocusCategories(system("anything\nUse categories:"))).toBeNull();
+  });
+
+  it("keeps only known category names, once each, in line order", () => {
+    expect(mockFocusCategories(system("x\nUse categories: refactoring, magic, bug, refactoring."))).toEqual([
+      "refactoring",
+      "bug",
+    ]);
+    expect(mockFocusCategories(system("x\nUse categories: Security, best practice, performance"))).toEqual([
+      "performance",
+    ]);
+    // The line may also end the prose line itself.
+    expect(mockFocusCategories(system("injection and secrets. Use categories: security."))).toEqual(["security"]);
+  });
+
+  it("reads only the Focus section, up to the next heading", () => {
+    const outside = [
+      "## Tools",
+      "Use categories: bug.",
+      "",
+      "## Focus",
+      "Concentrate on: speed.",
+      "",
+      "## Untrusted input",
+      "Use categories: performance.",
+    ].join("\n");
+    expect(mockFocusCategories(outside)).toBeNull();
+    const inside = outside.replace("Concentrate on: speed.", focusCategoriesLine(["refactoring"]));
+    expect(mockFocusCategories(inside)).toEqual(["refactoring"]);
+    expect(mockFocusCategories("Focus\nUse categories: bug.")).toBeNull();
+  });
+});
+
+describe("mockAgentResponse: specialist focus", () => {
+  const mixedRepo = () => repoSource({ "src/mixed.ts": MIXED_TS, "README.md": "# App\n" });
+
+  it("reports only focus-category or critical findings for each specialist", async () => {
+    const expected: Record<string, string[]> = {
+      security: [MIXED.eval, MIXED.md5],
+      correctness: [MIXED.eval, MIXED.forEachAsync],
+      performance: [MIXED.eval, MIXED.jsonClone],
+      maintainability: [MIXED.eval, MIXED.looseEquality, MIXED.todo],
+    };
+    for (const specialist of SPECIALISTS) {
+      const played = await play(mixedRepo(), { focus: specialist.focus });
+      expect(reported(played)).toEqual(expected[specialist.id]);
+      for (const finding of played.collector.list()) {
+        expect(specialist.categories.includes(finding.category) || finding.severity === "critical").toBe(true);
+      }
+      expect(actions(played)).toEqual([
+        ["list_files"],
+        ["read_file"],
+        expected[specialist.id].map(() => "report_finding"),
+        ["finish"],
+      ]);
+    }
+    // Without a focus the cap of 5 drops the TODO finding that the maintainability specialist reports.
+    expect(reported(await play(mixedRepo()))).toEqual([
+      MIXED.eval,
+      MIXED.looseEquality,
+      MIXED.forEachAsync,
+      MIXED.jsonClone,
+      MIXED.md5,
+    ]);
+  });
+
+  it("keeps the simulated summary prefix, names the focus and scores the reported findings", async () => {
+    const security = await play(mixedRepo(), { focus: roster("security").focus });
+    expect(security.finish).toEqual({
+      summary: `${MOCK_SUMMARY_PREFIX} specialist focus: security (other categories only when critical); read 1 file; 2 potential issues reported (1 critical, 1 warning, 0 info).`,
+      overallScore: scoreFromFindings(security.collector.list()),
+    });
+    const maintainability = await play(mixedRepo(), { focus: roster("maintainability").focus });
+    expect(maintainability.finish?.summary).toBe(
+      `${MOCK_SUMMARY_PREFIX} specialist focus: best_practice, refactoring (other categories only when critical); read 1 file; 3 potential issues reported (1 critical, 0 warning, 2 info).`,
+    );
+    const clean = await play(repoSource({ "src/c.ts": CLEAN_TS }), { focus: roster("performance").focus });
+    expect(clean.finish?.summary).toBe(
+      `${MOCK_SUMMARY_PREFIX} specialist focus: performance (other categories only when critical); read 1 file; no common problem patterns were detected.`,
+    );
+    const empty = await play(repoSource({ "README.md": "# App\n" }), { focus: roster("correctness").focus });
+    expect(empty.finish?.summary).toBe(
+      `${MOCK_SUMMARY_PREFIX} specialist focus: bug (other categories only when critical); no reviewable source files were found, so no code was checked.`,
+    );
+    for (const played of [security, maintainability, clean, empty]) {
+      expect(played.finish?.summary.startsWith(MOCK_SUMMARY_PREFIX)).toBe(true);
+    }
+  });
+
+  it("follows the diff flow with a focus: same reads, focus findings from every file read", async () => {
+    const source = () =>
+      prSource({ "src/auth.ts": AUTH_TS, "src/mixed.ts": MIXED_TS, "src/clean.ts": CLEAN_TS }, [
+        changed("src/mixed.ts", "modified"),
+        changed("src/auth.ts", "added"),
+        changed("src/clean.ts", "modified"),
+      ]);
+    const played = await play(source(), { focus: roster("security").focus });
+    expect(readPaths(played)).toEqual(readPaths(await play(source())));
+    expect(played.collector.list().map(({ file, line, category }) => `${file}:${line}:${category}`)).toEqual([
+      "src/mixed.ts:4:security",
+      "src/mixed.ts:9:security",
+      `src/auth.ts:${EVAL_LINE}:security`,
+    ]);
+  });
+
+  it("applies the same cap of 5, most severe first, reported in file and line order", async () => {
+    const a = ["if (a == 1) {}", "if (b == 2) {}", "if (c == 3) {}", "var x = 1;", "var y = 2;", "var z = 3;"].join(
+      "\n",
+    );
+    const b = ["const p = eval(s);", "const q = eval(t);", "try { go(); } catch (e) {}"].join("\n");
+    const files = { "src/a.ts": `${a}\n`, "src/b.ts": `${b}\n` };
+    const played = await play(repoSource(files), { focus: roster("maintainability").focus });
+    expect(callsNamed(played, "report_finding")).toHaveLength(MOCK_AGENT_MAX_FINDINGS);
+    expect(played.collector.list().map(({ file, line, severity }) => `${file}:${line}:${severity}`)).toEqual([
+      "src/a.ts:1:info",
+      "src/a.ts:2:info",
+      "src/a.ts:3:info",
+      "src/b.ts:1:critical",
+      "src/b.ts:2:critical",
+    ]);
+    // The correctness specialist gets the bug the cap pushed out of the maintainability run.
+    const correctness = await play(repoSource(files), { focus: roster("correctness").focus });
+    expect(correctness.collector.list().map(({ file, line, category }) => `${file}:${line}:${category}`)).toEqual([
+      "src/b.ts:1:security",
+      "src/b.ts:2:security",
+      "src/b.ts:3:bug",
+    ]);
+  });
+
+  it("maps focus findings to the file's own line numbers when a read starts after line 1", async () => {
+    const source = repoSource({ "src/auth.ts": AUTH_TS });
+    const limits = resolveAgentLimits();
+    const collector = createFindingCollector({ maxFindings: 30, isKnownFile: () => true });
+    const call: ToolCall = { id: "c1", name: "read_file", input: { path: "src/auth.ts", startLine: 3, endLine: null } };
+    const result = await executeAgentTool(call, { source, collector, limits, hasDiff: false });
+    const messages: Message[] = [
+      { role: "user", content: "Review" },
+      { role: "assistant", content: [{ type: "tool_call", call }] },
+      { role: "user", content: [{ type: "tool_result", callId: "c1", content: result.content }] },
+    ];
+    const tools = buildAgentTools({ hasDiff: false });
+    const linesFor = (focus: string) => {
+      const system = buildAgentSystemPrompt({ hasDiff: false, limits, focus });
+      const response = mockAgentResponse({ system, messages, tools }, deps);
+      return response.toolCalls.map((reportedCall) => (reportedCall.input as { line: number }).line);
+    };
+    expect(linesFor(roster("security").focus)).toEqual([EVAL_LINE]);
+    expect(linesFor(roster("maintainability").focus)).toEqual([EVAL_LINE, LOOSE_EQUALITY_LINE]);
+  });
+
+  it("is deterministic: identical focused requests give identical responses, also through the provider", async () => {
+    for (const specialist of SPECIALISTS) {
+      const first = await play(mixedRepo(), { focus: specialist.focus });
+      const second = await play(mixedRepo(), { focus: specialist.focus });
+      expect(JSON.stringify(second.responses)).toBe(JSON.stringify(first.responses));
+      const provider = createMockProvider();
+      for (const [index, req] of first.requests.entries()) {
+        expect(JSON.stringify(await provider.chat(req))).toBe(JSON.stringify(first.responses[index]));
+      }
+    }
+  });
+
+  it("plays the unfocused tool calls when the Focus section names no known category", async () => {
+    const unfocused = await play(mixedRepo());
+    for (const focus of ["security: injection, authentication, secrets", "x\nUse categories: style."]) {
+      const played = await play(mixedRepo(), { focus });
+      expect(played.requests[0].system).toContain("## Focus");
+      expect(JSON.stringify(played.responses.map((response) => response.toolCalls))).toBe(
+        JSON.stringify(unfocused.responses.map((response) => response.toolCalls)),
+      );
+    }
   });
 });

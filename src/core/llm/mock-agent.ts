@@ -9,6 +9,11 @@
  *      severe first, reported in file and line order), with lines mapped to the file's own 1-based lines;
  *   4. `finish` with a summary starting "Simulated review (Mock provider, ...)" and the mock score rule.
  *
+ * Specialists (P4): when the system prompt's `## Focus` section has a `Use categories: ...` line (agent/specialists.ts)
+ * naming known finding categories, step 3 reports only findings in those categories or of critical severity (the
+ * prompt's "outside this focus only when critical"), with the same cap, order and line mapping, and the `finish`
+ * summary names the focus. Without such a line every response is exactly the single-agent policy's.
+ *
  * A step with nothing to do falls through to the next one (no reviewable files -> no reads -> `finish`), and a tool
  * that is not offered is never called. Error tool results are tolerated: that file or step is skipped.
  *
@@ -25,8 +30,9 @@
  * prefix), and mock.ts injects `buildReview`, so there is no import cycle.
  */
 import { scoreFromFindings } from "../agent/findings";
-import type { Finding, ReviewResult, Severity } from "../review/schema";
-import { SEVERITIES } from "../review/schema";
+import { FOCUS_CATEGORIES_LABEL } from "../agent/specialists";
+import type { Finding, FindingCategory, ReviewResult, Severity } from "../review/schema";
+import { FINDING_CATEGORIES, SEVERITIES } from "../review/schema";
 import { languageFromPath } from "../source/paths";
 import { UNTRUSTED_CONTENT_TAG } from "../untrusted";
 import type { ChatRequest, ChatResponse, Message, ToolCall } from "./types";
@@ -78,7 +84,8 @@ export interface MockAgentDeps {
 export function mockAgentResponse(req: ChatRequest, deps: MockAgentDeps): ChatResponse {
   const { turns, exchanges } = readHistory(req.messages);
   const turn = turns + 1;
-  const calls: ToolCall[] = nextActions(req, exchanges, deps).map((action, index) => ({
+  const focus = mockFocusCategories(req.system);
+  const calls: ToolCall[] = nextActions(req, exchanges, focus, deps).map((action, index) => ({
     id: `mock_${turn}_${index + 1}`,
     name: action.name,
     input: action.input,
@@ -91,6 +98,42 @@ export function mockAgentResponse(req: ChatRequest, deps: MockAgentDeps): ChatRe
     usage: { inputTokens: estimateTokens(serializeRequest(req)), outputTokens: estimateTokens(JSON.stringify(calls)) },
     model: MOCK_MODEL,
   };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Focus (P4 specialists)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The heading of the specialist section `buildAgentSystemPrompt` (agent/prompt.ts) writes for a `focus`. */
+const FOCUS_HEADING = "## Focus";
+
+/**
+ * The focus categories of a specialist request: the known finding categories (deduplicated, in line order) named on
+ * the first `Use categories: ...` line inside the system prompt's `## Focus` section, which runs to the next `## `
+ * heading. Null (no focus) without that section or line, or when the line names no known category. The system prompt
+ * is core-written (it holds no untrusted text), so the line can only come from a specialist's `focus`.
+ */
+export function mockFocusCategories(system: string | undefined): FindingCategory[] | null {
+  if (!system) return null;
+  const lines = system.split("\n");
+  const start = lines.indexOf(FOCUS_HEADING);
+  if (start === -1) return null;
+  for (let index = start + 1; index < lines.length && !lines[index].startsWith("## "); index++) {
+    const at = lines[index].indexOf(FOCUS_CATEGORIES_LABEL);
+    if (at === -1) continue;
+    const names = lines[index]
+      .slice(at + FOCUS_CATEGORIES_LABEL.length)
+      .replace(/\.\s*$/, "")
+      .split(",")
+      .map((name) => name.trim());
+    const known: FindingCategory[] = [];
+    for (const name of names) {
+      const category = FINDING_CATEGORIES.find((value) => value === name);
+      if (category && !known.includes(category)) known.push(category);
+    }
+    return known.length > 0 ? known : null;
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -158,7 +201,10 @@ const STEP_OF_TOOL: ReadonlyMap<string, number> = new Map([
   ["finish", 4],
 ]);
 
-function nextActions(req: ChatRequest, exchanges: readonly Exchange[], deps: MockAgentDeps): Action[] {
+/** The focus categories of a specialist request (`mockFocusCategories`); null = no focus. */
+type Focus = readonly FindingCategory[] | null;
+
+function nextActions(req: ChatRequest, exchanges: readonly Exchange[], focus: Focus, deps: MockAgentDeps): Action[] {
   const offered = new Set((req.tools ?? []).map((tool) => tool.name));
   const reached = exchanges.reduce((step, exchange) => Math.max(step, STEP_OF_TOOL.get(exchange.call.name) ?? 0), 0);
 
@@ -173,10 +219,10 @@ function nextActions(req: ChatRequest, exchanges: readonly Exchange[], deps: Moc
     }
   }
   if (reached < 3 && offered.has("report_finding")) {
-    const findings = findingsToReport(exchanges, deps.buildReview);
+    const findings = findingsToReport(exchanges, focus, deps.buildReview);
     if (findings.length > 0) return findings.map((finding) => ({ name: "report_finding", input: finding }));
   }
-  return [{ name: "finish", input: finishInput(exchanges) }];
+  return [{ name: "finish", input: finishInput(exchanges, focus) }];
 }
 
 /** Step 2: up to 3 reviewable paths, changed files (not removed, diff order) first, then listed files by path. */
@@ -239,15 +285,16 @@ function filesRead(exchanges: readonly Exchange[]): ReadFile[] {
 const SEVERITY_RANK: Readonly<Record<Severity, number>> = { critical: 0, warning: 1, info: 2 };
 
 /**
- * Step 3: the heuristic findings of every file read, with `file` set and lines mapped to the file's lines. When there
- * are more than 5, the most severe are kept (ties: earlier file, then earlier line); they are reported in file and
- * line order.
+ * Step 3: the heuristic findings of every file read, with `file` set and lines mapped to the file's lines; with a
+ * focus, only those in a focus category or of critical severity. When there are more than 5, the most severe are kept
+ * (ties: earlier file, then earlier line); they are reported in file and line order.
  */
-function findingsToReport(exchanges: readonly Exchange[], buildReview: MockReviewBuilder): Finding[] {
+function findingsToReport(exchanges: readonly Exchange[], focus: Focus, buildReview: MockReviewBuilder): Finding[] {
   const candidates: Finding[] = [];
   for (const file of filesRead(exchanges)) {
     const review = buildReview(file.texts.join("\n"), languageFromPath(file.path) ?? undefined);
     for (const finding of review.findings) {
+      if (focus && !focus.includes(finding.category) && finding.severity !== "critical") continue;
       const line = finding.line === null ? undefined : file.lineNumbers[finding.line - 1];
       if (line === undefined) continue;
       const endLine = finding.endLine === null ? null : (file.lineNumbers[finding.endLine - 1] ?? null);
@@ -268,14 +315,17 @@ function findingsToReport(exchanges: readonly Exchange[], buildReview: MockRevie
 }
 
 /** Step 4: the simulated summary and the mock score of the findings the tool accepted. */
-function finishInput(exchanges: readonly Exchange[]): { summary: string; overallScore: number } {
+function finishInput(exchanges: readonly Exchange[], focus: Focus): { summary: string; overallScore: number } {
   const accepted: { severity: Severity }[] = [];
   for (const exchange of exchanges) {
     if (exchange.call.name !== "report_finding" || !exchange.result || exchange.result.isError) continue;
     const severity = severityOf(exchange.call.input);
     if (severity) accepted.push({ severity });
   }
-  return { summary: finishSummary(accepted, filesRead(exchanges).length), overallScore: scoreFromFindings(accepted) };
+  return {
+    summary: finishSummary(accepted, filesRead(exchanges).length, focus),
+    overallScore: scoreFromFindings(accepted),
+  };
 }
 
 function severityOf(input: unknown): Severity | null {
@@ -284,13 +334,17 @@ function severityOf(input: unknown): Severity | null {
   return SEVERITIES.find((value) => value === severity) ?? null;
 }
 
-function finishSummary(findings: readonly { severity: Severity }[], fileCount: number): string {
-  if (fileCount === 0) return `${MOCK_SUMMARY_PREFIX} no reviewable source files were found, so no code was checked.`;
+/** The `finish` summary; with a focus, "specialist focus: <categories> (...);" follows the prefix. */
+function finishSummary(findings: readonly { severity: Severity }[], fileCount: number, focus: Focus): string {
+  const prefix = focus
+    ? `${MOCK_SUMMARY_PREFIX} specialist focus: ${focus.join(", ")} (other categories only when critical);`
+    : MOCK_SUMMARY_PREFIX;
+  if (fileCount === 0) return `${prefix} no reviewable source files were found, so no code was checked.`;
   const files = plural(fileCount, "file");
-  if (findings.length === 0) return `${MOCK_SUMMARY_PREFIX} read ${files}; no common problem patterns were detected.`;
+  if (findings.length === 0) return `${prefix} read ${files}; no common problem patterns were detected.`;
   const count = (severity: Severity) => findings.filter((finding) => finding.severity === severity).length;
   const breakdown = `${count("critical")} critical, ${count("warning")} warning, ${count("info")} info`;
-  return `${MOCK_SUMMARY_PREFIX} read ${files}; ${plural(findings.length, "potential issue")} reported (${breakdown}).`;
+  return `${prefix} read ${files}; ${plural(findings.length, "potential issue")} reported (${breakdown}).`;
 }
 
 function plural(count: number, noun: string): string {
