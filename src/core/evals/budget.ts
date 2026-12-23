@@ -5,7 +5,9 @@
  * for that call (request bytes / 2 tokens at the highest input-side rate, plus `maxTokens` at the output rate) and
  * refuses the call with `BudgetExceededError` when the spend so far plus that worst case could pass the cap. Calls it
  * lets through are metered with `costUsd(response.usage, price)`. The cap therefore holds before a call is made, not
- * after (see DECISIONS P3-plan-06).
+ * after (see DECISIONS P3-plan-06). A call that ends without a response for any reason but an error from the provider
+ * (it was aborted, e.g. by the agent's wall-time deadline, or a stream was closed early) may still be billed, so its
+ * worst case stays counted against the cap for the rest of the run (DECISIONS P3-gate-01).
  *
  * SDK-free apart from zod; reads prices only through `llm/pricing.ts`.
  */
@@ -118,7 +120,9 @@ export interface BudgetedProvider {
  * provider when the spend so far, plus the worst case of calls still in flight, plus the worst case of this call could
  * pass `budgetUsd`; otherwise they call it and meter the response's usage (for `stream`, the final `response` event).
  * Errors from the wrapped provider propagate unchanged and are not metered (their usage is unknown); nothing retries.
- * A stream closed before its `response` event is not metered either.
+ * A call that ends without a response while its signal is aborted, or a stream closed before its `response` event, is
+ * not metered either, but it may still be billed: its worst case is held against the cap (never added to
+ * `spentUsd()`), so later calls cannot spend that headroom.
  */
 export function createBudgetedProvider(provider: LLMProvider, options: BudgetOptions): BudgetedProvider {
   const { price, budgetUsd } = options;
@@ -131,23 +135,30 @@ export function createBudgetedProvider(provider: LLMProvider, options: BudgetOpt
   // Worst cases reserved by calls in flight, so concurrent calls sharing this guard cannot pass the cap together.
   let reserved = 0;
   let inFlight = 0;
+  // Worst cases of calls that ended without a response other than by a provider error: possibly billed, never metered.
+  let held = 0;
 
   /**
-   * Reserves the call's worst case and returns its release (call it once, when the call settles), or refuses the call.
-   * Written as `!(... <= cap)` so a NaN amount also refuses.
+   * Reserves the call's worst case and returns its release (call it once, when the call settles, with whether its
+   * worst case must stay held), or refuses the call. Written as `!(... <= cap)` so a NaN amount also refuses.
    */
-  function reserve(req: ChatRequest): () => void {
+  function reserve(req: ChatRequest): (hold: boolean) => void {
     const worstCase = worstCaseCallUsd(req, price);
-    if (!(spent + reserved + worstCase <= budgetUsd)) throw new BudgetExceededError(spent, budgetUsd);
+    if (!(spent + held + reserved + worstCase <= budgetUsd)) throw new BudgetExceededError(spent, budgetUsd);
     reserved += worstCase;
     inFlight += 1;
     calls += 1;
-    return () => {
+    return (hold) => {
       inFlight -= 1;
       // Reset at zero so repeated add/subtract never leaves floating-point residue behind.
       reserved = inFlight === 0 ? 0 : reserved - worstCase;
+      if (hold) held += worstCase;
     };
   }
+
+  /** Whether a call that settled without a metered response may still have been billed. */
+  const mayBeBilled = (failedWithProviderError: boolean, opts?: ChatOptions) =>
+    !failedWithProviderError || opts?.signal?.aborted === true;
 
   function meter(response: ChatResponse): void {
     spent += costUsd(response.usage, price);
@@ -159,23 +170,37 @@ export function createBudgetedProvider(provider: LLMProvider, options: BudgetOpt
     simulated: provider.simulated,
     async chat(req: ChatRequest, opts?: ChatOptions): Promise<ChatResponse> {
       const release = reserve(req);
+      let metered = false;
+      let failed = false;
       try {
         const response = await provider.chat(req, opts);
         meter(response);
+        metered = true;
         return response;
+      } catch (error) {
+        failed = true;
+        throw error;
       } finally {
-        release();
+        release(!metered && mayBeBilled(failed, opts));
       }
     },
     async *stream(req: ChatRequest, opts?: ChatOptions): AsyncGenerator<StreamEvent> {
       const release = reserve(req);
+      let metered = false;
+      let failed = false;
       try {
         for await (const event of provider.stream(req, opts)) {
-          if (event.type === "response") meter(event.response);
+          if (event.type === "response") {
+            meter(event.response);
+            metered = true;
+          }
           yield event;
         }
+      } catch (error) {
+        failed = true;
+        throw error;
       } finally {
-        release();
+        release(!metered && mayBeBilled(failed, opts));
       }
     },
   };

@@ -8,7 +8,7 @@ import type { RunEvent } from "../events";
 import { createMockProvider, estimateTokens, MOCK_MODEL, mockTextResponse, type MockScriptEntry } from "../llm/mock";
 import { serializeRequest } from "../llm/mock-agent";
 import { costUsd, getModelPrice, type ModelPrice } from "../llm/pricing";
-import type { ChatRequest, ChatResponse, LLMProvider, Message, StreamEvent } from "../llm/types";
+import type { ChatOptions, ChatRequest, ChatResponse, LLMProvider, Message, StreamEvent } from "../llm/types";
 import { createMemorySource } from "../source/memory";
 import type { ChangedFile, CodeSource } from "../source/types";
 import {
@@ -449,6 +449,51 @@ describe("createBudgetedProvider", () => {
     // Once the first call settled, its reservation is replaced by its (much smaller) metered cost.
     await budgeted.provider.chat(req);
     expect(inner.chat).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the worst case of an aborted call (possibly billed, never metered) counted against the cap", async () => {
+    const req: ChatRequest = { messages: [{ role: "user", content: "Hi" }], maxTokens: 100 };
+    const worstCase = worstCaseCallUsd(req, FAKE_PRICE);
+    const response = mockTextResponse("ok", { usage: { inputTokens: 1, outputTokens: 1 } });
+    const inner: LLMProvider = {
+      id: "anthropic",
+      model: "claude-test",
+      simulated: false,
+      chat: vi.fn(
+        (_req: ChatRequest, opts?: ChatOptions) =>
+          new Promise<ChatResponse>((resolve, reject) => {
+            if (!opts?.signal) return resolve(response);
+            opts.signal.addEventListener("abort", () => reject(opts.signal?.reason), { once: true });
+          }),
+      ),
+      stream: () => emptyStream(),
+    };
+    // Room for one worst case, not two.
+    const budgeted = createBudgetedProvider(inner, { price: FAKE_PRICE, budgetUsd: worstCase * 1.5 });
+
+    const controller = new AbortController();
+    const aborted = budgeted.provider.chat(req, { signal: controller.signal });
+    controller.abort(new Error("deadline"));
+    await expect(aborted).rejects.toThrow("deadline");
+    expect(budgeted.spentUsd()).toBe(0);
+
+    await expect(budgeted.provider.chat(req)).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(inner.chat).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the worst case of a stream closed before its response counted against the cap", async () => {
+    const req: ChatRequest = { messages: [{ role: "user", content: "Review this." }], maxTokens: 100 };
+    const worstCase = worstCaseCallUsd(req, FAKE_PRICE);
+    const mock = createMockProvider({ script: [mockTextResponse("Looks fine to me overall."), mockTextResponse("ok")] });
+    const budgeted = createBudgetedProvider(mock, { price: FAKE_PRICE, budgetUsd: worstCase * 1.5 });
+
+    for await (const event of budgeted.provider.stream(req)) {
+      expect(event.type).toBe("text_delta");
+      break;
+    }
+    expect(budgeted.spentUsd()).toBe(0);
+    await expect(budgeted.provider.chat(req)).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(mock.requests).toHaveLength(1);
   });
 });
 

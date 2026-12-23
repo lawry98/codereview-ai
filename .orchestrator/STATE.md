@@ -76,6 +76,8 @@ P3-T12 | done | 1 | 270ab85 | 6 ctx cases; suite 40/12/41/10; kotlin read-only
 P3-T13 | done | 1 | 14737d0 | runner + bias guard; T15: exit 2 from stoppedReason!==null (subset always complete:false)
 P3-BV5 | done | 1 | b0c3160 | gallery title in bias guard; PHP PR text fix
 P3-T14 | done | 1 | 80bd6d2 | results fs + published index (results: [])
-P3-T15 | implemented | 1 | - | awaiting BV6; P3-F01: do not commit 0-case early-Ctrl-C file
-P3-T16 | implemented | 1 | - | awaiting BV6; /evals static, "No results yet"
-P3-BV6 | in-progress | 0 | - | verify T15+T16
+P3-T15 | done | 1 | 949d16f | eval CLI + barrel; P3-F01: do not commit 0-case early-Ctrl-C file
+P3-T16 | done | 1 | e1ea1f5 | /evals page
+P3-BV6 | done | 1 | a986aeb | role=article a11y fix
+P3-T17 | done | 1 | 76167f1 | README evals (pending), evals/README, P3-F01
+P3-gate | in-progress | 0 | - | round 1
