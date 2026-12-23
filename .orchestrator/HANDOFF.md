@@ -1,22 +1,13 @@
 # HANDOFF (orchestrator resume note)
-- Current phase: 5 (Distribution). 15 tasks P5-T01..T15 (plan bff4cb8).
-- Phase 5 starting sha: 4509819
-- Last pushed sha: 4509819 (Phases 0-4 complete, gates green, 2763 tests)
-- Done: Phases 0-4; P5-T01..T15 (last T15 f8edcaf; shas in STATE)
-- P5 batches: B1 {T01,T02,T03} → B2 {T04,T05,T06} → B3 {T07,T10,T13} → B4 {T08,T11,T12} → B5 {T09,T14} → T15 → GATE
-- P5 decisions: local path never a ReviewTarget (reviewSource + createLocalSource outside barrel); one RunReport shape for CLI/MCP/App; webhook single-agent, no sandbox; /api/mcp Bearer MCP_AUTH_TOKEN or open+credits; CLI exits 0/1 fail-on/2 usage/3 run error; new deps only @modelcontextprotocol/sdk (T10), tsup (T14 dev); build = next build && build:bins
-- In flight: P5 PHASE GATE round 1
-- Retries in flight: none
-- Live spend: $0 (live_provider: no)
-- Open risks: no AI key → recordings Mock "simulated", eval results pending (P3-F01, P4-F03); no VERCEL_TOKEN (P0-F01); docker daemon down → sandbox off (P4-F01/F02); GitHub proxy only lawry98/codereview-ai; live GitHub from node needs NODE_USE_ENV_PROXY=1
-- Core entry: reviewTarget(input, {mode?, sandbox?, ...}) single|multi-agent; parseReviewTargetInput ({url}|{demo}); runs/ recording+share(getRun)+replay+sanitize (cut-prefix redaction); credits.ts; byok.ts; evals/; sandbox/ (detect/resolveSandbox, docker, vercel, prove)
-- Barrel src/core/index.ts is server-only (contains Node-only sandbox adapters); no client component may import @/core at runtime
-- Store + fallback cookie secret on globalThis (Next bundles route handlers/pages separately)
-- Eval bias guard loops all 40 cases (single + multi-agent); new prompts must keep slugs/answer keys out
-- Any case edit changes suite digest → rerun `npm run eval:index` (drift test)
-- demo/ and evals/ excluded from tsc + eslint; do not run `npx prettier` (repo has none)
-- Servers: free port; kill next-server child by PID. vitest.setup blocks unstubbed fetch and forces SANDBOX_PROVIDER=off. Stale .next/types can break typecheck → rebuild. Worktrees can't build (Turbopack rejects symlinked node_modules)
-- Parallel tasks: own scratch subdirectory; no file overlap
+- Current phase: 6 (Show it off). 5 tasks P6-T01..T05 (plan ba2c6d5): B1 {T01 recorder, T02 writeup+bullets} → B2 {T03 video script, T04 README} → T05 guard test + FOLLOWUPS → GATE
+- Phase 6 starting sha: c81eebb
+- Last pushed sha: ab50d18 (Phases 0-5 + next 16.4.5 + lockfile audit fix; prod audit clean)
+- Done: Phases 0-5 (per-task commits in STATE.md)
+- In flight: P6 batch 1 {T01,T02}; T01 owns next build (no concurrent build in this checkout)
+- Live spend: $0 (live_provider: no) → no real eval numbers anywhere: README eval table "pending", resume bullets use placeholders, writeup "results pending"
+- Open risks: no AI key (P3-F01, P4-F03); no VERCEL_TOKEN → deployed_url none (P0-F01); docker daemon down; GitHub App not registered (P5-F01)
+- Phase 6 notes: GIF from Playwright replaying a bundled recording (/r/demo-<slug>?speed=2), ffmpeg → docs/demo.gif < 8 MB (ffmpeg 6.1.1 present; Playwright + Chromium preinstalled, do not `playwright install`); silent screen footage committed only if small (or gitignored + FOLLOWUP); VIDEO_SCRIPT 2-min script + shot list; WRITEUP 800-1200 words (problem, architecture, eval method, results=pending, lessons); RESUME_BULLETS 3-5 with placeholders for metrics; README: GIF, what it does, Mermaid architecture, eval table pending, quick starts (web, CLI, MCP, GitHub App); everything labels simulated recordings as simulated
+- Core facts for docs: one engine in src/core (reviewTarget/reviewSource → single or multi-agent → verifier → optional sandbox proofs); typed event stream (events.ts) feeds live UI, recordings, share links, evals, CLI/MCP RunReport, GitHub App review; 40-case eval suite (12 clean, 41 bugs, 10 languages)
+- Gotchas: do not run `npx prettier`; servers on free port, kill next-server child by PID; vitest.setup blocks fetch + forces SANDBOX_PROVIDER=off; stale .next/types → rebuild; build = next build && build:bins (tsup + check-bins), Node ≥22.18
 - GATE: npm run lint && npm run typecheck && npm test && npm run build
-- P5 notes: one engine in src/core (webhook, MCP, CLI all call reviewTarget; no duplicated review logic); only the GitHub App writes to GitHub (posting its review); webhook verifies signatures, responds fast, uses after(); registering/installing app, publishing npm/MCP registries/Marketplace = FOLLOWUPs; one package, bins via tsup; MCP stdio + Streamable HTTP /api/mcp; CLI `codereview <pr-url|repo-url|path>` --provider --json --fail-on; everything works with zero secrets (Mock)
-- next start warns with output: standalone; final verifier may need node .next/standalone/server.js
+- After Phase 6: FINAL VERIFIER (npm ci, gate, curl /, /api/health, /evals, replayed /r/<id>, webhook with fixture, /api/mcp, CLI on demo example) → REPORT.md, commit, push; then ≤12-line user summary

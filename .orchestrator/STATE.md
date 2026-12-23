@@ -1,7 +1,7 @@
 live_provider: no
 live_spend_usd: 0
 deployed_url: none
-current_phase: 5
+current_phase: 6
 env: GITHUB_TOKEN yes; VERCEL_TOKEN no; UPSTASH no; docker CLI yes, daemon not running; ffmpeg 6.1.1 yes
 
 # Tasks
@@ -132,4 +132,10 @@ P5-T09 | done | 1 | 6fb164b | webhook route + app.yml + health fields
 P5-T14 | done | 1 | 0582393 | tsup bins + check-bins in build
 P5-BV5 | done | 1 | a71d5f9 | no fixes
 P5-T15 | done | 1 | f8edcaf | docs GITHUB_APP/MCP/CLI + P5-F01..F09
-P5-gate | in-progress | 0 | - | round 1
+P5-gate | done | 1 | 62548c8 | pushed; no fixes; npm audit next@16.1.6 critical → P5-FIX-01
+P5-FIX-01 | done | 1 | c81eebb | next 16.4.5 (no Next advisory left); pushed; useCredits fetch-in-effect refactor
+P5-FIX-02 | done | 1 | ab50d18 | npm audit --omit=dev 0 (lockfile-only audit fix); pushed; 5 dev-only left (shadcn 3.x)
+P6-plan | done | 1 | ba2c6d5 | 5 tasks, 3 waves, 12 decisions
+P6-T01 | implemented | 1 | - | awaiting BV1; GIF 6.24MB 800x500; clips 5.35MB; 2 app bugs found (hydration #418 /r/[id], gallery button overlap)
+P6-T02 | implemented | 1 | - | awaiting BV1; WRITEUP 1175 words; bullets with placeholders
+P6-BV1 | in-progress | 0 | - | verify T01+T02
