@@ -29,6 +29,8 @@ export interface CoreConfig {
   store: StoreConfig;
   /** Reviews allowed per client per UTC day. */
   rateLimitPerDay: number;
+  /** GitHub API access. `token: null` means anonymous requests (public repos only, 60 requests/hour). */
+  github: { token: string | null };
 }
 
 /** Environment shape accepted by `getConfig` (`process.env` fits). */
@@ -52,6 +54,7 @@ const EnvSchema = z.object({
   OPENAI_MODEL: optionalString,
   UPSTASH_REDIS_REST_URL: optionalString,
   UPSTASH_REDIS_REST_TOKEN: optionalString,
+  GITHUB_TOKEN: optionalString,
   // Same tolerance as the original limiter: a missing, invalid or non-positive value falls back to the default.
   RATE_LIMIT_PER_DAY: z.coerce.number().int().positive().catch(DEFAULT_RATE_LIMIT_PER_DAY),
 });
@@ -69,6 +72,7 @@ const KEY_VARS: Record<Exclude<ProviderId, "mock">, string> = {
  * Provider rule: an explicit `AI_PROVIDER` wins, and naming `anthropic`/`openai` without its key throws
  * `ConfigError`. Unset: `anthropic` if `ANTHROPIC_API_KEY`, else `openai` if `OPENAI_API_KEY`, else `mock`.
  * Store: Upstash only when both `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are set, else memory.
+ * GitHub: `GITHUB_TOKEN` (trimmed; blank means unset) authenticates Octokit, else requests are anonymous.
  *
  * Error messages name variables, never their values.
  */
@@ -110,5 +114,12 @@ export function getConfig(env: Env = process.env): CoreConfig {
     store = { kind: "upstash", url: vars.UPSTASH_REDIS_REST_URL, token: vars.UPSTASH_REDIS_REST_TOKEN };
   }
 
-  return { provider, anthropic, openai, store, rateLimitPerDay: vars.RATE_LIMIT_PER_DAY };
+  return {
+    provider,
+    anthropic,
+    openai,
+    store,
+    rateLimitPerDay: vars.RATE_LIMIT_PER_DAY,
+    github: { token: vars.GITHUB_TOKEN ?? null },
+  };
 }

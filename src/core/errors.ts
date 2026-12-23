@@ -8,12 +8,26 @@
 /** Kinds of provider failure; adapters map SDK errors/HTTP statuses onto these (see ARCHITECTURE.md). */
 export type ProviderErrorKind = "auth" | "rate_limit" | "overloaded" | "refusal" | "unknown";
 
+/**
+ * Kinds of code-source failure (GitHub and other `CodeSource`s). Sources map SDK errors/HTTP statuses onto these
+ * (see ARCHITECTURE.md, "CodeSource and GitHub").
+ */
+export type SourceErrorKind =
+  | "not_found"
+  | "rate_limit"
+  | "auth"
+  | "too_large"
+  | "binary"
+  | "invalid_path"
+  | "unavailable";
+
 /** Stable, machine-readable error codes. Also used as the `code` of `error` run events. */
 export type CoreErrorCode =
   | "config_error"
   | "input_error"
   | "output_validation_error"
   | `provider_${ProviderErrorKind}`
+  | `source_${SourceErrorKind}`
   | "internal_error";
 
 export interface CoreErrorOptions {
@@ -79,6 +93,41 @@ export class ProviderError extends CoreError {
       retryable: options.retryable ?? (kind === "rate_limit" || kind === "overloaded"),
     });
     this.name = "ProviderError";
+    this.kind = kind;
+    if (options.status !== undefined) this.status = options.status;
+  }
+}
+
+const SOURCE_ERROR_MESSAGES: Record<SourceErrorKind, string> = {
+  not_found:
+    "The repository, pull request or file was not found. Private repositories need a GITHUB_TOKEN with access to them.",
+  rate_limit: "The GitHub API rate limit was reached. Try again later, or set GITHUB_TOKEN to raise the limit.",
+  auth: "GitHub rejected the credentials. Check that GITHUB_TOKEN is valid and can read this repository.",
+  too_large: "The file is too large to read.",
+  binary: "The file looks binary and cannot be read as text.",
+  invalid_path: "The file path is not valid.",
+  unavailable: "The code source is temporarily unavailable. Please try again shortly.",
+};
+
+/**
+ * Reading code from a source (GitHub, memory, later demo/local) failed. `retryable` defaults to true only for
+ * `rate_limit` and `unavailable`. Custom messages must stay generic: no tokens, URLs or response bodies.
+ */
+export class SourceError extends CoreError {
+  readonly kind: SourceErrorKind;
+  /** HTTP status from the source's API, when there was one. */
+  readonly status?: number;
+
+  constructor(
+    kind: SourceErrorKind,
+    message: string = SOURCE_ERROR_MESSAGES[kind],
+    options: CoreErrorOptions & { status?: number } = {},
+  ) {
+    super(`source_${kind}`, message, {
+      cause: options.cause,
+      retryable: options.retryable ?? (kind === "rate_limit" || kind === "unavailable"),
+    });
+    this.name = "SourceError";
     this.kind = kind;
     if (options.status !== undefined) this.status = options.status;
   }

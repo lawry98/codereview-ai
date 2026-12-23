@@ -3,13 +3,19 @@ import { z } from "zod";
 
 import {
   createRunEmitter,
+  DoneEventSchema,
+  isTerminalEvent,
   MAX_TOOL_RESULT_SUMMARY_CHARS,
   RUN_EVENT_TYPES,
+  RUN_EVENT_VERSION,
+  RUN_STOP_REASONS,
   RunEventSchema,
   TokenUsageSchema,
   truncateText,
   type RunEvent,
   type RunEventInput,
+  type RunEventOf,
+  type RunStopReason,
 } from "./events";
 import type { TokenUsage } from "./llm/types";
 
@@ -107,6 +113,79 @@ describe("RunEventSchema", () => {
     expectTypeOf<z.infer<typeof TokenUsageSchema>>().toEqualTypeOf<TokenUsage>();
     expect(TokenUsageSchema.safeParse({ inputTokens: 1, outputTokens: 2 }).success).toBe(true);
     expect(TokenUsageSchema.safeParse({ inputTokens: -1, outputTokens: 2 }).success).toBe(false);
+  });
+});
+
+describe("done event agent fields (P1)", () => {
+  const done = { ...envelope, ...samples.done };
+
+  it("keeps the event version at 1", () => {
+    expect(RUN_EVENT_VERSION).toBe(1);
+  });
+
+  it("lists the run stop reasons", () => {
+    expect([...RUN_STOP_REASONS]).toEqual([
+      "finished",
+      "step_limit",
+      "tool_call_limit",
+      "token_limit",
+      "time_limit",
+      "no_tool_call",
+    ]);
+    expectTypeOf<RunStopReason>().toEqualTypeOf<(typeof RUN_STOP_REASONS)[number]>();
+    expectTypeOf<RunEventOf<"done">["stopReason"]>().toEqualTypeOf<RunStopReason | undefined>();
+  });
+
+  it("accepts a done event without stopReason and steps (snippet reviews)", () => {
+    const parsed = DoneEventSchema.parse(done);
+    expect(parsed).toEqual(done);
+    expect(parsed).not.toHaveProperty("stopReason");
+    expect(parsed).not.toHaveProperty("steps");
+  });
+
+  it.each(RUN_STOP_REASONS)("accepts a done event with stopReason %s and steps", (stopReason) => {
+    const event = { ...done, stopReason, steps: 3 };
+    expect(RunEventSchema.parse(event)).toEqual(event);
+  });
+
+  it("accepts zero steps", () => {
+    expect(RunEventSchema.safeParse({ ...done, stopReason: "no_tool_call", steps: 0 }).success).toBe(true);
+  });
+
+  it.each<[string, object]>([
+    ["an unknown stopReason", { stopReason: "budget_limit" }],
+    ["an empty stopReason", { stopReason: "" }],
+    ["a null stopReason", { stopReason: null }],
+    ["negative steps", { steps: -1 }],
+    ["fractional steps", { steps: 1.5 }],
+    ["string steps", { steps: "2" }],
+  ])("rejects a done event with %s", (_name, extra) => {
+    expect(RunEventSchema.safeParse({ ...done, ...extra }).success).toBe(false);
+  });
+
+  it("emits a done event with the new fields through createRunEmitter", () => {
+    const emitter = createRunEmitter("run_1", () => {});
+    const doneInput = samples.done as Extract<RunEventInput, { type: "done" }>;
+    const event = emitter.emit({ ...doneInput, stopReason: "step_limit", steps: 12 });
+    expect(event).toMatchObject({ type: "done", stopReason: "step_limit", steps: 12, seq: 0 });
+  });
+});
+
+describe("isTerminalEvent", () => {
+  it.each(RUN_EVENT_TYPES)("classifies %s events", (type) => {
+    const expected = type === "done" || type === "error";
+    expect(isTerminalEvent(samples[type])).toBe(expected);
+    expect(isTerminalEvent(RunEventSchema.parse({ ...envelope, ...samples[type] }))).toBe(expected);
+  });
+
+  it("narrows the event type", () => {
+    const event: RunEvent = RunEventSchema.parse({ ...envelope, ...samples.error });
+    if (isTerminalEvent(event)) {
+      expectTypeOf(event).toEqualTypeOf<RunEventOf<"done"> | RunEventOf<"error">>();
+    } else {
+      expectTypeOf(event.type).toEqualTypeOf<Exclude<RunEvent["type"], "done" | "error">>();
+    }
+    expect(isTerminalEvent(event)).toBe(true);
   });
 });
 

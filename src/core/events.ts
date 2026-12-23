@@ -19,6 +19,20 @@ export const MAX_TOOL_RESULT_SUMMARY_CHARS = 500;
 export const STEP_KINDS = ["review", "tool", "verify", "sandbox", "other"] as const;
 export type StepKind = (typeof STEP_KINDS)[number];
 
+/**
+ * Why an agent run stopped (`done.stopReason`). `finished`: the model called `finish`; `no_tool_call`: the model
+ * answered without calling a tool; the `*_limit` reasons: a hard limit ended the run with the findings so far.
+ */
+export const RUN_STOP_REASONS = [
+  "finished",
+  "step_limit",
+  "tool_call_limit",
+  "token_limit",
+  "time_limit",
+  "no_tool_call",
+] as const;
+export type RunStopReason = (typeof RUN_STOP_REASONS)[number];
+
 export const TokenUsageSchema = z.object({
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
@@ -97,6 +111,10 @@ export const DoneEventSchema = RunEventEnvelopeSchema.extend({
   model: z.string(),
   simulated: z.boolean(),
   durationMs: z.number().nonnegative(),
+  /** Agent runs only (P1): why the run stopped. Snippet reviews omit it. */
+  stopReason: z.enum(RUN_STOP_REASONS).optional(),
+  /** Agent runs only (P1): model turns taken. */
+  steps: z.number().int().nonnegative().optional(),
 });
 
 export const ErrorEventSchema = RunEventEnvelopeSchema.extend({
@@ -132,6 +150,16 @@ export const RUN_EVENT_TYPES = [
   "done",
   "error",
 ] as const satisfies readonly RunEventType[];
+
+/** Event types that end a run: every run emits exactly one of them, last. */
+export type TerminalEventType = "done" | "error";
+
+/** True for the run's final event (`done` or `error`). Works on stamped events and on `RunEventInput`s. */
+export function isTerminalEvent<E extends { type: RunEventType }>(
+  event: E,
+): event is Extract<E, { type: TerminalEventType }> {
+  return event.type === "done" || event.type === "error";
+}
 
 type EnvelopeKey = keyof z.infer<typeof RunEventEnvelopeSchema>;
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;

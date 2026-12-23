@@ -8,8 +8,10 @@ import {
   InputError,
   OutputValidationError,
   ProviderError,
+  SourceError,
   toErrorInfo,
   type ProviderErrorKind,
+  type SourceErrorKind,
 } from "./errors";
 
 describe("error classes", () => {
@@ -19,6 +21,7 @@ describe("error classes", () => {
       [new InputError("bad input", { issues: ["code: Code cannot be empty"] }), "input_error", "InputError"],
       [new OutputValidationError("bad output", { attempts: 2 }), "output_validation_error", "OutputValidationError"],
       [new ProviderError("auth"), "provider_auth", "ProviderError"],
+      [new SourceError("not_found"), "source_not_found", "SourceError"],
     ];
     for (const [error, code, name] of errors) {
       expect(error).toBeInstanceOf(Error);
@@ -57,6 +60,40 @@ describe("error classes", () => {
   });
 });
 
+describe("SourceError", () => {
+  it.each<[SourceErrorKind, boolean]>([
+    ["not_found", false],
+    ["rate_limit", true],
+    ["auth", false],
+    ["too_large", false],
+    ["binary", false],
+    ["invalid_path", false],
+    ["unavailable", true],
+  ])("SourceError(%s) is retryable=%s by default with a safe default message", (kind, retryable) => {
+    const error = new SourceError(kind);
+    expect(error).toBeInstanceOf(CoreError);
+    expect(error.kind).toBe(kind);
+    expect(error.code).toBe(`source_${kind}`);
+    expect(error.retryable).toBe(retryable);
+    expect(error.status).toBeUndefined();
+    expect(error.message.length).toBeGreaterThan(0);
+    expect(error.message).not.toMatch(/https?:\/\//);
+  });
+
+  it("default messages point at GITHUB_TOKEN for rate limits and private repos", () => {
+    expect(new SourceError("rate_limit").message).toMatch(/GITHUB_TOKEN/);
+    expect(new SourceError("not_found").message).toMatch(/[Pp]rivate repositor.*GITHUB_TOKEN/);
+  });
+
+  it("keeps status, cause, a custom message and an explicit retryable", () => {
+    const cause = new Error("upstream said: Bad credentials ghp_secret");
+    const error = new SourceError("auth", "GitHub rejected the token.", { status: 401, cause, retryable: true });
+    expect(error).toMatchObject({ kind: "auth", status: 401, retryable: true, message: "GitHub rejected the token." });
+    expect(error.cause).toBe(cause);
+    expect(new SourceError("unavailable", undefined, { retryable: false }).retryable).toBe(false);
+  });
+});
+
 describe("formatIssues", () => {
   it("formats Zod issues as path: message lines", () => {
     const schema = z.object({ a: z.object({ b: z.number() }), list: z.array(z.string()) });
@@ -76,6 +113,16 @@ describe("toErrorInfo", () => {
       message: "Slow down",
       retryable: true,
     });
+  });
+
+  it("passes SourceError details through without its cause", () => {
+    const error = new SourceError("rate_limit", undefined, {
+      status: 403,
+      cause: new Error("API rate limit exceeded for token ghp_secret-value"),
+    });
+    const info = toErrorInfo(error);
+    expect(info).toEqual({ code: "source_rate_limit", message: error.message, retryable: true });
+    expect(JSON.stringify(info)).not.toContain("ghp_secret-value");
   });
 
   it("hides details of unexpected errors", () => {

@@ -17,3 +17,18 @@ P0-T07 | done | 1 | 4ea9a8d | provider factory + reviewCode
 P0-T08 | done | 1 | 57b9490 | wire analyze route/UI, delete regex
 P0-T09 | done | 1 | e742b9b | health, deploy workflow, docs
 P0-gate | done | 1 | c7ac14e | green, pushed
+P1-plan | done | 1 | a743e74 | 14 tasks; fixtures from lawry98/codereview-ai PR #1 (proxy limit)
+P1-T01 | in-progress | 0 | - |
+P1-T02 | todo | 0 | - |
+P1-T03 | todo | 0 | - |
+P1-T04 | todo | 0 | - |
+P1-T05 | todo | 0 | - |
+P1-T06 | todo | 0 | - |
+P1-T07 | todo | 0 | - |
+P1-T08 | todo | 0 | - |
+P1-T09 | todo | 0 | - |
+P1-T10 | todo | 0 | - |
+P1-T11 | todo | 0 | - |
+P1-T12 | todo | 0 | - |
+P1-T13 | todo | 0 | - |
+P1-T14 | todo | 0 | - |

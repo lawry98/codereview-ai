@@ -11,6 +11,7 @@ import { ConfigError } from "./errors";
 
 const ANTHROPIC_KEY = "sk-ant-test-secret";
 const OPENAI_KEY = "sk-openai-test-secret";
+const GITHUB_TOKEN = "ghp_test-secret-token";
 
 /** Calls getConfig expecting a ConfigError and returns it. */
 function configError(env: Env): ConfigError {
@@ -31,6 +32,7 @@ describe("getConfig provider resolution", () => {
       openai: { apiKey: null, model: DEFAULT_OPENAI_MODEL },
       store: { kind: "memory" },
       rateLimitPerDay: DEFAULT_RATE_LIMIT_PER_DAY,
+      github: { token: null },
     });
     expect(DEFAULT_ANTHROPIC_MODEL).toBe("claude-opus-5-5");
     expect(DEFAULT_OPENAI_MODEL).toBe("gpt-5");
@@ -83,10 +85,13 @@ describe("getConfig provider resolution", () => {
       { AI_PROVIDER: "anthropic", OPENAI_API_KEY: OPENAI_KEY },
       { AI_PROVIDER: "gemini", ANTHROPIC_API_KEY: ANTHROPIC_KEY, OPENAI_API_KEY: OPENAI_KEY },
       { UPSTASH_REDIS_REST_URL: "not a url", UPSTASH_REDIS_REST_TOKEN: "upstash-secret-token" },
+      { AI_PROVIDER: "openai", GITHUB_TOKEN },
+      { AI_PROVIDER: "gemini", GITHUB_TOKEN },
+      { UPSTASH_REDIS_REST_URL: "ftp://x", UPSTASH_REDIS_REST_TOKEN: "t", GITHUB_TOKEN },
     ];
     for (const env of envs) {
       const message = configError(env).message;
-      for (const secret of [ANTHROPIC_KEY, OPENAI_KEY, "upstash-secret-token", "not a url"]) {
+      for (const secret of [ANTHROPIC_KEY, OPENAI_KEY, GITHUB_TOKEN, "upstash-secret-token", "not a url"]) {
         expect(message).not.toContain(secret);
       }
     }
@@ -133,6 +138,23 @@ describe("getConfig models, store and rate limit", () => {
     ["2.5", 3],
   ])("RATE_LIMIT_PER_DAY=%j -> %d", (value, expected) => {
     expect(getConfig({ RATE_LIMIT_PER_DAY: value }).rateLimitPerDay).toBe(expected);
+  });
+});
+
+describe("getConfig github", () => {
+  it("is anonymous when GITHUB_TOKEN is unset", () => {
+    expect(getConfig({}).github).toEqual({ token: null });
+    expect(getConfig({ GITHUB_TOKEN: undefined }).github).toEqual({ token: null });
+  });
+
+  it.each(["", "   ", "\n\t"])("treats a blank GITHUB_TOKEN (%j) as unset", (value) => {
+    expect(getConfig({ GITHUB_TOKEN: value }).github).toEqual({ token: null });
+  });
+
+  it("passes a set GITHUB_TOKEN through trimmed, without affecting provider resolution", () => {
+    const config = getConfig({ GITHUB_TOKEN: `  ${GITHUB_TOKEN}\n` });
+    expect(config.github).toEqual({ token: GITHUB_TOKEN });
+    expect(config.provider).toBe("mock");
   });
 });
 
