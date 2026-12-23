@@ -1682,3 +1682,8 @@ T10. Live budget: $0.
 - Test plan: full gate; `grep -rnE '[0-9]+(\.[0-9]+)?%' README.md docs/DEPLOYMENT.md` shows no eval metric.
 - Files: README.md, .env.example, docs/DEPLOYMENT.md, .orchestrator/FOLLOWUPS.md
 - Depends on: P4-T01..P4-T19 | Parallel-safe: no | Live budget: $0
+
+### P4-FIX-01 - Redact secrets that were cut by truncation (added by orchestrator, decision orchestrator-03)
+- depends: - ; files: src/core/runs/sanitize.ts (+test); parallel-safe with P4-T19.
+- Goal: P4-BV6-02 found that core truncates event text before the route's redacting sink runs, so a BYOK key (or any secret in `secrets`) that straddles a truncation boundary can leave a short key prefix in an emitted event / saved run. Make `redactSecrets` / `createRedactingSink` / `sanitizeRecording` also remove a trailing partial secret: for each secret of length >= 12, if a string field ends with (optionally followed by the truncation ellipsis / marker used by core) a prefix of that secret of length >= 8, replace that prefix with `[REDACTED]`. Keep full-secret redaction and existing patterns unchanged.
+- Acceptance: unit tests for a secret cut at several boundaries (with and without the ellipsis) leave no >= 8-char secret prefix; short accidental overlaps (< 8 chars) untouched; existing sanitize/redaction tests unchanged and green; a route-level or emitter-level test shows a BYOK key cut by core truncation never appears (prefix >= 8) in the SSE stream or saved run.

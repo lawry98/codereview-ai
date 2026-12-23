@@ -102,7 +102,10 @@ P4-T15 | done | 1 | 708b3ab | sandbox proof cards
 P4-T12 | done | 1 | 2cf39bb | sandbox stage + modes + barrel; T13: resolveSandbox only for multi-agent; T18: recordRun does not forward mode yet
 P4-T16 | done | 1 | 9cc02f0 | evals multi-agent + verification stats (+barrel names)
 P4-BV5 | done | 1 | 8c0f4a9 | no fixes; barrel Node-only adapters ok (no client import)
-P4-T13 | implemented | 1 | - | awaiting BV6; health 2s bounded sandbox wait
-P4-T18 | implemented | 1 | - | awaiting BV6; recordings multi-agent Mock; 3 out-of-list fixture lines
-P4-T17 | implemented | 1 | - | awaiting BV6; --mode CLI + side-by-side /evals
-P4-BV6 | in-progress | 0 | - | verify T13+T18+T17
+P4-T13 | done | 1 | 82279b4 | /api/review mode + sandbox; health; BYOK multi-agent redaction test
+P4-T18 | done | 1 | 3431773 | multi-agent Mock recordings + gallery mode
+P4-T17 | done | 1 | 47177f6 | --mode CLI + side-by-side /evals
+P4-BV6 | done | 1 | b9707ef | BYOK test; P4-BV6-02 truncation-before-redaction
+P4-T19 | implemented | 1 | - | awaiting BV7; home switch + gallery badge
+P4-FIX-01 | implemented | 1 | - | awaiting BV7; cut-prefix redaction + recap after redaction
+P4-BV7 | in-progress | 0 | - | verify T19+FIX-01

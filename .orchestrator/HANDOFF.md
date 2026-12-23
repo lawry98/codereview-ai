@@ -2,10 +2,10 @@
 - Current phase: 4 (Multi-agent and verification). 20 tasks P4-T01..T20 (plan dbe7a8b).
 - Phase 4 starting sha: ea4d7f8
 - Last pushed sha: ea4d7f8 (Phases 0-3 complete, gates green, 1865 tests)
-- Done: Phases 0-3; P4-T01..T12,T14,T15,T16 (last bk 8c0f4a9; shas in STATE)
+- Done: Phases 0-3; P4-T01..T18 (last bk b9707ef; shas in STATE)
 - P4 batches (max 3): B1 {T01,T04,T07} → B2 {T02,T03,T08} → B3 {T05,T09,T11} → B4 {T14,T06,T10} → B5 {T15,T12,T16} → B6 {T13,T18,T17} → T19 → T20 → GATE
 - P4 defaults: API/evals single-agent (mode: multi-agent opt-in); demo recordings re-recorded multi-agent Mock (T18); Mock test-writer declines (no fake sandbox output); SANDBOX_PROVIDER off here
-- In flight: P4 batch 6 {T13,T18,T17}; then T19 → T20 (brief: handoffs/P4-T20-brief.md) → GATE
+- In flight: P4 batch 7 {T19, FIX-01}; then T20 (brief: handoffs/P4-T20-brief.md) → GATE
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
 - Open risks: no AI key → recordings mock "simulated", eval results pending (P3-F01); no VERCEL_TOKEN (P0-F01); docker daemon down (P4: test Docker adapter with mocks + FOLLOWUP); GitHub proxy only lawry98/codereview-ai; live GitHub from node needs NODE_USE_ENV_PROXY=1
