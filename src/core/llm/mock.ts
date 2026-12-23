@@ -3,13 +3,23 @@
  *
  * - Scripted mode (`script`): returns the given responses in order, across `chat()` and `stream()` calls.
  *   Function entries are called with the request, so tests can assert on it or build the reply from it.
- * - Default mode (no script): returns a `ReviewResult` JSON computed from the code in the request with simple
- *   pattern heuristics. Same request -> byte-identical response. The summary states that it is simulated.
+ * - Default mode (no script), agent requests (`req.tools` includes `finish`): plays the deterministic agent policy
+ *   of mock-agent.ts (diff or file list -> read -> report heuristic findings -> finish).
+ * - Default mode, any other request: returns a `ReviewResult` JSON computed from the code in the request with simple
+ *   pattern heuristics.
  *
- * Everything this provider returns is simulated (`simulated: true`) and must be labelled that way by surfaces.
- * It never makes network calls.
+ * Same request -> byte-identical response. Summaries state that the review is simulated. Everything this provider
+ * returns is simulated (`simulated: true`) and must be labelled that way by surfaces. It never makes network calls.
  */
+import { scoreFromFindings } from "../agent/findings";
 import type { FindingCategory, LanguageId, ReviewResult, Severity } from "../review/schema";
+import {
+  estimateTokens,
+  MOCK_MODEL,
+  MOCK_SUMMARY_PREFIX,
+  mockAgentResponse,
+  serializeRequest,
+} from "./mock-agent";
 import type {
   ChatOptions,
   ChatRequest,
@@ -21,7 +31,7 @@ import type {
   ToolCall,
 } from "./types";
 
-export const MOCK_MODEL = "mock-1";
+export { estimateTokens, MOCK_MODEL };
 
 export type MockScriptEntry = ChatResponse | ((req: ChatRequest) => ChatResponse);
 
@@ -37,11 +47,6 @@ export interface MockProvider extends LLMProvider {
   readonly requests: readonly ChatRequest[];
 }
 
-/** Deterministic token estimate used for mock usage: one token per 4 characters, rounded up. */
-export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 4);
-}
-
 export function createMockProvider(options: MockProviderOptions = {}): MockProvider {
   const script = options.script ? [...options.script] : undefined;
   const requests: ChatRequest[] = [];
@@ -50,7 +55,9 @@ export function createMockProvider(options: MockProviderOptions = {}): MockProvi
   function respond(req: ChatRequest, opts?: ChatOptions): ChatResponse {
     opts?.signal?.throwIfAborted();
     requests.push(req);
-    if (!script) return heuristicResponse(req);
+    if (!script) {
+      return isAgentRequest(req) ? mockAgentResponse(req, { buildReview: buildMockReview }) : heuristicResponse(req);
+    }
     const entry = script[cursor];
     if (entry === undefined) {
       throw new Error(`Mock provider script exhausted: ${script.length} response(s) scripted, call ${cursor + 1} made.`);
@@ -128,8 +135,13 @@ function splitIntoDeltas(text: string): string[] {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// Default mode: heuristic review
+// Default mode: agent policy dispatch and heuristic review
 // ---------------------------------------------------------------------------------------------------------
+
+/** Agent runs offer the agent tools, which always include `finish` (agent/tools.ts). */
+function isAgentRequest(req: ChatRequest): boolean {
+  return req.tools?.some((tool) => tool.name === "finish") ?? false;
+}
 
 function heuristicResponse(req: ChatRequest): ChatResponse {
   const { code, language } = extractCode(req);
@@ -137,22 +149,6 @@ function heuristicResponse(req: ChatRequest): ChatResponse {
   return mockTextResponse(text, {
     usage: { inputTokens: estimateTokens(serializeRequest(req)), outputTokens: estimateTokens(text) },
   });
-}
-
-function serializeRequest(req: ChatRequest): string {
-  const parts: string[] = [req.system ?? ""];
-  for (const message of req.messages) {
-    if (typeof message.content === "string") {
-      parts.push(message.content);
-      continue;
-    }
-    for (const part of message.content) {
-      if (part.type === "text") parts.push(part.text);
-      else if (part.type === "tool_result") parts.push(part.content);
-      else parts.push(JSON.stringify(part.call));
-    }
-  }
-  return parts.join("\n");
 }
 
 const FENCE_OPEN = "<untrusted_code";
@@ -351,7 +347,6 @@ const RULES: readonly Rule[] = [
 /** Max findings per rule and in total, so pathological input stays small. */
 const MAX_FINDINGS_PER_RULE = 3;
 const MAX_FINDINGS = 15;
-const SEVERITY_PENALTY: Record<Severity, number> = { critical: 3, warning: 2, info: 1 };
 
 function rulesFor(language: string | undefined): Rule[] {
   return RULES.filter(
@@ -394,19 +389,16 @@ export function buildMockReview(code: string, language?: string): ReviewResult {
     .map((line) => fixers.reduce((current, rule) => (rule.test(current) ? rule.fix!(current) : current), line))
     .join("\n");
 
-  const penalty = findings.reduce((sum, finding) => sum + SEVERITY_PENALTY[finding.severity], 0);
-  const overallScore = findings.length === 0 ? 9 : Math.max(1, 10 - penalty);
-
   return {
     summary: summarize(findings),
-    overallScore,
+    overallScore: scoreFromFindings(findings),
     findings,
     improvedCode: improved !== code ? improved : null,
   };
 }
 
 function summarize(findings: ReviewResult["findings"]): string {
-  const prefix = "Simulated review (Mock provider, pattern heuristics only; not a real AI review):";
+  const prefix = MOCK_SUMMARY_PREFIX;
   if (findings.length === 0) return `${prefix} no common problem patterns were detected.`;
   const count = (severity: Severity) => findings.filter((finding) => finding.severity === severity).length;
   const noun = findings.length === 1 ? "issue" : "issues";
