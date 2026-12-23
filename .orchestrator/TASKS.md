@@ -2245,3 +2245,235 @@ Live budget: $0.
 - Files: docs/GITHUB_APP.md, docs/MCP.md, docs/CLI.md, README.md, .env.example, docs/DEPLOYMENT.md,
   .orchestrator/FOLLOWUPS.md
 - Depends on: all | Parallel-safe: no | Live budget: $0
+
+### P5-FIX-01 - Patch the critical Next.js advisory (added by orchestrator, decision orchestrator-05)
+- depends: P5-gate; files: package.json, package-lock.json (+ any minimal code/config change the upgrade requires); solo.
+- Goal: upgrade `next` from 16.1.6 to the lowest 16.x release that fixes the critical advisory reported by `npm audit` (P5-gate-01 says 16.5.3; confirm with `npm audit` / `npm view next versions`), and move `eslint-config-next` and any `@next/*` packages to the matching version. No other dependency changes beyond what npm resolves for these.
+- Acceptance: `npm audit` no longer reports the critical Next.js advisory; full gate green (lint, typecheck, tests, build incl. bins/check-bins); smoke of the built app (/, /api/health, /api/review demo → done, /r/demo-ts-sql-injection?speed=2 "Simulated", /evals "No results yet", /api/mcp initialize, webhook unsigned 503); `.next/static` still free of Node-only modules; any behaviour change caused by the upgrade fixed without weakening tests; P5-F10 in FOLLOWUPS updated to say the Next.js item is done (MCP SDK transitive items remain).
+
+## Phase 6 - Show it off
+
+Commit message per task: `P6-Tnn: <summary>`. Phase start sha: `c81eebb`. Every task runs the full gate, docs-only
+tasks too. Design: ARCHITECTURE.md section "Story assets (P6)"; decisions P6-plan-01..12. Live budget for the phase: $0
+(no AI key, no VERCEL_TOKEN, no live eval, no live recording). Rules for every task:
+- Never fabricate. No eval metric anywhere: the README eval table says "pending", the write-up's Results section says
+  results are pending and how they will be produced, resume bullets use bracketed placeholders such as
+  `[precision: pending live eval]`. Repo facts that are quoted (40 cases, 12 clean, 41 planted bugs, 10 languages, 6
+  demo examples, 4 specialists, run limits) are checked against `src/core/evals/published.generated.json` and the code
+  at write time. No claim that anything is deployed, registered, published or has run on a real model.
+- Footage is simulated and says so. All GIF and video frames come from replays of bundled Mock recordings (or the
+  zero-key home and `/evals` pages) and carry the "Simulated" label in frame.
+- No source or behaviour change: nothing under `src/**` changes except the new guard test (T05); no new dependency;
+  `package.json` gains only the `demo:gif` script (T01). Do not run `npx prettier`.
+- The recorder (`scripts/record-demo-gif.mjs`) never runs in CI, the gate, `npm test` or `npm run build`; it never runs
+  `playwright install` or downloads anything, only navigates localhost, and stops only the server it started (by PID /
+  process group). Playwright is not a project dependency: it is loaded from the preinstalled global install.
+- Shared checkout: T01 runs `next build` and a server; never run another task's gate or build in the same working tree at
+  the same time (`.next` is shared): use a separate worktree or serialise the gates.
+- Single writers: `scripts/record-demo-gif.mjs`, `package.json`, `.gitignore`, `docs/demo.gif`, `docs/video/**`,
+  `docs/screenshot.png` = T01; `docs/WRITEUP.md`, `docs/RESUME_BULLETS.md` = T02; `docs/VIDEO_SCRIPT.md` = T03;
+  `README.md`, `docs/WEB_APP.md`, `evals/README.md`, `demo/README.md` = T04; `src/repo-docs.test.ts`,
+  `.orchestrator/FOLLOWUPS.md` = T05 (T05 may also make minimal link fixes in any doc). Parallel tasks only append to
+  DECISIONS.md (`P6-Tnn-NN`).
+
+### Index
+| ID | title | depends | files | parallel-safe |
+|---|---|---|---|---|
+| P6-T01 | Demo recorder: GIF, silent footage, screenshot | - | scripts/record-demo-gif.mjs, package.json, docs/demo.gif, docs/video/*.webm (or .gitignore), docs/screenshot.png | yes (no concurrent build in the same checkout) |
+| P6-T02 | Write-up and resume bullets | - | docs/WRITEUP.md, docs/RESUME_BULLETS.md | yes |
+| P6-T03 | Video script and shot list | T01 | docs/VIDEO_SCRIPT.md | yes |
+| P6-T04 | README rewrite as a front page; detail relocated | T01 | README.md, docs/WEB_APP.md, evals/README.md, demo/README.md | yes (README single writer) |
+| P6-T05 | Docs guard test, link check, Phase 6 followups | all | src/repo-docs.test.ts, .orchestrator/FOLLOWUPS.md (+ minimal link fixes) | no |
+
+Schedule: wave 1 {T01, T02} -> wave 2 {T03 (T01), T04 (T01)} -> T05. No two tasks in a wave share a file. T03 and T04
+wait for T01 so the shot list can use the real clip timings and the README can embed the real GIF and say whether the
+footage is committed.
+Live budget: $0.
+
+### Phase 6 acceptance criteria
+1. `npm run demo:gif` regenerates `docs/demo.gif` (< 8,000,000 bytes; the multi-agent replay of
+   `demo-ts-sql-injection` with specialist lanes, merge and verifier verdicts; "Simulated" visible in every frame), the
+   silent footage and `docs/screenshot.png`, from bundled recordings only: it builds, starts and stops its own server on
+   a free port, needs no key and no network beyond localhost, and is never run by CI, the gate or tests.
+2. README is a coherent front page: demo GIF at the top, honest status, what it does, a Mermaid architecture diagram,
+   the pending eval table, quick starts for the web app, CLI, MCP server and GitHub App linking the detailed docs.
+   Detail removed from README is relocated, not lost.
+3. `docs/VIDEO_SCRIPT.md` (2-minute script and shot list mapped to the footage), `docs/WRITEUP.md` (800-1,200 words:
+   problem, architecture, eval method, results pending, lessons), `docs/RESUME_BULLETS.md` (3-5 bullets, metric
+   placeholders).
+4. No unmeasured metric and no simulated output presented as real anywhere; a guard test enforces it together with the
+   GIF budget and working relative links and anchors in README.md, docs/*.md, evals/README.md and demo/README.md.
+5. FOLLOWUPS P6-F01.. hand over video production and the post-live refresh; gate green; zero secrets.
+
+#### P6-T01 - Demo recorder: GIF, silent footage, screenshot
+- Goal: one re-runnable command turns a bundled Mock recording into `docs/demo.gif`, plus silent screen footage and a
+  fresh screenshot, all labelled simulated.
+- Acceptance:
+  - `scripts/record-demo-gif.mjs` (plain Node ESM, no new dependency) and `"demo:gif": "node scripts/record-demo-gif.mjs"`
+    in `package.json` (the only `package.json` change; not referenced by `build`, `build:bins`, `test`, `lint`,
+    `typecheck` or `.github/workflows/*`). `--help` prints usage. Flags: `--skip-build` (reuse `.next`; error if
+    `.next/BUILD_ID` is missing), `--port <n>` (default: a free port from `net.createServer().listen(0)`),
+    `--no-footage` (GIF and screenshot only), `--check` (prerequisites only: Playwright loadable, its Chromium
+    executable present, `ffmpeg` and `ffprobe` on PATH; prints what it found; no build, server or browser). Exit codes:
+    0 ok; 1 a step failed (including a GIF over budget); 2 missing prerequisite or usage error.
+  - Prerequisites: Playwright through `createRequire(import.meta.url)("playwright")` (CommonJS resolution honours
+    `NODE_PATH`; ESM `import("playwright")` does not find the global install here); a missing module or browser exits 2
+    with a message naming what is missing. Never runs `playwright install`, never downloads anything. ffmpeg from PATH.
+  - Build and server: unless `--skip-build`, runs `next build` (`process.execPath node_modules/next/dist/bin/next build`;
+    the bins are not needed). Starts `next start -p <port>` the same way as a detached child (own process group) with an
+    env copied from `process.env` minus every secret-bearing variable (`ANTHROPIC_*`, `OPENAI_*`, `GITHUB_*`,
+    `UPSTASH_*`, `VERCEL_*`, `MCP_AUTH_TOKEN`, `DEMO_SIGNING_SECRET`) plus `AI_PROVIDER=mock`, `SANDBOX_PROVIDER=off`,
+    `NEXT_TELEMETRY_DISABLED=1`; waits for `GET /api/health` 200 (<= 60 s, else exit 1). Stops it in `finally` and on
+    SIGINT/SIGTERM: SIGTERM to the process group (`process.kill(-pid, ...)`), SIGKILL after 10 s. After the script
+    exits nothing listens on the port and no `next` process it started survives.
+  - Browser: headless Chromium; one context per clip with viewport 1280x800, deviceScaleFactor 1, a fixed colorScheme,
+    locale `en-US`, timezoneId `UTC`, `recordVideo` at 1280x800 into a temp dir (`fs.mkdtemp` under `os.tmpdir()`,
+    removed at the end). An init script adds a small fixed caption to every page: `Simulated · Mock provider · no AI
+    model was called` (the app's own "Simulated" badge stays as it is). Only `http://localhost:<port>` is visited.
+  - Clips: (1) home `/`: the Try an example gallery, a slow scroll over the cards (about 8 s); (2) replay
+    `/r/demo-ts-sql-injection` without `?speed=` (bundled recordings have ~0 ms gaps, so every wait is the 250 ms
+    minimum and the replay lasts about 23 s at any speed; P6-plan-02): keep the newest step in view while the four
+    specialist lanes fill, wait for the done summary, then scroll through the findings and the merge/verify verdicts
+    (Dropped findings) and hold (about 30-35 s in all); (3) `/evals`: "No results yet", the suite and the methodology
+    (about 8 s). The script logs per clip its duration and the offsets in seconds of marks (lanes visible, first
+    verdict, done) for T03.
+  - GIF from clip 2: lead-in trimmed (no blank or loading frames before the replay header is visible), an optional fixed
+    speed-up so the GIF lasts 12-25 s, two-pass palette (`palettegen=stats_mode=diff`, `paletteuse` with bayer dither
+    and `diff_mode=rectangle`), `-loop 0`. Budget < 8,000,000 bytes: start at width 960 and 10 fps, then 800/10, 800/8,
+    720/8; still over -> exit 1. Written to a temp file and renamed, so a failed run never leaves a broken GIF.
+  - Footage (unless `--no-footage`): `docs/video/01-home.webm`, `docs/video/02-replay-multi-agent.webm`,
+    `docs/video/03-evals.webm` (silent, as recorded). Committed only if the three total <= 20,000,000 bytes; otherwise
+    `/docs/video/` goes into `.gitignore`, the clips are not committed, the script prints a warning, and the handoff
+    tells T05 to add the regenerate command to the FOLLOWUP.
+  - `docs/screenshot.png` overwritten with a 1280x800 PNG of the home page gallery (caption included).
+  - Re-runnable: a second run with `--skip-build` succeeds and overwrites the outputs with the same clip list, sizes in
+    pixels and roughly the same durations.
+  - The handoff records the clip list, durations, mark offsets, GIF width/fps/duration/bytes and footage bytes.
+- Test plan: `npm run demo:gif -- --check` exits 0 here; a full run in the background (timeout 10 min); `ls -l
+  docs/demo.gif docs/video docs/screenshot.png`; `ffprobe` the GIF (width, frame count, duration); extract frames at the
+  start, one third and the end to the scratchpad with ffmpeg and look at them: the Simulated caption on each, lanes in
+  the middle frame, verdicts or the summary at the end; check the port is free and no `next` process from the run is
+  left, also after a SIGINT sent mid-recording; rerun with `--skip-build`; full gate (lint covers the script); `git diff
+  package.json` shows only the new script line.
+- Files: scripts/record-demo-gif.mjs, package.json, docs/demo.gif, docs/video/*.webm (or .gitignore), docs/screenshot.png
+- Depends on: - | Parallel-safe: yes (no concurrent gate or build in the same checkout) | Live budget: $0
+
+#### P6-T02 - Write-up and resume bullets
+- Goal: an honest long-form story of the project and resume lines that contain no unmeasured number.
+- Acceptance:
+  - `docs/WRITEUP.md`: a title and 800-1,200 words (`wc -w`), sections Problem; What it is (web app, CLI, MCP server and
+    GitHub App on one engine); Architecture (the `src/core` engine; `LLMProvider` with Anthropic, OpenAI and the
+    deterministic Mock; the typed `RunEvent` stream feeding the live timeline, recordings, share links, evals and the
+    `RunReport` behind the CLI, MCP and App; read-only agent tools with hard limits; four specialists, deterministic
+    merge and verifier; sandbox proofs, built and tested against fakes only; untrusted-input guards; zero-secret mode);
+    Evaluation method (40 cases with 12 clean decoys, 41 planted bugs, 10 languages; the matching rule; precision,
+    recall, F1, false positives on clean cases, cost and latency per review; the budget guard; only live full-suite
+    runs are published); Results (pending: no live provider run yet, nothing measured; what will be reported, from
+    which commands, in both modes; Mock runs are never results); Lessons (3-5 concrete ones grounded in DECISIONS.md,
+    e.g. provider-native structured output instead of regex parsing, one event stream for UI, replays, share links
+    and evals, a deterministic Mock for zero-secret CI, labelling simulated output everywhere, the fail-open verifier
+    trade-off, fencing untrusted code). Relative links to README, evals/README.md, docs/CLI.md, docs/MCP.md,
+    docs/GITHUB_APP.md and `demo.gif`.
+  - Every number is a repo fact verified at write time (suite counts from `src/core/evals/published.generated.json`,
+    limits from the code). No percentage, no precision/recall/F1/cost/latency value, no user, star or time-saved figure;
+    configuration values (such as the default eval budget) are allowed when labelled as settings.
+  - `docs/RESUME_BULLETS.md`: a short intro (how to use them; how to fill the placeholders from a committed
+    `evals/results/*.json`, see P6-F02), then 3-5 bullets, each at most two lines and starting with a verb; metric slots
+    are bracketed placeholders (`[precision: pending live eval]`, `[recall: pending live eval]`, `[cost per review:
+    pending live eval]`), used in at least one bullet; other numbers only repo facts (4 specialists, 40-case benchmark,
+    3 distribution surfaces). No `%`.
+- Test plan: `wc -w docs/WRITEUP.md`; grep both files for `%`, `$` and digits next to precision/recall/F1/cost (only
+  placeholders or labelled settings); check each number against its source; check the relative links exist; full gate.
+- Files: docs/WRITEUP.md, docs/RESUME_BULLETS.md
+- Depends on: - | Parallel-safe: yes | Live budget: $0
+
+#### P6-T03 - Video script and shot list
+- Goal: a 2-minute script a human can record a voiceover for, mapped shot by shot to the footage T01 produced.
+- Acceptance:
+  - `docs/VIDEO_SCRIPT.md`: purpose and an honesty note (every clip is a simulated replay of a bundled Mock recording
+    or a zero-key page; keep the Simulated caption in frame; no metric in the narration; eval results are "pending");
+    a segment table (in/out timecode, narration, visual, source) totalling 1:45-2:00 with 230-320 narration words
+    (about 130-160 words per minute); suggested arc: problem, what it is, the replay with specialist lanes, merge and
+    verifier verdicts, the other surfaces (CLI, MCP server, GitHub App), eval method and "pending", architecture (the
+    README Mermaid diagram as a still), close (repository link).
+  - Shot list: each shot names its source: a `docs/video/*.webm` clip with in/out seconds taken from the T01 marks (if
+    the footage is gitignored, the clip name `npm run demo:gif` produces), `docs/demo.gif`, `docs/screenshot.png`, a
+    README still, or a "to record" shot with exact commands for a human (terminal: `npm run build` then `node
+    dist/cli.mjs --demo ts-sql-injection --provider mock`; the MCP server in Claude Code per docs/MCP.md; a GitHub App
+    review only after P5-F01). Every "to record" shot has a fallback from existing footage and is part of P6-F01.
+  - Production notes: 1280x800 silent source, subtitles from the narration, export settings; voiceover and editing are
+    not done here (P6-F01).
+- Test plan: count narration words; sum the segment durations; every referenced file exists (or is produced by the
+  script); in/out seconds lie within each clip's `ffprobe` duration; full gate.
+- Files: docs/VIDEO_SCRIPT.md
+- Depends on: T01 | Parallel-safe: yes | Live budget: $0
+
+#### P6-T04 - README rewrite as a front page; detail relocated
+- Goal: replace the README that grew phase by phase with a coherent front page, moving the detail into the docs.
+- Acceptance:
+  - README order: title, badges, a one-line pitch; `![...](docs/demo.gif)` before the first `##` heading with a caption
+    saying it is a simulated replay of a bundled recording (Mock provider, no AI model called) showing four specialists,
+    the merge and verifier verdicts; **Status** (Mock provider only so far; bundled recordings simulated; evals pending;
+    nothing deployed, the GitHub App not registered, nothing published; sandbox proofs tested only against fakes; live
+    checks listed in `.orchestrator/FOLLOWUPS.md`); **What it does** (<= 10 bullets); **Architecture**: a ```mermaid
+    `flowchart` with the surfaces (web UI via `/api/review` and `/r/<id>`, CLI, MCP stdio and `/api/mcp`, GitHub App
+    webhook) -> the `src/core` engine (`reviewTarget` / `reviewSource`) -> single agent or four specialists -> merge ->
+    verifier -> optional sandbox proofs -> the typed `RunEvent` stream -> its consumers (live timeline, recordings, share
+    links, evals, `RunReport` for CLI, MCP and the App review), with `LLMProvider` (Anthropic / OpenAI / Mock) and
+    `CodeSource` (GitHub / demo / local) as engine inputs; quoted node labels, plain syntax; then at most 6 lines of prose
+    (one engine, one event stream, untrusted input fenced, agents read-only, only the App writes to GitHub); **Evals**:
+    the existing pending table (both modes), 3-5 sentences on the method, links to evals/README.md and `/evals`;
+    **Quick start**: web app (clone, `npm ci`, `npm run dev`, Try an example -> Watch recorded run; without a key
+    everything is Simulated), CLI (`npm run build`, then `node dist/cli.mjs --demo ts-sql-injection --provider mock`;
+    docs/CLI.md), MCP server (build, `claude mcp add ...`; docs/MCP.md), GitHub App (needs a deployment; docs/GITHUB_APP.md
+    and `app.yml`; not registered yet); **Configuration** (zero keys works; the main variables; the full table in README
+    or docs/DEPLOYMENT.md); **Scripts** (including `npm run demo:gif`, never run in CI); **Docs** index (WEB_APP, CLI,
+    MCP, GITHUB_APP, DEPLOYMENT, evals/README, demo/README, WRITEUP, VIDEO_SCRIPT, RESUME_BULLETS); condensed **Project
+    structure**; **Roadmap**; **License**. About 150-260 lines. The snippet-only ASCII "How It Works" goes; the Mermaid
+    diagram replaces it.
+  - Relocated, not lost: every fact in sections removed from README (demo details: credits, BYOK, share links; Review a
+    GitHub PR; Multi-agent review and verification; Sandbox proofs; Demo examples; Recordings; eval how-to-run, exit
+    codes and where results go; the API endpoints; tech stack) lands in `docs/WEB_APP.md` (new: web app guide and HTTP
+    API), `evals/README.md` (a new "Running the suite" section) or `demo/README.md` (recordings), unless the same fact
+    already lives in docs/DEPLOYMENT.md, CLI.md, MCP.md or GITHUB_APP.md (then link it). Moved text keeps its meaning;
+    no new claims. Every environment variable named in the old README still appears in README or docs/DEPLOYMENT.md.
+  - No metric anywhere; simulated output labelled; the GIF path is relative; the footage location matches what T01 did.
+- Test plan: list the old README headings (`git show HEAD:README.md | grep '^#'`) and record in the handoff where each
+  went; env var names in the old README are a subset of README plus docs/DEPLOYMENT.md (grep); percent grep excluding
+  URL encodings (`%2F`); check new and moved anchors by hand (T05 automates it); the Mermaid block uses `flowchart`,
+  quoted labels and balanced brackets; full gate.
+- Files: README.md, docs/WEB_APP.md, evals/README.md, demo/README.md
+- Depends on: T01 | Parallel-safe: yes (README single writer) | Live budget: $0
+
+#### P6-T05 - Docs guard test, link check and Phase 6 followups
+- Goal: lock in "no unmeasured metric", the GIF budget and working links; hand video production and the post-live
+  refresh to a human.
+- Acceptance:
+  - `src/repo-docs.test.ts` (node environment; reads files from the repo root resolved from `import.meta.url`; no
+    network, no spawn; pure helpers with their own negative tests so no check can pass vacuously):
+    1. no unmeasured metric: in README.md, docs/*.md, evals/README.md and demo/README.md, after removing link targets,
+       bare URLs and `%XX` URL encodings, nothing matches `\d+(\.\d+)?\s?%`;
+    2. while `src/core/evals/published.generated.json` has `results: []`: every data row of the README eval table
+       contains `pending`; docs/WRITEUP.md has a Results heading whose section says pending; docs/RESUME_BULLETS.md
+       contains `pending live eval`;
+    3. README shows `docs/demo.gif` before its first `## ` heading with "simulated" (any case) within the next 3 lines;
+       `docs/demo.gif` starts with `GIF89a` and is smaller than 8,000,000 bytes;
+    4. README contains a ```mermaid block;
+    5. every relative link and image in those files (outside code fences; http(s) and mailto ignored) resolves to an
+       existing path, and every `#anchor` (same file or `file.md#anchor`) matches a GitHub-style heading slug of the
+       target (lowercase; drop characters other than letters, digits, spaces, `-` and `_`; spaces to `-`; repeated
+       headings get `-1`, `-2`);
+    6. `package.json` has the `demo:gif` script, and no other script and no `.github/workflows/*.yml` mentions
+       `demo:gif` or `record-demo-gif`.
+  - Broken links or anchors found are fixed minimally in the doc (the only doc edits allowed here).
+  - FOLLOWUPS (exact commands and expected output, unique ids): P6-F01 video production (voiceover from the
+    VIDEO_SCRIPT narration, edit the footage, record the "to record" terminal, MCP and App shots, export, host, link
+    from README; if T01 left the footage gitignored, regenerate it with `npm run demo:gif`); P6-F02 refresh the story
+    after live runs (after P3-F01 / P4-F03: README eval table from `published.generated.json`, WRITEUP Results and the
+    RESUME placeholders, after which the guard's pending branch stops applying; after P4-F04: `npm run demo:gif` again
+    so the GIF shows a live recording, captions updated; after P0-F01: the live URL in README).
+- Test plan: the new test passes; in a scratch edit, a broken anchor, a `42%` and a missing GIF each make it fail
+  (reverted, noted in DECISIONS); full gate; `grep -c '^\[P6-F' .orchestrator/FOLLOWUPS.md`.
+- Files: src/repo-docs.test.ts, .orchestrator/FOLLOWUPS.md (+ minimal link fixes in README.md, docs/*.md,
+  evals/README.md, demo/README.md)
+- Depends on: all | Parallel-safe: no | Live budget: $0

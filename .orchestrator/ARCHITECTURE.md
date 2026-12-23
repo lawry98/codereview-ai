@@ -28,7 +28,7 @@ src/components/ RunTimeline, SandboxProof, DemoExamples, ByokPanel, CreditsNotic
 (P5) src/app/api/github/webhook, src/app/api/mcp, src/mcp/{server,stdio,bin}, src/cli/{args,main,index}, dist/ (ignored)
 demo/ examples/<slug>/, recordings/     evals/ cases/<id>/, results/ (real runs only), local/ (gitignored)
 scripts/ record-github-fixtures, build-demo-catalog, record-demo-runs, run-evals, build-eval-index, sandbox-check,
-  (P5) check-bins.mjs     root: (P5) app.yml (GitHub App manifest), tsup.config.ts
+  (P5) check-bins.mjs, (P6) record-demo-gif.mjs   root: (P5) app.yml, tsup.config.ts   docs/ (P6) demo.gif, video/
 ```
 
 ## LLMProvider (src/core/llm/types.ts; the code is the contract)
@@ -98,35 +98,35 @@ JS/TS/Python): repro test must fail -> apply edits -> fix must pass -> two `sand
   home: examples | URL | snippet, BYOK, credits, share, multi-agent toggle; `RunTimeline` lanes, verdicts, proofs.
 
 ## Distribution (P5; every surface = `reviewTarget`/`reviewSource` + `buildRunReport`, never the agents)
-- `RunReport` (`agent/report.ts`, Zod v1) = `buildRunReport(events, { label, runBy })`: status done|error, provider,
-  model, simulated, mode, summary, score, kept findings (minus `dropped` verdicts), droppedCount, usage, durationMs,
-  stopReason, sandbox, error. Feeds CLI `--json`, MCP output, `get_run`, the App review; `formatRunReportText` (plain,
-  SIMULATED line); `failsThreshold(report, none|info|warning|critical)`.
-- Local source (`source/local.ts`, Node, CLI only): realpath root dir; sorted `lstat` walk (symlinks and special files
-  skipped, never followed; `.git`, `node_modules`, `.next`, `dist`, `build`, `out`, `coverage`, venvs, caches ignored),
-  <= 5,000 files, depth <= 32; reads only listed paths, re-checked at read (realpath = joined path, `O_NOFOLLOW`), size
-  and binary checks; `changedFiles` null (whole tree, no git subprocess); label = dir basename; ref `working-tree`.
-- App webhook `POST /api/github/webhook` (Node, 300 s): unconfigured -> 503; body <= 1 MiB; `X-Hub-Signature-256` via
-  `subtle.verify` on the raw bytes BEFORE parsing (401); `ping` 200; `pull_request` opened|synchronize -> 202 +
-  `after(handleAppReview)`; else 202 ignored. `handleAppReview` (never throws; logs codes): claim
-  `ghapp:pr:<inst>:<o>/<r>#<n>:<sha>` (7 d, released on failure) -> cap `ghapp:quota:<inst>:<day>` -> installation token
-  (RS256 App JWT via `node:crypto`, scoped to the repo + contents:read, pull_requests:write, metadata:read; cached) ->
-  `cachedSource(createSourceForTarget)` -> `reviewSource` (`GITHUB_APP_REVIEW_MODE`, no sandbox) -> report ->
-  `buildPullRequestReview` -> redact -> `postPullRequestReview`. Not saved as a share link.
-- Review: always `COMMENT`; inline only on RIGHT-side hunk lines of changed files (`start_line` within one hunk), rest
-  in the body; Simulated banner/prefix for Mock; marker `<!-- codereview-ai:review commit=<sha> -->`; PR/model text
-  sanitised (@-mentions broken, `<` escaped); `fixedCode` as a plain fence; 60,000-char caps, <= 30 inline. Poster: skip
-  if a Bot review has the marker for `commit_id` (= `info().ref`), POST, on 422 retry once folded into the body.
-- MCP (`src/mcp/server.ts`, `@modelcontextprotocol/sdk`): `review_pr {url, mode?}`, `review_repo {url, mode?}` (each
-  rejects the other URL kind), `get_run {id}`; zod input; `structuredContent` = RunReport + `runId|null` + `shareUrl|null`
-  (`saveRun` when a store exists); text + untrusted-output note; progress per step; client abort -> run signal. stdio
-  (`bin.ts` -> `stdio.ts`; console -> stderr; env store; no credits) and stateless Streamable HTTP `POST /api/mcp`
-  (`WebStandardStreamableHTTPServerTransport`, GET/DELETE 405, body <= 64 KiB): `MCP_AUTH_TOKEN` -> Bearer, no credits;
-  unset -> one demo credit per review call (`guardRunAccess`); short token -> 503. No BYOK over MCP.
-- CLI `codereview <pr-url|repo-url|path> | --demo <slug>`: `--provider`, `--mode`, `--json`, `--fail-on`; exit 0 ok / 1
-  threshold / 2 usage-input-config / 3 run error; stdout = report only, stderr = progress + Mock notice; all redacted.
-- Packaging: tsup ESM `dist/cli.mjs` (`codereview`), `dist/mcp-stdio.mjs` (`codereview-mcp`), deps external, no Next/React;
-  `npm run build` = `next build && npm run build:bins` (tsup + `check-bins.mjs` smoke). `private: true` (publish later).
+- `RunReport` (`agent/report.ts`, Zod v1) = `buildRunReport(events, { label, runBy })`: status, provider, model,
+  simulated, mode, summary, score, kept findings, droppedCount, usage, durationMs, stopReason, sandbox, error -> CLI
+  `--json`, MCP, `get_run`, App review; `formatRunReportText` (SIMULATED line); `failsThreshold(report, severity)`.
+- Local source (`source/local.ts`, Node, CLI only): sorted `lstat` walk of the realpath root, symlinks never followed,
+  VCS/deps/build/cache dirs ignored, <= 5,000 files; listed paths re-checked at read (`O_NOFOLLOW`); `changedFiles` null.
+- App webhook `POST /api/github/webhook` (Node, 300 s): unconfigured 503; body <= 1 MiB; `X-Hub-Signature-256` verified
+  on the raw bytes BEFORE parsing (401); `ping` 200; `pull_request` opened|synchronize -> 202 + `after(handleAppReview)`;
+  else 202 ignored. `handleAppReview` (never throws; logs codes): claim `ghapp:pr:<inst>:<o>/<r>#<n>:<sha>` (7 d,
+  released on failure) -> cap `ghapp:quota:<inst>:<day>` -> installation token (RS256 JWT, repo-scoped, 3 permissions)
+  -> `cachedSource` -> `reviewSource` (no sandbox) -> report -> `buildPullRequestReview` -> redact -> post. No share link.
+- Review: always `COMMENT`; inline only on RIGHT-side hunk lines (`start_line` in one hunk), rest in the body; Simulated
+  banner/prefix for Mock; marker `<!-- codereview-ai:review commit=<sha> -->`; text sanitised; 60,000-char caps, <= 30
+  inline. Poster skips a head whose Bot review has the marker, POSTs, on 422 retries once folded into the body.
+- MCP (`src/mcp/server.ts`): `review_pr|review_repo {url, mode?}`, `get_run {id}`; `structuredContent` = RunReport +
+  `runId|null` + `shareUrl|null`; progress per step; client abort -> run signal. stdio (`bin.ts` -> `stdio.ts`, console ->
+  stderr, no credits) and stateless Streamable HTTP `POST /api/mcp` (body <= 64 KiB; GET/DELETE 405): `MCP_AUTH_TOKEN`
+  -> Bearer; unset -> one demo credit per review call; short token -> 503. No BYOK over MCP.
+- CLI `codereview <pr-url|repo-url|path> | --demo <slug>` (`--provider --mode --json --fail-on`): exit 0 / 1 threshold
+  / 2 usage-input-config / 3 run error; stdout = report only; stderr = progress + Mock notice. Bins: tsup ESM `dist/cli.mjs`,
+  `dist/mcp-stdio.mjs` (no Next/React); `npm run build` = `next build && build:bins` (+ `check-bins.mjs`); `private`.
+
+## Story assets (P6; docs + one script; no engine or UI change)
+- `scripts/record-demo-gif.mjs` = `npm run demo:gif` (never CI/gate/tests/build): build (unless `--skip-build`) ->
+  detached `next start` on a free port, secrets stripped, `AI_PROVIDER=mock` (process group killed by PID) -> Playwright
+  via `createRequire` (global install, not a dependency, never `playwright install`) records `/`, `/r/demo-ts-sql-injection`
+  (lanes + verdicts), `/evals` at 1280x800 with an injected "Simulated" caption -> ffmpeg palette `docs/demo.gif`
+  (< 8,000,000 B), `docs/video/*.webm` (committed if <= 20 MB total), `docs/screenshot.png`.
+- Docs: README front page (GIF, status, Mermaid, pending eval table, 4 quick starts); detail in `docs/WEB_APP.md`,
+  `evals/README.md`, `demo/README.md`; `docs/{VIDEO_SCRIPT,WRITEUP,RESUME_BULLETS}.md`; guard `src/repo-docs.test.ts`.
 
 ## Security baseline
 - Code, diffs, file names, PR text and findings re-sent to verifier/prover reach models only in `fenceUntrusted`
@@ -145,6 +145,5 @@ JS/TS/Python): repro test must fail -> apply edits -> fix must pass -> two `sand
 | `GITHUB_TOKEN` | Octokit auth (private repos, 5,000 req/h); unset -> anonymous 60 req/h |
 | `EVAL_BUDGET_USD`; `SANDBOX_PROVIDER` | eval spend cap (default 10); auto / docker / vercel / off (invalid -> off) |
 | `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | deploy; Vercel Sandbox auth off Vercel (OIDC on Vercel) |
-| (P5) `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET` | all three valid -> webhook on, else 503 |
-| (P5) `GITHUB_APP_REVIEW_MODE`, `GITHUB_APP_DAILY_LIMIT` | single-agent default; 20 reviews/installation/UTC day |
+| (P5) `GITHUB_APP_ID`/`_PRIVATE_KEY`/`_WEBHOOK_SECRET`; `_REVIEW_MODE`; `_DAILY_LIMIT` | all 3 -> webhook else 503; single-agent; 20/day |
 | (P5) `MCP_AUTH_TOKEN`; `PUBLIC_BASE_URL` | >= 32 chars: Bearer required (short -> 503); share-link base for MCP |
