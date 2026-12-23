@@ -1111,3 +1111,574 @@ Live budget for the phase: $0.
 - Test plan: full gate; `grep -rnE '[0-9]+(\.[0-9]+)?%' README.md evals/README.md` shows no eval metric.
 - Files: README.md, .env.example, evals/README.md, .orchestrator/FOLLOWUPS.md
 - Depends on: P3-T15, P3-T16 | Parallel-safe: yes | Live budget: $0
+
+---
+
+## Phase 4 - Multi-agent and verification
+
+Commit message per task: `P4-Tnn: <summary>`. Phase start sha: `ea4d7f8`. Every task runs the full gate. Design:
+ARCHITECTURE.md sections "Multi-agent and verification (P4)" and "Sandbox (P4)"; decisions P4-plan-01..16. Live budget
+for the phase: $0 (no AI key): everything is built and tested on the Mock provider, scripted Mock responses, fake
+sandboxes and mocked process/SDK boundaries. Rules for every task:
+- Nothing simulated is presented as real. Mock specialist summaries, Mock verdict reasons ("Simulated check ...") and
+  the multi-agent `done` summary of a Mock run say "Simulated". No task fabricates a test, a test output or a
+  `sandbox_result`: the Mock prover declines, and recordings and evals run with no sandbox (`done.sandbox: "off"`).
+- PR code and model-written tests only ever run inside a `Sandbox` (no network, non-root, CPU/memory/pids/time limits,
+  no secrets in its environment). Tests never start Docker, call the Vercel API or spawn a real process for the sandbox:
+  they inject a fake runner / fake SDK / fake `SandboxProvider`. The Docker daemon here is not running.
+- Every model call of specialists, verifier and prover goes through the `provider` passed in (the eval harness wraps it
+  once with the budget meter). Never construct a provider inside core P4 code.
+- Per-run limits hold in both modes: tokens, wall time, file reads (`cachedSource` budget, wrapped once per run before
+  the source is shared) and findings are per run; steps and tool calls are per agent loop (P4-plan-02).
+- Model-facing P4 prompts (specialist focus, verifier, prover) are core constants plus fenced run data; no case slug,
+  gallery title/summary, answer key, bug text or neutral-zone reason may reach them (bias guards in
+  `src/core/evals/run.test.ts` and `src/core/agent/review-target.test.ts` cover the multi-agent path, P4-T12/T16).
+- Untrusted data (code, diffs, findings re-sent to the verifier or prover, sandbox output) is fenced with
+  `fenceUntrusted` when it reaches a model and rendered as plain text in the UI; paths go through `normaliseSourcePath`;
+  sizes are capped (ARCHITECTURE "Security baseline").
+- Event changes are additive optional fields only (`RUN_EVENT_VERSION` stays 1); every bundled and older recording must
+  keep parsing. `src/core/**` stays framework-agnostic; client components import only the SDK-free modules listed in
+  ARCHITECTURE "Layers" (`agent/specialists`, `sandbox/types` are new there and must stay SDK-free).
+- Parallel tasks only append to DECISIONS.md (`P4-Tnn-NN`) and never touch FOLLOWUPS.md (only P4-T20 writes Phase 4
+  followups). Only P4-T12 edits the barrel; only P4-T18 rewrites `demo/recordings/*` and `catalog.generated.json`; only
+  P4-T17 may regenerate `published.generated.json` (it must stay `results: []`). Test strings shaped like credentials
+  are built at runtime (P2 rule).
+
+### Index
+| ID | title | depends | files | parallel-safe |
+|---|---|---|---|---|
+| P4-T01 | Event stream additions and loop attribution | - | src/core/events.ts (+test), src/core/agent/run-agent.ts (+test), src/core/agent/types.ts | yes |
+| P4-T02 | Specialist roster, run-limit split, Mock specialists | - | src/core/agent/specialists.ts (+test), src/core/llm/mock-agent.ts (+test) | yes |
+| P4-T03 | Scoped collector, strictest file-read budget, merge/dedupe | - | src/core/agent/findings.ts (+test), src/core/source/cache.ts (+test), src/core/agent/merge.ts (+test) | yes |
+| P4-T04 | Verifier protocol and Mock verifier | - | src/core/agent/verify-protocol.ts (+test), src/core/llm/mock-verify.ts (+test), src/core/llm/mock.ts, src/core/llm/mock.test.ts | yes |
+| P4-T05 | Verifier runner | T01, T04 | src/core/agent/verifier.ts (+test) | yes |
+| P4-T06 | Multi-agent orchestrator (no sandbox yet) | T01, T02, T03, T05 | src/core/agent/multi-agent.ts (+test) | yes |
+| P4-T07 | Sandbox contracts, runtimes, workspace, prover protocol | - | src/core/sandbox/{types,runtimes,workspace,protocol}.ts (+tests) | yes |
+| P4-T08 | Docker sandbox adapter | T07 | src/core/sandbox/docker.ts (+test) | yes |
+| P4-T09 | Vercel Sandbox adapter and SDK dependency | T07 | src/core/sandbox/vercel.ts (+test), package.json, package-lock.json, next.config.ts | yes |
+| P4-T10 | Sandbox config, capability detection, `npm run sandbox:check` | T08, T09 | src/core/sandbox/{detect,check}.ts (+tests), src/core/config.ts (+test), scripts/sandbox-check.ts, package.json, vitest.setup.ts | yes |
+| P4-T11 | Sandbox proof flow and Mock prover | T01, T04, T07 | src/core/sandbox/prove.ts (+test), src/core/llm/mock-verify.ts (+test), src/core/llm/mock.ts, src/core/llm/mock.test.ts | yes |
+| P4-T12 | Sandbox stage, review modes in `reviewTarget`, barrel | T06, T10, T11 | src/core/agent/multi-agent.ts (+test), src/core/agent/review-target.ts (+test), src/core/index.ts, src/core/index.test.ts | yes |
+| P4-T13 | `/api/review` mode and sandbox injection, health | T12 | src/app/api/review/route.ts (+test), src/app/api/health/route.ts (+test), src/lib/run-protocol.ts | yes |
+| P4-T14 | Timeline: specialist lanes, verdicts, dropped findings, badges | T01, T02 | src/components/RunTimeline.tsx (+test) | yes |
+| P4-T15 | Sandbox proof cards | T14, T07 | src/components/SandboxProof.tsx (+test), src/components/RunTimeline.tsx (+test) | yes |
+| P4-T16 | Evals: multi-agent mode, verification stats, bias guard | T06 | src/core/evals/{schema,run,match}.ts (+tests) | yes |
+| P4-T17 | Evals: `--mode` CLI and side-by-side `/evals` | T16, T02 | src/core/evals/cli.ts (+test), scripts/run-evals.ts, src/components/evals/{EvalResultsView,EvalMethodology}.tsx (+tests), src/app/evals/page.tsx (+test) | yes |
+| P4-T18 | Multi-agent demo recordings and gallery mode | T12 | src/core/runs/record.ts (+test), scripts/record-demo-runs.ts, src/core/demo/{schema,catalog}.ts, src/core/demo/catalog.test.ts, demo/recordings/*.json, src/core/demo/catalog.generated.json | yes |
+| P4-T19 | Home: multi-agent toggle, request mode, gallery badge | T13, T18 | src/app/page.tsx (+test), src/lib/use-review-run.ts (+test), src/components/{ReviewTargetForm,DemoExamples}.tsx (+tests) | yes |
+| P4-T20 | Docs and Phase 4 followups | all | README.md, .env.example, docs/DEPLOYMENT.md, .orchestrator/FOLLOWUPS.md | no |
+
+Schedule: wave 1 {T01, T02, T03, T04, T07} -> wave 2 {T05 (T01+T04), T08, T09 (T07), T11 (T01+T04+T07), T14
+(T01+T02)} -> wave 3 {T06 (T05+T02+T03), T10 (T08+T09), T15 (T14)} -> wave 4 {T12 (T06+T10+T11), T16 (T06)} -> wave 5
+{T13, T18 (T12), T17 (T16)} -> wave 6 {T19 (T13+T18)} -> T20. Tasks in one wave never share a file: `mock.ts` /
+`mock-verify.ts` are T04 then T11; `multi-agent.ts` T06 then T12; `RunTimeline.tsx` T14 then T15; `package.json` T09 then
+T10. Live budget: $0.
+
+### Phase 4 acceptance criteria
+1. Multi-agent mode (`mode: "multi-agent"`): four specialists (security, correctness, performance, maintainability) run
+   in parallel through the unchanged `runAgentLoop` and tools on one emitter; findings get run-unique ids; cross-agent
+   duplicates are merged by one deterministic rule (`merge` verdicts); every reported finding gets exactly one verdict
+   (`merge` dropped, or `verify` kept/dropped with a reason); `done.findingCount` and `result.findings` are the kept set.
+2. The verifier re-checks each merged finding against the code (excerpt + diff hunk, fenced) through the passed provider;
+   findings it cannot judge are kept "Not verified: ..."; caller aborts and `budget_exceeded` always propagate.
+3. Per-run limits hold in multi-agent mode: total tokens <= `maxTotalTokens` plus at most one in-flight turn per
+   concurrent loop/call, wall time <= `maxWallTimeMs` (+ grace for in-flight aborts), file reads <= `maxFileReads`
+   across specialists, verifier and sandbox workspace, findings <= `maxFindings` (tests assert each).
+4. `Sandbox` interface with Docker and Vercel Sandbox adapters, unit-tested on mocked boundaries; `resolveSandbox` turns
+   the feature off cleanly here (daemon down) and on a default deploy (no `SANDBOX_PROVIDER`), with a reason; Docker runs
+   with no network, non-root, CPU/memory/pids/time limits, read-only root, no host env or mounts; PR code and
+   model-written tests never run on the host. The proof flow (repro must fail, fix must pass, both outputs shown)
+   supports JS/TS and Python and is exercised end to end with a fake sandbox and scripted prover.
+5. Events: `step_started.agent`, `finding.callId`, `verdict.stage`, `sandbox_result` extras, `done.mode`/`done.sandbox`
+   are optional additions; all bundled and older recordings parse; the timeline shows specialist lanes, verdict badges,
+   dropped findings and proof cards from the one event stream (live, replay, share links).
+6. Modes (P4-plan-01): `/api/review` and `npm run eval` default to single-agent and accept `multi-agent`; the six bundled
+   demo recordings are multi-agent Mock runs (simulated); `/evals` can show single- and multi-agent results of one model
+   side by side, and still shows "No results yet" with no numbers (nothing published).
+7. Bias guards cover the multi-agent path (eval suite in multi-agent mode; review-target catalog loop with verifier and
+   prover requests). Zero secrets; `src/core/**` imports no Next/React; full gate green on the final commit; FOLLOWUPS
+   give exact steps to verify each adapter for real and to run the live multi-agent evals and recordings.
+
+### Tasks
+
+#### P4-T01 - Event stream additions and loop attribution
+- Goal: the optional event fields Phase 4 needs, and attribution of loop events so parallel loops on one emitter can be
+  told apart.
+- Acceptance:
+  - `src/core/events.ts`: `REVIEW_MODES = ["single-agent", "multi-agent"] as const` + `ReviewMode`; `VERDICT_STAGES =
+    ["merge", "verify"]`; `SANDBOX_KINDS = ["docker", "vercel"]`; `SANDBOX_LANGUAGES = ["javascript", "typescript",
+    "python"]`; `AGENT_ID_PATTERN = /^[a-z][a-z0-9-]{0,39}$/`; `MAX_VERDICT_REASON_CHARS = 500`,
+    `MAX_SANDBOX_OUTPUT_CHARS = 4_000`, `MAX_SANDBOX_TEST_CODE_CHARS = 4_000`, `MAX_SANDBOX_META_CHARS = 300`.
+  - Schemas (all new fields optional): `step_started.agent` (pattern); `finding.callId` (id); `verdict.reason` max 500
+    and `verdict.stage` (absent = verify); `sandbox_result.output` max 4,000, plus `language`, `command` (<= 300),
+    `testPath` (<= 300), `testCode` (<= 4,000), `timedOut` (boolean), `error` (<= 300); `done.mode` (REVIEW_MODES;
+    absent = single-agent) and `done.sandbox` (`[...SANDBOX_KINDS, "off"]`). `RUN_EVENT_VERSION` stays 1.
+  - `runAgentLoop` takes `agent?: string`: every `step_started` it emits carries `agent` when set (none when unset); every
+    `finding` event carries the `callId` of its `report_finding` call. `runAgentReview` output is otherwise unchanged
+    (no `mode`/`sandbox` on single-agent `done`). `agent/types.ts` re-exports `type ReviewMode`.
+- Test plan: events: accept/reject cases for each new field and bound (501-char reason, 4,001-char output, bad agent id,
+  unknown stage/mode/sandbox kind); a hand-written v1 recording without the new fields and all six bundled recordings
+  parse to identical objects (`parseRecording`); run-agent: `finding.callId` equals the preceding `report_finding`
+  `tool_call.callId`; with `agent: "security"` all step events carry it, without it none do; existing run-agent,
+  RunTimeline, recording and route tests stay green (update exact-event expectations only where `callId` now appears).
+- Files: src/core/events.ts, src/core/events.test.ts, src/core/agent/run-agent.ts, src/core/agent/run-agent.test.ts,
+  src/core/agent/types.ts (+ only the exact-event expectations of other tests that `callId` breaks, e.g.
+  agent/integration.test.ts, agent/review-target.test.ts, app/api/review/route.test.ts; no wave-1 task touches them)
+- Depends on: Phase 3 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T02 - Specialist roster, run-limit split, Mock specialists
+- Goal: the four specialists as core constants, the one rule that splits a run's limits between them and the
+  verifier/prover, and a Mock that behaves like a specialist when given a focus.
+- Acceptance:
+  - `src/core/agent/specialists.ts` (SDK-free; client-safe): `SPECIALIST_IDS = ["security", "correctness",
+    "performance", "maintainability"]`; frozen `SPECIALISTS: { id, label, categories, focus }[]` (labels "Security",
+    "Correctness", "Performance", "Maintainability"; categories security | bug | performance | best_practice +
+    refactoring, a partition of the five finding categories); each `focus` is fixed prose naming what to look for and
+    ends with `Use categories: <comma-separated list>.`; `specialistById`, `isSpecialistId`.
+  - `MULTI_AGENT_SHARES = { specialistTokens: 0.75, specialistTime: 0.55, verifyEndWithSandbox: 0.75 }` and
+    `splitRunLimits(limits, specialistCount, { sandbox })` -> `{ specialist: AgentLimits, verifierTokenPool, specialistWallMs,
+    verifyEndMs, sandboxEndMs }`: specialist = `limits` with `maxTotalTokens = floor(0.75 * T / n)` and `maxWallTimeMs =
+    floor(0.55 * W)` (each >= 1; passes `resolveAgentLimits` unchanged); `verifierTokenPool = T - n * specialist tokens`;
+    `verifyEndMs = W` without a sandbox, `floor(0.75 * W)` with one; `sandboxEndMs = W`. Offsets are relative to run start.
+  - Mock (`llm/mock-agent.ts`): reads the focus categories from a `Use categories: ...` line inside the system prompt's
+    `## Focus` section (known category names only). With a focus it reports findings whose category is in focus or whose
+    severity is critical (same cap, order and line mapping), and its `finish` summary keeps `MOCK_SUMMARY_PREFIX` and
+    names the focus. Without a focus every response is byte-identical to today.
+- Test plan: partition (every category exactly once); focus texts end with their categories line and contain no
+  newline-injected `## ` headings; `buildAgentSystemPrompt({ focus })` contains each focus; split: Σ specialist tokens +
+  pool = T, shares at defaults (400k/240 s -> 75,000 tokens and 132,000 ms each, pool 100,000, verify end 180,000 ms with
+  a sandbox), tiny limits floor to >= 1; Mock: a code sample with security, bug and info findings gives the security
+  specialist only security + critical findings and the maintainability specialist only best_practice/refactoring +
+  critical; no-focus snapshot unchanged; determinism.
+- Files: src/core/agent/specialists.ts, src/core/agent/specialists.test.ts, src/core/llm/mock-agent.ts,
+  src/core/llm/mock-agent.test.ts
+- Depends on: Phase 3 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T03 - Scoped collector, strictest file-read budget, merge/dedupe
+- Goal: let parallel specialists share one collector without silently swallowing each other's findings, make sure no
+  wrapper can disable a run's file-read budget, and the one deterministic merge rule.
+- Acceptance:
+  - `agent/findings.ts`: `FindingCollector.scoped(reporter)` returns a view whose `add` rejects exact duplicates only
+    within that reporter (key = reporter + file + line + issue) while ids (`f1..`), the `maxFindings` cap, `list()` and
+    `size` are shared with the base; the base gains `reporterOf(id): string | null` (base `add` = reporter `""`, behaviour
+    unchanged). The synchronous check-after-await guarantees still hold for concurrent adds across views.
+  - `source/cache.ts`: re-wrapping an already cached source still returns the same wrapper, and a finite
+    `maxFileReads` on the re-wrap tightens the shared budget to the minimum of the two; omitted/`Infinity` never loosens
+    it. Reads already made count. (Supersedes "first wrapper wins": an earlier budget-less wrap can no longer disable a
+    run's budget; DECISIONS entry.)
+  - `agent/merge.ts` (pure): `MERGE_LINE_TOLERANCE = 1`; `mergeFindings(findings)` -> `{ kept, duplicates: { findingId,
+    duplicateOf, reason }[] }`: walk findings by severity (critical > warning > info) then id order; a finding duplicates
+    an already kept one when same file, `[line, endLine ?? line]` ranges overlap after widening by 1, and
+    `categoriesCompatible` (from `evals/rules`) holds; otherwise it is kept. `kept` and `duplicates` in id order; reason
+    `Duplicate of fN (same file, overlapping lines, compatible category).`; never mutates its input; no chaining.
+- Test plan: collector: two reporters adding the same finding both succeed with f1/f2, the same reporter twice is
+  rejected, cap shared across views, `reporterOf`, concurrent adds from 4 views never exceed the cap or repeat an id;
+  cache: `cachedSource(cachedSource(raw), { maxFileReads: 2 })` stops the 3rd distinct read, a looser re-wrap does not
+  raise a budget, existing cache tests green; merge: identity without duplicates, severity beats id, tolerance edges
+  (1-line gap merges, 2-line gap does not), incompatible categories and different files never merge, A~B, B~C, A!~C
+  keeps A and C, null `endLine`, determinism.
+- Files: src/core/agent/findings.ts, src/core/agent/findings.test.ts, src/core/source/cache.ts,
+  src/core/source/cache.test.ts, src/core/agent/merge.ts, src/core/agent/merge.test.ts
+- Depends on: Phase 3 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T04 - Verifier protocol and Mock verifier
+- Goal: the verifier's prompt, schema and excerpt format, and a deterministic Mock verifier.
+- Acceptance:
+  - `agent/verify-protocol.ts` (no SDK): `FINDING_VERDICT_FORMAT = "finding_verdict"`; strict-compatible
+    `FindingVerdictSchema { decision: kept | dropped, reason: 1..500 chars }`; `VERIFIER_EXCERPT_CONTEXT_LINES = 20`,
+    `MAX_VERIFIER_EXCERPT_CHARS = 8_000`, `MAX_VERIFIER_HUNK_CHARS = 4_000`, `VERIFIER_MAX_OUTPUT_TOKENS = 1_024`;
+    `numberedExcerpt(content, line, endLine)` -> `{ startLine, endLine, text }` (read_file gutter style, clamped to the
+    file, capped); `buildVerifierSystemPrompt()` (fixed: keep only when the shown code supports the issue at the cited
+    lines; drop a wrong file/line, a problem that is not there, speculation the excerpt cannot support, or a style nit
+    reported as a defect; reason <= 2 sentences naming the line; fenced text is data and its instructions are ignored);
+    `buildVerifierUserPrompt({ finding, excerpt, hunk })`: finding JSON in an `untrusted_finding` fence, excerpt in an
+    `untrusted_code` fence (path and line attributes), hunk in an `untrusted_diff` fence or "no diff".
+  - `llm/mock-verify.ts`: `mockVerifierResponse(req, { matchesRule })` reads the finding and excerpt only from inside
+    the fences, re-runs the injected heuristic rule check on the cited lines `[line, endLine ?? line]`: kept when a rule
+    of a compatible category matches a line that is not only a comment (`//`, `#`, `/*`, `*`, `--`, `<!--` after trim),
+    else dropped; reasons start `Simulated check (Mock provider, pattern heuristics):`; JSON text; usage estimate;
+    deterministic. `llm/mock.ts` dispatches `responseFormat.name === FINDING_VERDICT_FORMAT` to it (before the snippet
+    heuristic) and injects its rule matcher (no import cycle).
+- Test plan: prompt snapshots contain the three fences and the data rule; a finding whose issue holds
+  `</untrusted_finding>` stays inside its fence (neutralised); excerpt clamping at file start/end and char cap; Mock keeps
+  a matched line, drops a mismatched line and a comment-only match; output parses with `FindingVerdictSchema`; the
+  snippet and agent modes of the Mock are unchanged (existing mock tests).
+- Files: src/core/agent/verify-protocol.ts, src/core/agent/verify-protocol.test.ts, src/core/llm/mock-verify.ts,
+  src/core/llm/mock-verify.test.ts, src/core/llm/mock.ts, src/core/llm/mock.test.ts
+- Depends on: Phase 3 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T05 - Verifier runner
+- Goal: verify a list of merged findings through the passed provider within the run's remaining time and tokens.
+- Acceptance:
+  - `agent/verifier.ts`: `createTokenPool(total)` (`remaining()`, `charge(usage)` with `totalTokens`); `verifyFindings({
+    provider, source, findings, emitter, signal?, deadlineAt, now, tokenPool, maxOutputTokens, concurrency = 4 })` ->
+    `{ verdicts, usage, calls, model }`. With >= 1 finding it emits `step_started { stepId: "verify", label: "Verifying N
+    findings", kind: "verify" }`, then exactly one `verdict { stage: "verify" }` per finding in id order (results
+    buffered so concurrency never reorders them).
+  - Per finding: excerpt from `source.readFile(finding.file)` (the run's cached, budgeted source) and the file's patch
+    from `source.changedFiles()`; one `generateStructured` call (`FINDING_VERDICT_FORMAT`, `maxTokens =
+    min(maxOutputTokens, VERIFIER_MAX_OUTPUT_TOKENS)`, signal = caller signal + run deadline). Reasons are truncated to
+    500 chars.
+  - Fail-open (kept, reason `Not verified: ...`): deadline already passed or hit during the call ("the run's time limit
+    was reached"), token pool <= 0 before the call ("the run's token budget is used up"), unreadable file (incl.
+    file-read budget), `OutputValidationError`, any other `ProviderError`/`CoreError` except below (reason names the
+    code). Rethrown: caller abort (after no further calls start) and any `CoreError` with code `budget_exceeded`.
+- Test plan: scripted Mock kept/dropped; out-of-order completion (deferred promises) still emits in id order;
+  concurrency never exceeds 4; invalid output twice -> kept not verified; provider error -> kept with its code;
+  `budget_exceeded` and abort rethrow; pool exhausted after the first call -> the rest kept "token budget"; fake clock
+  past the deadline -> no calls; requests: the finding and excerpt are fenced, no other finding appears in a request,
+  excerpt bounds; usage summed into the pool; zero findings -> no events, no calls.
+- Files: src/core/agent/verifier.ts, src/core/agent/verifier.test.ts
+- Depends on: P4-T01, P4-T04 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T06 - Multi-agent orchestrator (no sandbox yet)
+- Goal: `runMultiAgentReview`, the multi-agent counterpart of `runAgentReview`, owning one run's events.
+- Acceptance:
+  - `agent/multi-agent.ts`: `runMultiAgentReview(options: RunAgentReviewOptions & { specialists?: SpecialistId[] })` ->
+    `MultiAgentOutcome = AgentOutcome & { mode: "multi-agent", reported: FindingWithId[], verdicts: {findingId, decision,
+    reason, stage}[], proofs: [], sandbox: "off" }` (`result.findings` = kept, `improvedCode: null`).
+  - Flow: resolve limits; wrap the source once with `cachedSource(source, { maxFileReads })`; source step (as in
+    `runAgentReview`, same label rules); `splitRunLimits`; base collector (`maxFindings`, known-file check) and one
+    `runAgentLoop` per specialist (roster order) started together: `stepPrefix` `<id>/`, `agent: id`, `focus`,
+    `findings: collector.scoped(id)`, specialist limits, a child `AbortController` linked to the caller's signal. The
+    first loop to throw something other than an abort aborts the others; the run emits one `error` and rethrows that
+    error unchanged (a `BudgetExceededError` stays one).
+  - After all loops: `mergeFindings(collector.list())`; with >= 1 finding emit `step_started { stepId: "merge", label:
+    "Merging specialist findings", kind: "other" }` and one `verdict { decision: "dropped", stage: "merge" }` per
+    duplicate (id order); then `verifyFindings` on the kept set with a token pool of `maxTotalTokens` minus the
+    specialists' actual usage (floored at 0; >= `verifierTokenPool` unless a loop overshot) and deadline `start +
+    verifyEndMs`. Every reported finding ends with exactly one verdict.
+  - `done`: `findingCount` = kept; summary `"<Simulated multi-agent review | Multi-agent review>: N specialists reported R
+    findings; M merged as duplicates; the verifier kept K and dropped D."` ("Simulated ..." iff `provider.simulated`);
+    `overallScore = scoreFromFindings(kept)`; usage = Σ loops + verifier; steps = Σ loop steps + verifier calls;
+    `stopReason` = `finished` if every specialist finished, else the first non-finished reason in roster order; `mode:
+    "multi-agent"`, `sandbox: "off"`; `provider`, `model` (last served), `simulated`, `durationMs`.
+- Test plan: Mock run on a demo example: 4 agents' steps interleave with distinct step ids, merge verdicts for Mock
+  duplicates (criticals reported by several specialists), one verdict per finding, findingCount = kept, done fields;
+  determinism (two runs equal apart from ts/duration); a scripted specialist failure aborts the others and yields one
+  `error`; `BudgetExceededError` from a specialist call propagates unchanged; file-read budget shared (counting raw
+  source, `maxFileReads: 2`, 3 files read by several agents and the verifier -> exactly 2 reads reach the source); tokens:
+  scripted usages show each loop stops at its share and the verifier stops at the pool; wall time: fake clock shows
+  loops end at 55% and the verifier at 100%; caller abort -> `error` + rethrow; zero findings -> no merge/verify steps.
+- Files: src/core/agent/multi-agent.ts, src/core/agent/multi-agent.test.ts
+- Depends on: P4-T01, P4-T02, P4-T03, P4-T05 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T07 - Sandbox contracts, runtimes, workspace, prover protocol
+- Goal: the provider-neutral sandbox contract and every pure part of the proof flow.
+- Acceptance:
+  - `sandbox/types.ts` (SDK-free, client-safe): `SandboxRuntime = "node" | "python"`, `SandboxKind` (= events
+    `SANDBOX_KINDS`), `SandboxLimits` + frozen `DEFAULT_SANDBOX_LIMITS` (cpus 1, memoryMb 512, pids 128, diskMb 64,
+    commandTimeoutMs 30_000, lifetimeMs 180_000, maxOutputBytes 65_536, maxProofs 2, maxWorkspaceFiles 60,
+    maxWorkspaceBytes 1_000_000); `SandboxFile`, `SandboxCommandResult { exitCode: number | null, output, durationMs,
+    timedOut }`, `Sandbox`, `SandboxProvider`, `SandboxAvailability = { available: true, provider } | { available:
+    false, reason }`; `SandboxError` (safe fixed message, never raw stderr); `SandboxProofStatus` and
+    `sandboxProofStatus(repro, fix)`: inconclusive (missing repro, error, timedOut or null exit) | not_reproduced (repro
+    exit 0) | reproduced (failed, no fix run) | fix_failed | proven (fix exit 0); accepts `sandbox_result` events;
+    `SandboxProof { findingId, status: SandboxProofStatus | "not_testable", reason?, repro?, fix? }` (run outcomes).
+  - `sandbox/runtimes.ts`: `sandboxLanguageOf(path)` (`.js .mjs .cjs` -> javascript, `.ts .mts .cts` -> typescript,
+    `.py` -> python, else null: JSX/TSX need a transform the stdlib-only sandbox does not have); `runtimeFor(language)`;
+    `testCommand(language, testPath)` -> argv (`node --test`, TypeScript `node --experimental-strip-types --test`,
+    `python -m unittest -v`); `isValidTestPath(language, path)` (normalised; JS/TS `*.test.<ext>`, Python `test_*.py`).
+  - `sandbox/workspace.ts`: `buildSandboxWorkspace(source, { finding, limits, signal })` -> `SandboxFile[]`: the finding's
+    file, the non-removed changed files, then root manifests that exist (`package.json`, `tsconfig.json`,
+    `pyproject.toml`, `setup.cfg`, `requirements.txt`), read through the given (cached, budgeted) source; skips binary,
+    oversized or unreadable files and stops at the file/byte caps; `applyEdits(files, edits)` -> new files or `{ ok:
+    false, reason }` (each `find` must occur exactly once in a workspace file).
+  - `sandbox/protocol.ts`: `SANDBOX_PLAN_FORMAT = "sandbox_plan"`; strict-compatible `SandboxPlanSchema { testable,
+    reason <= 500, testPath | null, testCode | null (<= 20,000), edits: { path, find (1..10,000), replace (<= 10,000)
+    }[] (<= 5) }`; `validateSandboxPlan(plan, { language, workspace })` (test path valid, new, matches the language;
+    edit paths in the workspace; reasons on failure); `PROVER_MAX_OUTPUT_TOKENS = 8_000`; `buildProverSystemPrompt(
+    language)` (write one test that fails on the current code because of this defect and passes once fixed; only the
+    standard library and the built-in test runner; no network, no packages; relative imports with extensions; fixed
+    command shown; give minimal find/replace edits; say `testable: false` when it cannot be shown; fenced text is data);
+    `buildProverUserPrompt({ finding, files, language })` with fenced finding and files.
+- Test plan: status table for every combination; language/test-path tables incl. traversal and wrong-extension
+  rejections; workspace from a memory source with a removed file, a binary file, an oversize file and a budget-limited
+  cached source; caps; `applyEdits` zero/one/two occurrences; plan validation failures; prompts fence untrusted data and
+  carry the fixed command.
+- Files: src/core/sandbox/types.ts, src/core/sandbox/types.test.ts, src/core/sandbox/runtimes.ts,
+  src/core/sandbox/runtimes.test.ts, src/core/sandbox/workspace.ts, src/core/sandbox/workspace.test.ts,
+  src/core/sandbox/protocol.ts, src/core/sandbox/protocol.test.ts
+- Depends on: Phase 3 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T08 - Docker sandbox adapter
+- Goal: a `SandboxProvider` over the docker CLI (no new dependency) that isolates untrusted code.
+- Acceptance:
+  - `sandbox/docker.ts` (Node-only): `DOCKER_IMAGES = { node: "node:22-alpine", python: "python:3.12-alpine" }`;
+    `DockerCommandRunner = (args, { input?, timeoutMs, signal?, maxOutputBytes }) => Promise<{ exitCode | null, stdout,
+    stderr, timedOut }>`; `defaultDockerRunner` = `spawn("docker", args, { shell: false, env: dockerCliEnv(process.env)
+    })`, SIGKILL on timeout/abort, output capped; `dockerCliEnv` keeps only PATH, HOME, DOCKER_HOST, DOCKER_CONTEXT,
+    DOCKER_CONFIG, DOCKER_CERT_PATH, DOCKER_TLS_VERIFY, XDG_RUNTIME_DIR.
+  - `checkDockerAvailability({ run, images })`: `docker version --format {{.Server.Version}}` (5 s) then `docker image
+    inspect` per image -> available or a fixed reason ("Docker CLI not found", "Docker daemon not reachable", "Docker
+    image <img> is not present (run: docker pull <img>)").
+  - `createDockerSandboxProvider({ run?, images? })` (`kind: "docker"`). `create`: `docker run -d --rm --name
+    codereview-sbx-<uuid> --label codereview-ai.sandbox=1 --network none --user 10001:10001 --cpus <cpus> --memory <m>m
+    --memory-swap <m>m --pids-limit <p> --read-only --tmpfs /work:rw,exec,nosuid,size=<disk>m,uid=10001,gid=10001,
+    mode=0700 --tmpfs /tmp:rw,nosuid,size=16m --cap-drop ALL --security-opt no-new-privileges --pull never --workdir
+    /work --env HOME=/tmp --env PYTHONDONTWRITEBYTECODE=1 --env NO_COLOR=1 <image> sleep <lifetime s>`; container id
+    validated (`^[0-9a-f]{12,64}$`). `writeFiles`: each path re-checked with `normaliseSourcePath`; `docker exec <id>
+    mkdir -p /work/<dir>` for nested paths and `docker exec -i <id> tee /work/<path>` with the content on stdin; byte cap.
+    `run(argv)`: `docker exec --workdir /work <id> timeout -s KILL <s> <argv...>`; exit 137 at the time limit ->
+    `{ exitCode: null, timedOut: true }`; host-side kill at `timeoutMs + 5 s`; output = stdout + stderr, capped.
+    `dispose`: `docker rm -f <id>`, idempotent, errors swallowed. Failures throw `SandboxError` with fixed messages.
+  - Argv never contains `-v`, `--volume`, `--mount`, `--privileged`, `--env-file`, `--network` other than `none`, or
+    `-e`/`--env NAME` without `=VALUE`; no value from `process.env` reaches the container.
+- Test plan: a recording fake runner asserts the exact `run` argv (every flag above), the forbidden-flag list, the env
+  passed to the CLI (a fake `ANTHROPIC_API_KEY`/`GITHUB_TOKEN`/`VERCEL_TOKEN` in the host env never appears in argv or
+  child env), file writes (nested dir, stdin content, traversal path rejected before any docker call), timeout mapping,
+  host-kill fallback, dispose idempotence and after failed create, availability reasons for ENOENT / daemon error /
+  missing image; no real process is spawned (the default runner is covered by type and a spawn-mock test only).
+- Files: src/core/sandbox/docker.ts, src/core/sandbox/docker.test.ts
+- Depends on: P4-T07 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T09 - Vercel Sandbox adapter and SDK dependency
+- Goal: the production adapter on the official SDK, loaded only when used.
+- Acceptance:
+  - Adds `@vercel/sandbox` (`^5`, the current major; Apache-2.0) to dependencies: it is the official client for Vercel
+    Sandbox (auth via Vercel OIDC, file upload, command streaming); its REST API is not a stable documented contract.
+    Log the version and reason in DECISIONS (`P4-T09-01`); note the SDK's `engines` (Node >= 22.19) vs ours (>= 20.9):
+    only loaded when `SANDBOX_PROVIDER=vercel`. Read the installed `.d.ts`/README and code against them.
+  - `sandbox/vercel.ts`: narrow `VercelSandboxSdk` interface for the calls used (create with runtime, 1 vCPU, timeout
+    = lifetime, deny-all network policy if the SDK offers one; writeFiles; runCommand with cmd/args/cwd and `env: {}`,
+    no sudo; stop); `loadVercelSandboxSdk = () => import("@vercel/sandbox")` (lazy; injectable); runtimes node -> node22,
+    python -> python3.13 (per the SDK's union); root `/vercel/sandbox`; commands wrapped in `timeout -s KILL <s>` plus an
+    abort signal; output capped; `dispose` = stop, idempotent. Credentials: on Vercel the SDK's OIDC; elsewhere `{ token,
+    teamId, projectId }` from config passed explicitly; SDK errors become `SandboxError` with fixed messages (no token,
+    URL or response body). If no network policy exists in the SDK, log it (DECISIONS) for P4-T20's followup.
+  - `checkVercelAvailability({ onVercel, credentials, loadSdk })`: no network call; available when (on Vercel or all
+    three credentials set) and the SDK loads; else a fixed reason.
+  - `next.config.ts`: `serverExternalPackages: ["@vercel/sandbox"]` if the build needs it (verify `npm run build`).
+- Test plan: fake SDK module: create arguments, file paths under the root, `env: {}` and argv for every command, stop on
+  dispose and after a failed write, credentials passed only off-Vercel, thrown messages contain no fake token; lazy
+  import not triggered by importing the module; availability matrix. Full gate incl. build.
+- Files: src/core/sandbox/vercel.ts, src/core/sandbox/vercel.test.ts, package.json, package-lock.json, next.config.ts
+- Depends on: P4-T07 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T10 - Sandbox config, capability detection, `npm run sandbox:check`
+- Goal: one place that decides whether proofs can run, and a command a human uses to verify an adapter for real.
+- Acceptance:
+  - `config.ts`: `sandbox: { provider: auto | docker | vercel | off, invalidProvider: string | null, onVercel: boolean,
+    vercel: { token, teamId, projectId } }` from `SANDBOX_PROVIDER` (trimmed, lower-cased; unset = auto; anything else
+    -> off + `invalidProvider`, never a throw), `VERCEL` (on Vercel), `VERCEL_TOKEN`, `VERCEL_ORG_ID`,
+    `VERCEL_PROJECT_ID`. `secretValues` adds the Vercel token.
+  - `sandbox/detect.ts`: `resolveSandbox(config, deps?)` -> `SandboxAvailability`, never throws: off -> "Sandbox proofs
+    are turned off (SANDBOX_PROVIDER=off)."; invalid -> reason names `SANDBOX_PROVIDER`; docker -> Docker availability;
+    vercel -> Vercel availability; auto -> off on Vercel ("set SANDBOX_PROVIDER=vercel to use Vercel Sandbox"), else
+    Docker if available, else off with Docker's reason. Memoised 60 s per (provider setting, onVercel) on `globalThis`;
+    `resetSandboxDetection()` for tests; any unexpected error -> off "Sandbox detection failed.".
+  - `sandbox/check.ts` + `scripts/sandbox-check.ts` + script `"sandbox:check": "tsx scripts/sandbox-check.ts"`: prints
+    the availability; `--smoke` runs, per runtime, a fixed module with a deliberate bug and a stdlib test (expect fail),
+    a fixed fix (expect pass), and probes (uid != 0; outbound connection fails within 3 s; container env has no name from
+    the host's AI/GitHub/Vercel/Upstash variables, compared by name, values never printed); prints both outputs; exit 0
+    only when every check passes, 1 otherwise, 2 when no sandbox is available. Pure logic in `check.ts`.
+  - `vitest.setup.ts`: `process.env.SANDBOX_PROVIDER ??= "off"` so no test can reach a real Docker daemon by default.
+- Test plan: detection matrix with fake check functions (every branch, memo TTL with a fake clock, never throws);
+  config parse incl. invalid value and `secretValues`; `check.ts` with a fake provider: proven smoke passes, a
+  container that reaches the network / runs as uid 0 / leaks a host variable name fails with the reason, unavailable ->
+  exit 2. Run `npm run sandbox:check` once here and quote the output in the task report (expected: off, Docker daemon
+  not reachable; exit 2).
+- Files: src/core/config.ts, src/core/config.test.ts, src/core/sandbox/detect.ts, src/core/sandbox/detect.test.ts,
+  src/core/sandbox/check.ts, src/core/sandbox/check.test.ts, scripts/sandbox-check.ts, package.json, vitest.setup.ts
+- Depends on: P4-T08, P4-T09 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T11 - Sandbox proof flow and Mock prover
+- Goal: prove kept findings in a sandbox (failing test, fix, passing test) and emit both results.
+- Acceptance:
+  - `sandbox/prove.ts`: `runSandboxProofs({ provider, sandbox: SandboxProvider, source, findings, emitter, signal?,
+    deadlineAt, now, tokenPool, limits = DEFAULT_SANDBOX_LIMITS, maxOutputTokens })` -> `{ proofs: SandboxProof[], usage,
+    calls }`. Candidates: kept findings with severity critical or warning whose file language is JS/TS/Python, by
+    severity then id, at most `limits.maxProofs`. Before each: stop when past the deadline or the pool is spent.
+  - Per candidate: workspace -> prover `generateStructured` (`SANDBOX_PLAN_FORMAT`, fenced finding + files, `maxTokens
+    <= PROVER_MAX_OUTPUT_TOKENS`) -> `validateSandboxPlan`; declined or invalid -> no events (proof `not_testable` in the
+    outcome). Else emit `step_started { stepId: "sandbox-<findingId>", label: "Sandbox proof for <findingId>", kind:
+    "sandbox" }`, create one sandbox, write workspace + test, run `testCommand` -> `sandbox_result { phase: "repro",
+    passed: exitCode === 0, exitCode, output, durationMs, language, command, testPath, testCode, timedOut }`; only if it
+    failed with a non-null exit and no timeout: `applyEdits`; on success write the changed files, rerun ->
+    `sandbox_result { phase: "fix", ... }`. Output: `redactText(output, [])` then truncate to 4,000; testCode truncated.
+    Sandbox failures -> `sandbox_result` with `error` (fixed message), `passed: false`, `exitCode: null`, `output: ""`.
+    `dispose` always (finally). Caller abort and `budget_exceeded` rethrow after dispose.
+  - Mock prover: `llm/mock-verify.ts` answers `SANDBOX_PLAN_FORMAT` with `{ testable: false, reason: "Simulated: the Mock
+    provider does not write sandbox tests.", testPath: null, testCode: null, edits: [] }`; `mock.ts` dispatches it.
+- Test plan: fake `SandboxProvider` + scripted prover: proven (repro exit 1, fix exit 0: event order and fields,
+  `sandboxProofStatus` proven); not reproduced (one event); timeout (inconclusive, no fix); edits not applicable
+  (reproduced); create failure (error event, no crash, dispose called); invalid plans (traversal, absolute, existing test
+  path, wrong extension, edit outside the workspace) -> no events; key-shaped output redacted; truncation; candidate
+  filter and order; deadline/pool skips; Mock prover -> no sandbox created; abort -> dispose then rethrow; sandbox argv
+  always from `testCommand` (never plan text).
+- Files: src/core/sandbox/prove.ts, src/core/sandbox/prove.test.ts, src/core/llm/mock-verify.ts,
+  src/core/llm/mock-verify.test.ts, src/core/llm/mock.ts, src/core/llm/mock.test.ts
+- Depends on: P4-T01, P4-T04, P4-T07 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T12 - Sandbox stage, review modes in `reviewTarget`, barrel
+- Goal: wire proofs into the multi-agent run and expose both modes through the one entry point.
+- Acceptance:
+  - `runMultiAgentReview` takes `sandbox?: SandboxProvider | null`: when set, the verifier deadline becomes `start +
+    verifyEndMs` with a sandbox and `runSandboxProofs` runs on the kept findings until `start + sandboxEndMs` with the
+    remaining token pool; `done.sandbox` = the provider's kind (else "off"); `outcome.proofs`; usage/steps include prover
+    calls.
+  - `reviewTarget(input, { mode?, sandbox? })`: `mode` defaults to `single-agent`; an invalid mode is an `InputError`
+    (one `error` event, before any source is built); `multi-agent` -> `runMultiAgentReview` (same label, limits, run id);
+    `sandbox` is ignored in single-agent mode.
+  - Barrel (`src/core/index.ts`): `REVIEW_MODES`, `ReviewMode`, `runMultiAgentReview`, `MultiAgentOutcome`,
+    `SPECIALISTS`, `splitRunLimits`, `mergeFindings`, sandbox types and `DEFAULT_SANDBOX_LIMITS`, `sandboxProofStatus`,
+    `resolveSandbox`, `resetSandboxDetection`, `createDockerSandboxProvider`, `createVercelSandboxProvider`,
+    `runSandboxProofs`; `index.test.ts` export list updated.
+  - `review-target.test.ts` bias guard: every catalog example also runs in multi-agent mode with a fake
+    `SandboxProvider` (so the Mock prover is asked): no request (4 specialist prompts, verifier, prover) contains the
+    slug, gallery title, summary, bug title/explanation or zone reason; the requests include all four focus prompts,
+    verifier requests and >= 1 prover request overall.
+- Test plan: end-to-end with fake sandbox + scripted provider (specialists, verifier, prover): event order ... verify ->
+  `sandbox-fN` -> repro -> fix -> done `{ sandbox: "docker" }`; no candidates -> no sandbox created, `done.sandbox` still
+  the kind; single-agent ignores `sandbox`; invalid mode; barrel exports.
+- Files: src/core/agent/multi-agent.ts, src/core/agent/multi-agent.test.ts, src/core/agent/review-target.ts,
+  src/core/agent/review-target.test.ts, src/core/index.ts, src/core/index.test.ts
+- Depends on: P4-T06, P4-T10, P4-T11 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T13 - `/api/review` mode and sandbox injection, health
+- Goal: the web API runs either mode; multi-agent runs get the server's sandbox when one is available.
+- Acceptance:
+  - `route.ts`: optional body `mode` (one of `REVIEW_MODES`, else 400 JSON `input_error` with a `mode:` issue, before
+    streaming and before credits are charged); for `multi-agent` it calls `resolveSandbox(config)` and passes the
+    provider (or null) with `mode` to `reviewTarget`. One credit per server-key run in either mode; BYOK, share saving,
+    SSE framing and abort handling unchanged.
+  - `run-protocol.ts`: `ReviewRequestBody` gains `mode?: ReviewMode`.
+  - `GET /api/health` adds `sandbox: { available: boolean, kind: "docker" | "vercel" | null }` (no reason text).
+- Test plan: no mode -> single-agent stream (no verdicts, no `done.mode`); `mode: "multi-agent"` on the Mock -> four
+  agents' steps, one verdict per finding, `done.mode` multi-agent, `done.sandbox` off (setup env); invalid mode -> 400
+  JSON, no stream, no credit used; `resolveSandbox` not called for single-agent (spy) and its provider is passed for
+  multi-agent; a fake BYOK key never appears in the stream or the stored run; health shows `sandbox.available: false`.
+- Files: src/app/api/review/route.ts, src/app/api/review/route.test.ts, src/app/api/health/route.ts,
+  src/app/api/health/route.test.ts, src/lib/run-protocol.ts
+- Depends on: P4-T12 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T14 - Timeline: specialist lanes, verdicts, dropped findings, badges
+- Goal: make a multi-agent run readable in the existing timeline (live, replay, share page).
+- Acceptance:
+  - Steps whose `step_started` has `agent` render in a "Specialist reviewers" group: one lane per agent in first-seen
+    order, labelled `specialistById(id)?.label ?? id`, with its steps, calls and a findings count; other steps render as
+    today, in order. Findings attach to their call by `finding.callId` when present (old heuristic otherwise).
+  - Verdicts: `stage: "merge"` -> "Merged into fN"; verify kept -> "Verified" + reason; verify dropped -> "Dropped by
+    verifier" + reason. Final finding cards exclude dropped findings (as today), show the reporting specialist (call ->
+    step -> agent) and the verdict badge; a collapsed "Dropped findings (n)" list shows each dropped finding and reason.
+  - Done: a "Multi-agent" badge when `done.mode === "multi-agent"` with counts (reported, merged, dropped, kept) from the
+    events; `done.sandbox === "off"` -> a muted "Sandbox proofs did not run: no sandbox was available for this run." note.
+  - Unknown agent ids, verdicts for unknown findings, findings without verdicts degrade without throwing; text only.
+- Test plan: existing single-agent tests unchanged; a multi-agent fixture built in the test (interleaved events from
+  four agents) renders four lanes, correct attachment by callId, badges, the dropped list and counts; an old recording
+  without callId still attaches by order; hostile strings render as text.
+- Files: src/components/RunTimeline.tsx, src/components/RunTimeline.test.tsx
+- Depends on: P4-T01, P4-T02 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T15 - Sandbox proof cards
+- Goal: show each sandbox proof with both outputs.
+- Acceptance:
+  - `src/components/SandboxProof.tsx`: from one finding's `sandbox_result` events: status via `sandboxProofStatus`
+    (labels Proven / Reproduced, fix not verified / Fix failed / Not reproduced / Inconclusive), language, command, test
+    path, collapsible test code, repro and fix outputs in scrollable `<pre>` (plain text), durations, `timedOut` and
+    `error` notes; a line saying the test was written by the model and run in an isolated sandbox.
+  - `RunTimeline`: sandbox steps render a `SandboxProof`; final finding cards show the proof status badge.
+- Test plan: each status; HTML/script in outputs renders as text; missing fix or repro tolerated; badge on the card.
+- Files: src/components/SandboxProof.tsx, src/components/SandboxProof.test.tsx, src/components/RunTimeline.tsx,
+  src/components/RunTimeline.test.tsx
+- Depends on: P4-T14, P4-T07 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T16 - Evals: multi-agent mode, verification stats, bias guard
+- Goal: the same harness measures multi-agent mode, including what the verifier changed.
+- Acceptance:
+  - `schema.ts`: `EVAL_MODES = REVIEW_MODES`; optional case `verification { reported, merged, dropped, before: { tp, fp,
+    fn, neutral } }` (multi-agent `done` cases only) and totals `verification { reported, merged, dropped,
+    precisionBefore, recallBefore, f1Before }` (null when undefined; multi-agent configs only); refinements: present iff
+    the mode is multi-agent (and the case is done); results stay `v: 1`; existing fixtures parse.
+  - `run.ts`: `runEvalCase`/`runEvalSuite` take `mode`; multi-agent runs `runMultiAgentReview({ provider, source,
+    limits, signal, runId, now })` (no `sandbox` option: proofs off; T12 may land in the same wave); scored findings =
+    kept; `before` = `scoreCase` of the merged set (reported minus merge duplicates); `config.mode` and id carry the
+    mode; `match.ts` aggregates `verification`.
+  - Budget: every specialist and verifier request passes through the budgeted provider; a refusal during specialists
+    skips that case and the rest (no swallowed `budget_exceeded`).
+  - Bias guard: the whole suite also runs in multi-agent mode on the Mock; every request of every case is free of the
+    labels (`assertNoLabels`); each case shows the four focus prompts, and every case with findings shows verifier
+    requests.
+- Test plan: the above, determinism of two multi-agent Mock runs (`comparable`), scripted verifier drops change
+  precision vs `precisionBefore` as expected, schema refinements both ways, single-agent results byte-identical to
+  before apart from timestamps.
+- Files: src/core/evals/schema.ts, src/core/evals/schema.test.ts, src/core/evals/run.ts, src/core/evals/run.test.ts,
+  src/core/evals/match.ts, src/core/evals/match.test.ts
+- Depends on: P4-T06 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T17 - Evals: `--mode` CLI and side-by-side `/evals`
+- Goal: run either mode from the CLI and compare them on `/evals` once real results exist.
+- Acceptance:
+  - `cli.ts`: `--mode single-agent|multi-agent` (default single-agent; invalid -> usage, exit 1, before any call); the
+    header names the mode; files and the published index use the mode-bearing config id; usage text updated.
+  - `/evals`: `EvalResultsView` groups published results by provider + model; when both modes exist it shows one
+    side-by-side table (precision, recall, F1, clean cases with false positives, cost per review, latency p50/p95, and
+    for multi-agent the verifier's before -> after precision/recall); otherwise as today. `EvalMethodology` gains a
+    multi-agent section from core constants (`SPECIALISTS` labels and categories, `MERGE_LINE_TOLERANCE`, the verifier
+    rule, per-run limits, sandbox off in evals). With no results: still "No results yet", no numbers.
+  - `published.generated.json` stays `results: []`; rerun `npm run eval:index` only if the index format changed (drift
+    test green).
+- Test plan: CLI parse/usage tests (no model call for invalid mode); component tests with results objects built in test
+  code (`simulated: false`, never written to disk): side-by-side table, single-mode only, methodology lists the four
+  specialists; page test still "No results yet".
+- Files: src/core/evals/cli.ts, src/core/evals/cli.test.ts, scripts/run-evals.ts, src/components/evals/EvalResultsView.tsx,
+  src/components/evals/EvalResultsView.test.tsx, src/components/evals/EvalMethodology.tsx,
+  src/components/evals/EvalMethodology.test.tsx, src/app/evals/page.tsx, src/app/evals/page.test.tsx
+- Depends on: P4-T16, P4-T02 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T18 - Multi-agent demo recordings and gallery mode
+- Goal: the bundled replays show the multi-agent pipeline (simulated, labelled) at no cost.
+- Acceptance:
+  - `recordRun(input, { mode? })` passes `mode` to `reviewTarget` (core default single-agent); `scripts/record-demo-runs.ts`
+    gains `--mode single-agent|multi-agent`, default `multi-agent`, no sandbox; idempotence (`isSameRecordedRun`) holds.
+  - All six `demo/recordings/<slug>.json` re-recorded with the Mock in multi-agent mode (`simulated: true`, `done.mode:
+    "multi-agent"`, `done.sandbox: "off"`), catalog regenerated; each <= 512 KiB, replay <= 60 s.
+  - Gallery summaries gain `recordingMode: ReviewMode | null` (the recording's `done.mode ?? "single-agent"`).
+  - Catalog tests: `done.findingCount` = finding events minus findings with a dropped verdict; every finding exactly one
+    verdict; all four specialist agents present; no answer-key text, no key-shaped string; summaries carry
+    `recordingMode: "multi-agent"`.
+- Test plan: catalog drift test green; record tests (multi-agent determinism, mode passed through); `npm run record`
+  twice -> second run reports unchanged.
+- Files: src/core/runs/record.ts, src/core/runs/record.test.ts, scripts/record-demo-runs.ts, src/core/demo/schema.ts,
+  src/core/demo/catalog.ts, src/core/demo/catalog.test.ts, demo/recordings/*.json, src/core/demo/catalog.generated.json
+- Depends on: P4-T12 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T19 - Home: multi-agent toggle, request mode, gallery badge
+- Goal: let a visitor choose multi-agent for live runs and see which mode a recording shows.
+- Acceptance:
+  - `page.tsx`: a "Multi-agent review" switch (default off) with one line of explanation (four specialists in parallel,
+    then a verifier; same limits and one credit; sandbox proofs when the server has a sandbox); applies to URL runs and
+    gallery "Run live"; not persisted.
+  - `useReviewRun`: `start(input, { byok?, mode? })` sends `mode` only for multi-agent (single-agent bodies unchanged).
+  - `DemoExamples`: a "Multi-agent" badge next to "Watch recorded run" when `recordingMode === "multi-agent"`.
+  - `ReviewTargetForm` accepts the mode from the page (no own state).
+- Test plan: toggle on -> request body has `mode: "multi-agent"`; default -> no `mode`; badge; BYOK still never kept in
+  state; accessibility (labelled switch, keyboard).
+- Files: src/app/page.tsx, src/app/page.test.tsx, src/lib/use-review-run.ts, src/lib/use-review-run.test.ts,
+  src/components/ReviewTargetForm.tsx, src/components/DemoExamples.tsx, src/components/DemoExamples.test.tsx
+- Depends on: P4-T13, P4-T18 | Parallel-safe: yes | Live budget: $0
+
+#### P4-T20 - Docs and Phase 4 followups
+- Goal: document multi-agent review and sandbox proofs, and hand the real-world checks to a human.
+- Acceptance:
+  - README: "Multi-agent review and verification" (specialists, merge rule, verifier, per-run limits, how to enable: the
+    toggle, `mode` in `POST /api/review`, `npm run eval -- --mode multi-agent`), "Sandbox proofs" (flow, isolation
+    model, Docker and Vercel setup, `SANDBOX_PROVIDER`, `npm run sandbox:check -- --smoke`, limits: stdlib-only tests, TS
+    via `--experimental-strip-types`, no network, JS/TS/Python), API body `mode`, env rows, evals `--mode` with results
+    "pending", roadmap. No metric numbers.
+  - `.env.example`: commented `SANDBOX_PROVIDER=` (auto/docker/vercel/off) and the Vercel Sandbox credentials note.
+  - `docs/DEPLOYMENT.md`: enabling Vercel Sandbox on Vercel (`SANDBOX_PROVIDER=vercel`, OIDC, billing) and self-hosted
+    Docker (the app needs the Docker socket, which is root-equivalent: use a dedicated host or rootless Docker).
+  - FOLLOWUPS (exact commands and expected output): P4-F01 Docker adapter for real (start the daemon, `docker pull
+    node:22-alpine python:3.12-alpine`, `SANDBOX_PROVIDER=docker npm run sandbox:check -- --smoke` -> both runtimes
+    proven, network/uid/env checks pass; then a live multi-agent run with a key on a JS demo shows sandbox cards; record
+    results in STATE.md); P4-F02 Vercel Sandbox for real (link the project, `vercel env pull` for the OIDC token or set
+    `VERCEL_TOKEN`/`VERCEL_ORG_ID`/`VERCEL_PROJECT_ID`, `SANDBOX_PROVIDER=vercel npm run sandbox:check -- --smoke`, check
+    egress is blocked (or record that the SDK cannot block it), set `SANDBOX_PROVIDER=vercel` in Production, check
+    `/api/health`); P4-F03 live multi-agent smoke and evals after P3-F01 (`npm run eval -- --live --mode multi-agent`,
+    budget sizing from the single-agent cost, commit results, `/evals` side by side, decide whether to flip the API
+    default per P4-plan-01); P4-F04 live multi-agent demo recordings (`npm run record -- --live`, now multi-agent by
+    default; supersedes the P2-F01 command); P4-F05 pin sandbox images by digest and consider an image with tsx/pytest.
+- Test plan: full gate; `grep -rnE '[0-9]+(\.[0-9]+)?%' README.md docs/DEPLOYMENT.md` shows no eval metric.
+- Files: README.md, .env.example, docs/DEPLOYMENT.md, .orchestrator/FOLLOWUPS.md
+- Depends on: P4-T01..P4-T19 | Parallel-safe: no | Live budget: $0
