@@ -1,16 +1,17 @@
 /**
  * Public API of the review engine. Surfaces (web app, GitHub App, MCP server, CLI) import from here only:
  * `reviewCode` for a snippet, `reviewTarget` for a GitHub pull request or repository URL or a bundled demo example
- * (single-agent by default, `mode: "multi-agent"` opt-in, with an injected sandbox from `resolveSandbox`).
+ * (single-agent by default, `mode: "multi-agent"` opt-in, with an injected sandbox from `resolveSandbox`),
+ * `reviewSource` for a source the surface built itself, and `buildRunReport` / `formatRunReportText` to report a run.
  *
  * Importing this module has no side effects (no config is read, no SDK client is built and no sandbox is detected
  * until used), but it pulls in the provider SDKs, Octokit and the Node-only sandbox adapters (`node:child_process`
  * for Docker; the Vercel Sandbox SDK is only ever loaded lazily, when that adapter is used): server code (Node
  * runtime) only. Client components that need schemas or constants (e.g. `LANGUAGE_IDS`, `MAX_CODE_LENGTH`,
  * `RUN_STOP_REASONS`) should import the SDK-free modules directly (`@/core/review/schema`, `@/core/events`,
- * `@/core/source/types`, `@/core/agent/types`, `@/core/agent/specialists`, `@/core/sandbox/types`,
- * `@/core/runs/recording`, `@/core/byok`, `@/core/runs/replay`, `@/core/evals/{published,schema,rules}`,
- * `@/core/llm/pricing`), and use `import type` for types.
+ * `@/core/source/types`, `@/core/agent/types`, `@/core/agent/specialists`, `@/core/agent/report`,
+ * `@/core/sandbox/types`, `@/core/runs/recording`, `@/core/byok`, `@/core/runs/replay`,
+ * `@/core/evals/{published,schema,rules}`, `@/core/llm/pricing`), and use `import type` for types.
  */
 
 // Review engine
@@ -44,18 +45,44 @@ export {
   type Severity,
 } from "./review/schema";
 
-// Agent review of a GitHub pull request or repository (P1) or a demo example (P2), in either review mode (P4)
+// Agent review of a GitHub pull request or repository (P1) or a demo example (P2), in either review mode (P4), and of
+// a source the surface built itself (P5 `reviewSource`). The local directory source (`source/local`, Node fs) is
+// CLI-only and stays out of the barrel (P5-plan-01).
 export {
   DEFAULT_REVIEW_MODE,
   INVALID_REVIEW_MODE_MESSAGE,
   parseReviewMode,
   parseReviewTargetInput,
+  reviewSource,
   reviewTarget,
   ReviewTargetInputSchema,
+  type ReviewSourceOptions,
+  type ReviewSourceOutcome,
   type ReviewTargetInput,
   type ReviewTargetOptions,
   type ReviewTargetOutcome,
 } from "./agent/review-target";
+// The run report (P5): one shape for every surface, built from the event stream
+export {
+  buildRunReport,
+  FAIL_ON_LEVELS,
+  failsThreshold,
+  formatRunReportText,
+  INVALID_RUN_EVENTS_MESSAGE,
+  isFailOn,
+  RUN_NOT_FINISHED_MESSAGE,
+  RUN_REPORT_VERSION,
+  RunReportErrorSchema,
+  RunReportSchema,
+  SEVERITY_RANK,
+  SIMULATED_REPORT_LINE,
+  type BuildRunReportOptions,
+  type FailOn,
+  type RunReport,
+  type RunReportError,
+  type RunReportRunBy,
+  type RunReportStatus,
+} from "./agent/report";
 export {
   AGENT_NUDGE_MESSAGE,
   runAgentLoop,

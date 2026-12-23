@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { getDemoCatalog, getDemoExample } from "../demo/catalog";
-import { DEMO_HEAD_REF, UNKNOWN_DEMO_MESSAGE } from "../demo/source";
+import { createDemoSource, DEMO_HEAD_REF, UNKNOWN_DEMO_MESSAGE } from "../demo/source";
 import { InputError, SourceError } from "../errors";
 import { REVIEW_MODES, RunEventSchema, type RunEvent, type RunEventOf } from "../events";
 import notFoundJson from "../github/__fixtures__/not-found.json";
@@ -20,13 +20,17 @@ import { MOCK_PROVER_DECLINE_REASON } from "../llm/mock-verify";
 import type { ChatRequest, LLMProvider } from "../llm/types";
 import { SANDBOX_PLAN_FORMAT } from "../sandbox/protocol";
 import type { SandboxCreateOptions, SandboxProvider } from "../sandbox/types";
+import { cachedSource } from "../source/cache";
 import { createSourceForTarget } from "../source/resolve";
-import type { ReviewTarget } from "../source/types";
+import type { CodeSource, ReviewTarget } from "../source/types";
 import {
   DEFAULT_REVIEW_MODE,
   INVALID_REVIEW_MODE_MESSAGE,
   parseReviewMode,
   parseReviewTargetInput,
+  reviewSource,
+  type ReviewSourceOptions,
+  type ReviewSourceOutcome,
   reviewTarget,
   ReviewTargetInputSchema,
   type ReviewTargetOptions,
@@ -788,5 +792,148 @@ describe("createSourceForTarget", () => {
       createSourceForTarget({ kind: "demo", slug: "no-such-example" }, { config: NO_TOKEN, maxFileBytes: 1_000 });
     expect(unknown).toThrow(InputError);
     expect(unknown).toThrow(UNKNOWN_DEMO_MESSAGE);
+  });
+});
+
+/** A demo example on which the Mock reads several files (budget tests). */
+const MULTI_FILE_SLUG = "java-n-plus-one";
+
+/** A demo source whose four methods are spies that delegate to the real ones (call counts per method). */
+function spiedDemoSource(slug = DEMO_SLUG) {
+  const inner = createDemoSource(slug);
+  const spies = {
+    info: vi.fn(inner.info.bind(inner)),
+    changedFiles: vi.fn(inner.changedFiles.bind(inner)),
+    listFiles: vi.fn(inner.listFiles.bind(inner)),
+    readFile: vi.fn(inner.readFile.bind(inner)),
+  };
+  const source: CodeSource = { kind: inner.kind, ...spies };
+  return { source, spies };
+}
+
+async function runSource(
+  source: CodeSource,
+  options: Partial<ReviewSourceOptions> = {},
+): Promise<{ outcome: ReviewSourceOutcome; events: RunEvent[] }> {
+  const events: RunEvent[] = [];
+  const outcome = await reviewSource(source, {
+    provider: createMockProvider(),
+    label: `demo/${DEMO_SLUG}`,
+    emit: (event) => events.push(event),
+    ...options,
+  });
+  return { outcome, events };
+}
+
+describe("reviewSource (P5): the engine entry for a source the caller built", () => {
+  it.each(REVIEW_MODES)("runs %s on createDemoSource exactly like reviewTarget({ demo })", async (mode) => {
+    const viaTarget = await run({ demo: DEMO_SLUG }, { mode });
+    const viaSource = await runSource(createDemoSource(DEMO_SLUG), { mode });
+
+    for (const event of viaSource.events) expect(RunEventSchema.safeParse(event).success).toBe(true);
+    expect(viaSource.events.filter((event) => event.type === "done" || event.type === "error")).toHaveLength(1);
+    expect(viaSource.events.map((event) => event.type)).toEqual(viaTarget.events.map((event) => event.type));
+    expect(comparable(viaSource.events)).toEqual(comparable(viaTarget.events));
+    expect(viaSource.outcome.result.findings).toEqual(viaTarget.outcome.result.findings);
+    expect(viaSource.outcome.result.summary).toBe(viaTarget.outcome.result.summary);
+    expect(viaSource.outcome.result.overallScore).toBe(viaTarget.outcome.result.overallScore);
+    expect(viaSource.outcome.runId).not.toBe(viaTarget.outcome.runId);
+    expect(viaSource.outcome.label).toBe(`demo/${DEMO_SLUG}`);
+    expect(viaSource.outcome).not.toHaveProperty("target");
+    expect(viaSource.outcome.mode).toBe(mode === "multi-agent" ? "multi-agent" : undefined);
+    expect(viaSource.events[0]).toMatchObject({ type: "step_started", label: `Fetching demo/${DEMO_SLUG}` });
+  });
+
+  it("passes the sandbox only in multi-agent mode, and the Mock prover never creates one", async () => {
+    const sandbox = recordingSandbox("vercel");
+    const single = await runSource(createDemoSource(DEMO_SLUG), { sandbox });
+    expect(single.events.at(-1)).not.toHaveProperty("sandbox");
+    expect(single.outcome).not.toHaveProperty("mode");
+
+    const multi = await runSource(createDemoSource(DEMO_SLUG), { mode: "multi-agent", sandbox });
+    expect(multi.events.at(-1)).toMatchObject({ type: "done", mode: "multi-agent", sandbox: "vercel" });
+    expect(multi.outcome).toMatchObject({ mode: "multi-agent", sandbox: "vercel" });
+    expect(sandbox.creates).toEqual([]);
+  });
+
+  it("rejects an invalid mode with one error event and never touches the source", async () => {
+    const { source, spies } = spiedDemoSource();
+    const events: RunEvent[] = [];
+    const error = await reviewSource(source, {
+      provider: createMockProvider(),
+      label: "dir",
+      mode: "multi" as never,
+      runId: "run-bad-mode",
+      emit: (event) => events.push(event),
+    }).then(
+      () => {
+        throw new Error("expected reviewSource to reject");
+      },
+      (reason: unknown) => reason,
+    );
+
+    expect(error).toBeInstanceOf(InputError);
+    expect((error as InputError).message).toBe(INVALID_REVIEW_MODE_MESSAGE);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: "error",
+      code: "input_error",
+      message: INVALID_REVIEW_MODE_MESSAGE,
+      retryable: false,
+      runId: "run-bad-mode",
+      seq: 0,
+    });
+    expect(RunEventSchema.safeParse(events[0]).success).toBe(true);
+    for (const spy of Object.values(spies)) expect(spy).not.toHaveBeenCalled();
+
+    // No sink, or a throwing sink: still the InputError, still no source call.
+    await expect(
+      reviewSource(source, { provider: createMockProvider(), label: "dir", mode: "nope" as never }),
+    ).rejects.toBeInstanceOf(InputError);
+    await expect(
+      reviewSource(source, {
+        provider: createMockProvider(),
+        label: "dir",
+        mode: 1 as never,
+        emit: () => {
+          throw new Error("sink closed");
+        },
+      }),
+    ).rejects.toBeInstanceOf(InputError);
+    for (const spy of Object.values(spies)) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("honours the caller's run id and limits (steps, file reads) in both modes", async () => {
+    const steps = await runSource(createDemoSource(DEMO_SLUG), { runId: "run-src", limits: { maxSteps: 1 } });
+    expect(steps.outcome).toMatchObject({ runId: "run-src", stopReason: "step_limit" });
+    expect(steps.events.every((event) => event.runId === "run-src")).toBe(true);
+    expect(steps.events.at(-1)).toMatchObject({ type: "done", stopReason: "step_limit" });
+
+    // Default budget first, to know the Mock reads more than one file of this example.
+    const free = spiedDemoSource(MULTI_FILE_SLUG);
+    await runSource(free.source);
+    expect(free.spies.readFile.mock.calls.length).toBeGreaterThan(1);
+
+    for (const mode of REVIEW_MODES) {
+      const limited = spiedDemoSource(MULTI_FILE_SLUG);
+      const result = await runSource(limited.source, { mode, limits: { maxFileReads: 1 } });
+      expect(limited.spies.readFile).toHaveBeenCalledTimes(1);
+      expect(result.events.at(-1)?.type).toBe("done");
+    }
+  });
+
+  it("keeps the stricter file-read budget of a source that is already a cachedSource", async () => {
+    const { source, spies } = spiedDemoSource(MULTI_FILE_SLUG);
+    const result = await runSource(cachedSource(source, { maxFileReads: 1 }), { limits: { maxFileReads: 50 } });
+    expect(spies.readFile).toHaveBeenCalledTimes(1);
+    expect(result.events.at(-1)?.type).toBe("done");
+  });
+
+  it("falls back to the source's own label when the caller's label is blank", async () => {
+    const source = createDemoSource(DEMO_SLUG);
+    const info = await source.info();
+    const { outcome, events } = await runSource(source, { label: "   " });
+    expect(events[0]).toMatchObject({ type: "step_started", stepId: "source", label: `Fetching ${info.label}` });
+    expect(outcome.label).toBe(info.label);
   });
 });

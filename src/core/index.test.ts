@@ -617,6 +617,49 @@ describe("core public API", () => {
     expect(bundled?.simulated).toBe(bundled?.provider === "mock");
   });
 
+  it("exposes reviewSource and the run report (P5) without a filesystem source", async () => {
+    for (const name of ["reviewSource", "buildRunReport", "failsThreshold", "formatRunReportText", "isFailOn"]) {
+      expect(typeof core[name as keyof typeof core], name).toBe("function");
+    }
+    // The local directory source (Node fs) is CLI-only (P5-plan-01): no web, MCP or webhook code can reach it.
+    for (const name of ["createLocalSource", "LOCAL_SOURCE_REF", "LOCAL_IGNORED_DIRS", "LOCAL_MAX_FILES"]) {
+      expect(name in core, name).toBe(false);
+    }
+    expect(core.RUN_REPORT_VERSION).toBe(1);
+    expect(core.FAIL_ON_LEVELS).toEqual(["none", "info", "warning", "critical"]);
+    expect(core.SEVERITY_RANK).toEqual({ critical: 3, warning: 2, info: 1 });
+    expect(core.SIMULATED_REPORT_LINE).toContain("SIMULATED");
+    expect(core.RUN_NOT_FINISHED_MESSAGE).toBe("The run did not finish.");
+    expect(core.INVALID_RUN_EVENTS_MESSAGE.length).toBeGreaterThan(0);
+    expect(core.RunReportErrorSchema.safeParse({ code: "x", message: "", retryable: false }).success).toBe(true);
+    expect(core.isFailOn("warning")).toBe(true);
+
+    // A demo source built by the caller, reviewed through the barrel and reported with the one report shape.
+    const events: core.RunEvent[] = [];
+    const options: core.ReviewSourceOptions = {
+      provider: core.createMockProvider(),
+      label: "demo/ts-sql-injection",
+      emit: (event) => events.push(event),
+    };
+    const source = core.createDemoSource("ts-sql-injection");
+    const outcome: core.ReviewSourceOutcome = await core.reviewSource(source, options);
+    expect(outcome).toMatchObject({ provider: "mock", simulated: true, label: "demo/ts-sql-injection" });
+
+    const runBy: core.RunReportRunBy = { provider: "mock", model: outcome.model, simulated: true };
+    const reportOptions: core.BuildRunReportOptions = { label: outcome.label, runBy };
+    const report: core.RunReport = core.buildRunReport(events, reportOptions);
+    expect(core.RunReportSchema.parse(report)).toEqual(report);
+    const status: core.RunReportStatus = report.status;
+    expect(status).toBe("done");
+    expect(report.findings).toEqual(outcome.result.findings);
+    const failOn: core.FailOn = "critical";
+    expect(core.failsThreshold(report, failOn)).toBe(report.findings.some((item) => item.severity === "critical"));
+    const error: core.RunReportError | null = report.error;
+    expect(error).toBeNull();
+    expect(core.formatRunReportText(report)).toContain(core.SIMULATED_REPORT_LINE);
+    expect(() => core.buildRunReport([], reportOptions)).toThrow(core.InputError);
+  });
+
   it("reviews a snippet with zero secrets through the barrel", async () => {
     const provider = core.createProvider({ config: core.getConfig({}) });
     const events: core.RunEvent[] = [];
