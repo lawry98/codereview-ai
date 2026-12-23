@@ -1,0 +1,11 @@
+{
+  "slug": "ts-invoice-pdf-download",
+  "title": "Invoice PDF download (TypeScript, Express, Postgres)",
+  "summary": "A multi-tenant billing portal API adds an endpoint that serves the stored PDF of an invoice as a download.",
+  "languages": ["typescript"],
+  "pr": {
+    "title": "Add invoice PDF download endpoint",
+    "description": "Customers keep asking support to email them PDF copies of their invoices. The invoicing worker already renders the PDF when an invoice is finalised and stores it in `invoices.pdf`, so this only exposes it:\n\n- `GET /invoices/:id/pdf` sends the stored PDF as an attachment named after the invoice number (`INV-2024-0117.pdf`)\n- 404 if the invoice does not exist\n- 409 if the PDF has not been generated yet (drafts, or an invoice finalised a few seconds ago)\n\nThe \"Download PDF\" button in the portal comes in a separate frontend PR.\n\nTested locally with a session cookie from the seed data: downloaded a paid and an open invoice and opened both, and checked the 404 and 409 cases with curl."
+  },
+  "deleted": []
+}

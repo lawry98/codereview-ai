@@ -1,0 +1,11 @@
+{
+  "slug": "clean-ts-leave-weekdays",
+  "title": "Weekday count for leave requests (TypeScript)",
+  "summary": "Decoy: an HR date library counts weekdays with a <= loop over the closed range of leave days (both ends are days off), which is correct; dates are handled in UTC.",
+  "languages": ["typescript"],
+  "pr": {
+    "title": "Add countWeekdays for leave requests",
+    "description": "The leave request form needs to show how many days a request takes from the employee's allowance before it is submitted.\n\nLeave is booked as a first and a last day off, and both are taken, so `countWeekdays(firstDay, lastDay)` counts the weekdays in that range including both ends (Monday to Friday of one week is 5). Saturdays and Sundays are skipped. Public holidays are out of scope here: they depend on the regional holiday calendars and will come in a follow-up.\n\nIt works on calendar dates in UTC through the existing `parseIsoDate`, so the result does not depend on the server's time zone or on daylight saving changes.\n\nTests cover both ends being counted, weekends, a week with a DST change, a leap day and a reversed range."
+  },
+  "deleted": []
+}

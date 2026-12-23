@@ -1,0 +1,15 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "src/routes/invoices.ts",
+      "startLine": 55,
+      "endLine": 56,
+      "category": "security",
+      "severity": "critical",
+      "title": "PDF route serves invoices from every account to any signed-in user",
+      "explanation": "The new handler ignores the session user and looks the invoice up by id alone, unlike GET /invoices/:id, which also filters on account_id. Any signed-in user of any customer account can therefore download another tenant's invoices (names, addresses, line items, amounts) just by changing the id in the URL, a broken object-level authorization (IDOR) flaw. Take the user argument and query with WHERE id = $1 AND account_id = $2, passing user.accountId, so foreign invoices return 404 like the details route.",
+      "evidence": "SELECT number, pdf FROM invoices WHERE id = $1"
+    }
+  ]
+}

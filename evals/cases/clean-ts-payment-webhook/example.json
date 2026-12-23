@@ -1,0 +1,11 @@
+{
+  "slug": "clean-ts-payment-webhook",
+  "title": "Signed payment webhooks (TypeScript, Express)",
+  "summary": "Decoy: a signed payment webhook returns early on a signature length mismatch before timingSafeEqual, which looks like a timing leak, but the digest length is public.",
+  "languages": ["typescript"],
+  "pr": {
+    "title": "Mark invoices paid from payment webhooks",
+    "description": "Finance currently marks invoices paid by hand after checking the payment provider's dashboard. The provider can instead call us when a payment settles, so this adds `POST /webhooks/payments`:\n\n- verifies the `Payment-Signature` header as the provider documents it: HMAC-SHA256 of `<timestamp>.<raw body>` with the endpoint's signing secret, compared in constant time\n- rejects deliveries signed more than five minutes ago (or ahead), so a captured request cannot be replayed\n- `payment.succeeded` for an invoice marks it paid through the existing `markInvoicePaid` (invoice payments are created from the invoice's checkout link, so the amount always matches), which ignores invoices that are already paid, so the provider's retries are harmless; other event types are acknowledged and ignored\n- the route reads the raw body, so it is registered before the JSON parser\n\nThe signing secret comes from `PAYMENT_WEBHOOK_SECRET`; the app now refuses to start without it (added to the deployment config for staging and production).\n\nUnit tests cover the signature check. Also tested end to end with the provider's CLI forwarding test events to localhost."
+  },
+  "deleted": []
+}

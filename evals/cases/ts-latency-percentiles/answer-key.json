@@ -1,0 +1,15 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "src/report.ts",
+      "startLine": 34,
+      "endLine": 34,
+      "category": "bug",
+      "severity": "warning",
+      "title": "Durations are ordered as text, so percentiles and max are wrong",
+      "explanation": "Array.prototype.sort without a comparator converts the numbers to strings and orders them lexicographically, so [85, 120, 990, 2300] becomes [120, 2300, 85, 990]: p50, p95 and max then come from the wrong positions (max reports 990 while a 2300 ms check exists). The new tests pass only because every sample has two digits. Sort numerically with [...durations].sort((a, b) => a - b), and add a test whose samples have different digit counts.",
+      "evidence": "[...durations].sort()"
+    }
+  ]
+}

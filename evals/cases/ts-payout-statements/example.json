@@ -1,0 +1,11 @@
+{
+  "slug": "ts-payout-statements",
+  "title": "Monthly payout statements (TypeScript, Node)",
+  "summary": "A month-end close job for a payments platform adds a per-account statement file with the count and total of paid payouts.",
+  "languages": ["typescript"],
+  "pr": {
+    "title": "Write per-account payout statements during the monthly close",
+    "description": "Finance currently builds the monthly payout statements by hand from the ledger export in a spreadsheet. This adds them to the close job:\n\n- `buildStatements` produces one statement per account that had at least one paid payout in the month: payout count and total, in the account's currency\n- accounts are ordered by legal name, which is how finance files them\n- `close-month` writes the result to `statements-<month>.json` next to the failed-payouts file\n\nThe export for a month covers all active connected accounts (about 40k today, most of them on daily payouts) and every payout created that month (600k-800k), and the job runs once at month end.\n\nUnit tests cover the totals, the ordering and accounts without paid payouts. Also ran it against last month's export on my machine and spot-checked a few accounts against the dashboard."
+  },
+  "deleted": []
+}
