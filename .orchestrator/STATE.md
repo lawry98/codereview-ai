@@ -120,7 +120,11 @@ P5-T04 | done | 1 | a5ba2fd | webhook verify + parse; T09: raw bytes, 413 first
 P5-T05 | done | 1 | f32af2f | app tokens; T08: one provider per process, add installation token to redaction, repo name w/o owner
 P5-T06 | done | 1 | f0f5bb6 | review builder; T08: builder only for done reports inside never-throw wrapper
 P5-BV2 | done | 1 | 82a5553 | no fixes; T07: count only bot reviews
-P5-T07 | implemented | 1 | - | awaiting BV3; bot check by type only → BV3 adds optional botLogin; T08 gets slug via GET /app (JWT) → "<slug>[bot]"
-P5-T10 | implemented | 1 | - | awaiting BV3; SDK 1.32.3; shareId key; T11: serverExternalPackages check
-P5-T13 | implemented | 1 | - | awaiting BV3; CLI + secret-file skips; T14: shebang via tsup banner
-P5-BV3 | in-progress | 0 | - | verify T07+T10+T13 (+botLogin)
+P5-T07 | done | 1 | b9c927e | review poster (+botLogin)
+P5-T10 | done | 1 | b40578e | MCP server tools, SDK 1.32.3, shareId; T11: serverExternalPackages check
+P5-T13 | done | 1 | 930d935 | CLI + secret-file skips; T14: shebang via tsup banner
+P5-BV3 | done | 1 | 3e457bf | botLogin option
+P5-T08 | implemented | 1 | - | awaiting BV4; T09: after(() => handleAppReview(event,{config,store}))
+P5-T11 | implemented | 1 | - | awaiting BV4; auth before body; credits text mentions BYOK (BV4 to judge)
+P5-T12 | implemented | 1 | - | awaiting BV4; T14 check-bins stdio recipe in handoff
+P5-BV4 | in-progress | 0 | - | verify T08+T11+T12
