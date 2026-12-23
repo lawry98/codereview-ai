@@ -90,7 +90,11 @@ P4-T02 | done | 1 | fba158f | T05/T06/T11: check run remaining tokens (actual us
 P4-T03 | done | 1 | 5b56909 | scoped collector, strictest budget, merge
 P4-T08 | done | 1 | 570da4f | docker adapter (mocked); P4-F01 cmds in handoff
 P4-BV2 | done | 1 | 046c667 | comment fix + -Infinity test
-P4-T05 | implemented | 1 | - | awaiting BV3; T06 call sequence in handoff
-P4-T09 | implemented | 1 | - | awaiting BV3; @vercel/sandbox 5.4.1; T13 re-check build when route imports adapter; P4-F02 in handoff
-P4-T11 | implemented | 1 | - | awaiting BV3; T12: pass same T05 pool, do not recharge prover usage
-P4-BV3 | in-progress | 0 | - | verify T05+T09+T11
+P4-T05 | done | 1 | 14fe290 | verifier runner (+retry pool check)
+P4-T09 | done | 1 | 3e63429 | vercel adapter, @vercel/sandbox 5.4.1; T13 re-check build when route imports adapter; P4-F02 in handoff
+P4-T11 | done | 1 | f8dda76 | proof flow + Mock prover declines
+P4-BV3 | done | 1 | fcf64d0 | verifier retry pool check; shared TokenPool type; exitCode??0 risk
+P4-T14 | implemented | 1 | - | awaiting BV4; Mock callIds collide across specialists (BV4 to judge); T12: no agent on merge/verify/sandbox steps
+P4-T06 | implemented | 1 | - | awaiting BV4; proofs: SandboxProof[], sandbox: DoneSandbox for T12
+P4-T10 | implemented | 1 | - | awaiting BV4; vercel random marker; T20 residuals (rm/mkdir trust SDK exit, PYTHONDONTWRITEBYTECODE, /proc marker forge, .env.example VERCEL_* note)
+P4-BV4 | in-progress | 0 | - | verify T14+T06+T10
