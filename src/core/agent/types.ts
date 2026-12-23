@@ -5,7 +5,7 @@
  * The runner (`run-agent.ts`), the tools (`tools.ts`), every surface and later phases (P4 specialists, P3 evals)
  * share these shapes instead of redefining them.
  */
-import type { RunStopReason } from "../events";
+import type { ReviewMode, RunStopReason } from "../events";
 import type { TokenUsage } from "../llm/types";
 import type { ReviewOutcome, ReviewResultWithIds } from "../review/review-code";
 
@@ -103,6 +103,9 @@ export function resolveAgentLimits(overrides?: Partial<AgentLimits> | null): Age
   }
   return limits;
 }
+
+/** `single-agent` | `multi-agent` (`REVIEW_MODES` in `events.ts`, the one mode vocabulary). */
+export type { ReviewMode };
 
 /** Why an agent run stopped; the same values as `done.stopReason` (`RUN_STOP_REASONS`). */
 export type AgentStopReason = RunStopReason;

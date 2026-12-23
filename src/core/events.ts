@@ -20,6 +20,44 @@ export const STEP_KINDS = ["review", "tool", "verify", "sandbox", "other"] as co
 export type StepKind = (typeof STEP_KINDS)[number];
 
 /**
+ * The one review-mode vocabulary (API body, `done.mode`, eval mode, config ids). `single-agent`: one `runAgentLoop`;
+ * `multi-agent` (P4): parallel specialists, merge and verification. A `done` event without `mode` is single-agent.
+ */
+export const REVIEW_MODES = ["single-agent", "multi-agent"] as const;
+export type ReviewMode = (typeof REVIEW_MODES)[number];
+
+/** Which step produced a `verdict`: `merge` (cross-agent duplicate) or `verify` (the verifier). Absent = `verify`. */
+export const VERDICT_STAGES = ["merge", "verify"] as const;
+export type VerdictStage = (typeof VERDICT_STAGES)[number];
+
+/** Sandbox adapters (P4). `done.sandbox` adds `"off"` for a multi-agent run in which no sandbox was available. */
+export const SANDBOX_KINDS = ["docker", "vercel"] as const;
+export type SandboxKind = (typeof SANDBOX_KINDS)[number];
+
+/** Values of `done.sandbox`: the adapter that ran proofs, or `off`. */
+export const DONE_SANDBOX_VALUES = [...SANDBOX_KINDS, "off"] as const;
+export type DoneSandbox = (typeof DONE_SANDBOX_VALUES)[number];
+
+/** Languages a sandbox proof can run (`sandbox_result.language`). */
+export const SANDBOX_LANGUAGES = ["javascript", "typescript", "python"] as const;
+export type SandboxLanguage = (typeof SANDBOX_LANGUAGES)[number];
+
+/**
+ * Id of the agent loop that emitted a step (`step_started.agent`), e.g. a P4 specialist id: lowercase letters, digits
+ * and hyphens, starting with a letter, at most 40 characters.
+ */
+export const AGENT_ID_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
+
+/** Maximum length of a `verdict` reason. Use `truncateText` before emitting. */
+export const MAX_VERDICT_REASON_CHARS = 500;
+/** Maximum length of `sandbox_result.output` (test output, truncated and redacted by the producer). */
+export const MAX_SANDBOX_OUTPUT_CHARS = 4_000;
+/** Maximum length of `sandbox_result.testCode` (the test file shown in the UI). */
+export const MAX_SANDBOX_TEST_CODE_CHARS = 4_000;
+/** Maximum length of the short `sandbox_result` texts: `command`, `testPath` and `error`. */
+export const MAX_SANDBOX_META_CHARS = 300;
+
+/**
  * Why an agent run stopped (`done.stopReason`). `finished`: the model called `finish`; `no_tool_call`: the model
  * answered without calling a tool; the `*_limit` reasons: a hard limit ended the run with the findings so far.
  */
@@ -57,6 +95,8 @@ export const StepStartedEventSchema = RunEventEnvelopeSchema.extend({
   stepId: id,
   label: z.string(),
   kind: z.enum(STEP_KINDS),
+  /** (P4) The agent loop of this step (`AGENT_ID_PATTERN`), e.g. a specialist id; absent in single-agent runs. */
+  agent: z.string().regex(AGENT_ID_PATTERN).optional(),
 });
 
 export const ToolCallEventSchema = RunEventEnvelopeSchema.extend({
@@ -80,13 +120,17 @@ export const ToolResultEventSchema = RunEventEnvelopeSchema.extend({
 export const FindingEventSchema = RunEventEnvelopeSchema.extend({
   type: z.literal("finding"),
   finding: FindingWithIdSchema,
+  /** (P4) `callId` of the `report_finding` call that reported it; absent in older recordings and snippet reviews. */
+  callId: id.optional(),
 });
 
 export const VerdictEventSchema = RunEventEnvelopeSchema.extend({
   type: z.literal("verdict"),
   findingId: id,
   decision: z.enum(["kept", "dropped"]),
-  reason: z.string(),
+  reason: z.string().max(MAX_VERDICT_REASON_CHARS),
+  /** (P4) Which step decided; absent means `verify`. */
+  stage: z.enum(VERDICT_STAGES).optional(),
 });
 
 export const SandboxResultEventSchema = RunEventEnvelopeSchema.extend({
@@ -96,9 +140,21 @@ export const SandboxResultEventSchema = RunEventEnvelopeSchema.extend({
   passed: z.boolean(),
   /** Process exit code; `null` when the process was killed (timeout, resource limit). */
   exitCode: z.number().int().nullable(),
-  /** Test output, truncated by the producer. */
-  output: z.string(),
+  /** Test output, truncated (and redacted) by the producer; empty when the sandbox itself failed (`error`). */
+  output: z.string().max(MAX_SANDBOX_OUTPUT_CHARS),
   durationMs: z.number().nonnegative(),
+  /** (P4) Language of the test. */
+  language: z.enum(SANDBOX_LANGUAGES).optional(),
+  /** (P4) The command that ran, as display text (the core-chosen argv joined by spaces). */
+  command: z.string().max(MAX_SANDBOX_META_CHARS).optional(),
+  /** (P4) Workspace-relative path of the test file. */
+  testPath: z.string().max(MAX_SANDBOX_META_CHARS).optional(),
+  /** (P4) The test file's code, truncated by the producer. */
+  testCode: z.string().max(MAX_SANDBOX_TEST_CODE_CHARS).optional(),
+  /** (P4) True when the command hit its time limit and was killed. */
+  timedOut: z.boolean().optional(),
+  /** (P4) Safe, fixed description of a sandbox failure; the result then proves nothing (output is empty). */
+  error: z.string().max(MAX_SANDBOX_META_CHARS).optional(),
 });
 
 export const DoneEventSchema = RunEventEnvelopeSchema.extend({
@@ -115,6 +171,10 @@ export const DoneEventSchema = RunEventEnvelopeSchema.extend({
   stopReason: z.enum(RUN_STOP_REASONS).optional(),
   /** Agent runs only (P1): model turns taken. */
   steps: z.number().int().nonnegative().optional(),
+  /** (P4) Review mode; absent means `single-agent` (single-agent runs keep omitting it). */
+  mode: z.enum(REVIEW_MODES).optional(),
+  /** (P4, multi-agent only) The sandbox adapter that ran proofs, or `off` when none was available. */
+  sandbox: z.enum(DONE_SANDBOX_VALUES).optional(),
 });
 
 export const ErrorEventSchema = RunEventEnvelopeSchema.extend({

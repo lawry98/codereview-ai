@@ -9,7 +9,9 @@
  *   `done` or `error` event.
  *
  * Event contract: step_started(`source`, tool) -> per step step_started(`step-n`, review) -> per tool call
- * tool_call -> [finding] -> tool_result -> ... -> done | error.
+ * tool_call -> [finding] -> tool_result -> ... -> done | error. Each `finding` carries the `callId` of its
+ * `report_finding` call and, when the loop has an `agent` id, each of its `step_started` events carries that id, so
+ * events of parallel loops interleaved on one emitter can be attributed to their loop.
  *
  * Hard limits (`AgentLimits`) end a run with `done` (its `stopReason` says which limit, findings so far are kept);
  * provider and source failures and caller aborts end it with `error`, then rethrow.
@@ -17,8 +19,8 @@
  * Security: tool calls come from a model that read untrusted code. Every call goes through `executeAgentTool`
  * (schema-validated, read-only, output fenced and capped); this file adds only trusted text to the conversation.
  */
-import { ProviderError, toErrorInfo } from "../errors";
-import { createRunEmitter, truncateText, type RunEmitter, type RunEventSink } from "../events";
+import { InputError, ProviderError, toErrorInfo } from "../errors";
+import { AGENT_ID_PATTERN, createRunEmitter, truncateText, type RunEmitter, type RunEventSink } from "../events";
 import { addUsage } from "../llm/structured";
 import type { LLMProvider, Message, TokenUsage, UserPart } from "../llm/types";
 import { cachedSource } from "../source/cache";
@@ -80,6 +82,11 @@ export interface RunAgentLoopOptions {
   focus?: string | null;
   /** Prefix for this loop's step ids (`${stepPrefix}step-${n}`), so parallel loops on one emitter stay distinct. */
   stepPrefix?: string;
+  /**
+   * (P4) Id of this loop (`AGENT_ID_PATTERN`, e.g. a specialist id), stamped on every `step_started` it emits so
+   * consumers can tell parallel loops apart. Unset: its events carry no `agent` (single-agent runs).
+   */
+  agent?: string;
   /** Clock for the wall-time limit; defaults to `performance.now()`. */
   now?: AgentClock;
 }
@@ -114,14 +121,23 @@ export function stoppedEarlySummary(stopReason: AgentStopReason, findingCount: n
  * Stops with: `finished` (after the turn in which `finish` succeeded), `step_limit`, `tool_call_limit` (calls beyond
  * the limit are answered with an error and not executed), `token_limit` (checked after each response), `time_limit`
  * (checked before each step; a deadline abort during a step also counts) or `no_tool_call` (the second turn without
- * a tool call; the first gets a nudge). Throws `ProviderError('refusal')` on a refusal, rethrows provider and source
- * errors, and rejects with the abort error when the caller's signal aborts.
+ * a tool call; the first gets a nudge). Throws `InputError` for an invalid `agent` id (before any call),
+ * `ProviderError('refusal')` on a refusal, rethrows provider and source errors, and rejects with the abort error when
+ * the caller's signal aborts.
  */
 export async function runAgentLoop(options: RunAgentLoopOptions): Promise<AgentLoopResult> {
   const { provider, emitter, findings: collector, signal } = options;
   const limits = resolveAgentLimits(options.limits);
   const now = options.now ?? defaultClock;
   const stepPrefix = options.stepPrefix ?? "";
+  const agent = options.agent;
+  if (agent !== undefined && !AGENT_ID_PATTERN.test(agent)) {
+    // Ids are written by core; checked before any source or provider call instead of failing at the first emit.
+    throw new InputError("Invalid agent id.", {
+      issues: ["agent: Use lowercase letters, digits and hyphens, starting with a letter (at most 40 characters)"],
+    });
+  }
+  const stepAgent = agent === undefined ? {} : { agent };
   const deadlineAt = now() + limits.maxWallTimeMs;
   // A no-op when the caller (runAgentReview, a P4 orchestrator) already wrapped the source: its budget is shared.
   const source = cachedSource(options.source, { maxFileReads: limits.maxFileReads });
@@ -171,7 +187,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<AgentL
           ? refusedCall(limits.maxToolCalls)
           : await executeAgentTool(call, { source, collector, limits, hasDiff, signal: stepSignal });
 
-      if (result.finding) emitter.emit({ type: "finding", finding: result.finding });
+      if (result.finding) emitter.emit({ type: "finding", finding: result.finding, callId });
       emitter.emit({ type: "tool_result", stepId, callId, name, ok: result.ok, summary: result.summary });
       if (result.finish && turnFinish === null) turnFinish = result.finish;
       const part: ToolResultPart = { type: "tool_result", callId: call.id, content: result.content };
@@ -196,7 +212,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<AgentL
 
     steps += 1;
     const stepId = `${stepPrefix}step-${steps}`;
-    emitter.emit({ type: "step_started", stepId, label: `Step ${steps}`, kind: "review" });
+    emitter.emit({ type: "step_started", stepId, label: `Step ${steps}`, kind: "review", ...stepAgent });
 
     const deadline = startDeadline(Math.min(remaining, limits.maxWallTimeMs));
     const stepSignal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;

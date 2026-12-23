@@ -1,23 +1,44 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { z } from "zod";
 
+import type { ReviewMode as AgentReviewMode } from "./agent/types";
+import { DEFAULT_DEMO_RECORDINGS_ROOT } from "./demo/fs";
 import {
+  AGENT_ID_PATTERN,
   createRunEmitter,
+  DONE_SANDBOX_VALUES,
   DoneEventSchema,
   isTerminalEvent,
+  MAX_SANDBOX_META_CHARS,
+  MAX_SANDBOX_OUTPUT_CHARS,
+  MAX_SANDBOX_TEST_CODE_CHARS,
   MAX_TOOL_RESULT_SUMMARY_CHARS,
+  MAX_VERDICT_REASON_CHARS,
+  REVIEW_MODES,
   RUN_EVENT_TYPES,
   RUN_EVENT_VERSION,
   RUN_STOP_REASONS,
   RunEventSchema,
+  SANDBOX_KINDS,
+  SANDBOX_LANGUAGES,
   TokenUsageSchema,
   truncateText,
+  VERDICT_STAGES,
+  type DoneSandbox,
+  type ReviewMode,
   type RunEvent,
   type RunEventInput,
   type RunEventOf,
   type RunStopReason,
+  type SandboxKind,
+  type SandboxLanguage,
+  type VerdictStage,
 } from "./events";
 import type { TokenUsage } from "./llm/types";
+import { parseRecording } from "./runs/recording";
 
 const envelope = { v: 1, runId: "run_1", seq: 0, ts: "2026-12-23T10:00:00.000Z" } as const;
 
@@ -168,6 +189,245 @@ describe("done event agent fields (P1)", () => {
     const doneInput = samples.done as Extract<RunEventInput, { type: "done" }>;
     const event = emitter.emit({ ...doneInput, stopReason: "step_limit", steps: 12 });
     expect(event).toMatchObject({ type: "done", stopReason: "step_limit", steps: 12, seq: 0 });
+  });
+});
+
+type InputOf<T extends RunEvent["type"]> = Extract<RunEventInput, { type: T }>;
+
+describe("P4 event fields", () => {
+  const withEnvelope = (event: object) => ({ ...envelope, ...event });
+  const accepts = (event: object) => RunEventSchema.safeParse(withEnvelope(event)).success;
+
+  it("defines the P4 vocabularies and bounds", () => {
+    expect([...REVIEW_MODES]).toEqual(["single-agent", "multi-agent"]);
+    expect([...VERDICT_STAGES]).toEqual(["merge", "verify"]);
+    expect([...SANDBOX_KINDS]).toEqual(["docker", "vercel"]);
+    expect([...DONE_SANDBOX_VALUES]).toEqual(["docker", "vercel", "off"]);
+    expect([...SANDBOX_LANGUAGES]).toEqual(["javascript", "typescript", "python"]);
+    expect(AGENT_ID_PATTERN.source).toBe("^[a-z][a-z0-9-]{0,39}$");
+    expect(MAX_VERDICT_REASON_CHARS).toBe(500);
+    expect(MAX_SANDBOX_OUTPUT_CHARS).toBe(4_000);
+    expect(MAX_SANDBOX_TEST_CODE_CHARS).toBe(4_000);
+    expect(MAX_SANDBOX_META_CHARS).toBe(300);
+    expect(RUN_EVENT_VERSION).toBe(1);
+
+    expectTypeOf<ReviewMode>().toEqualTypeOf<"single-agent" | "multi-agent">();
+    expectTypeOf<AgentReviewMode>().toEqualTypeOf<ReviewMode>();
+    expectTypeOf<VerdictStage>().toEqualTypeOf<"merge" | "verify">();
+    expectTypeOf<SandboxKind>().toEqualTypeOf<"docker" | "vercel">();
+    expectTypeOf<DoneSandbox>().toEqualTypeOf<SandboxKind | "off">();
+    expectTypeOf<SandboxLanguage>().toEqualTypeOf<"javascript" | "typescript" | "python">();
+    expectTypeOf<RunEventOf<"step_started">["agent"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<RunEventOf<"finding">["callId"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<RunEventOf<"verdict">["stage"]>().toEqualTypeOf<VerdictStage | undefined>();
+    expectTypeOf<RunEventOf<"sandbox_result">["language"]>().toEqualTypeOf<SandboxLanguage | undefined>();
+    expectTypeOf<RunEventOf<"done">["mode"]>().toEqualTypeOf<ReviewMode | undefined>();
+    expectTypeOf<RunEventOf<"done">["sandbox"]>().toEqualTypeOf<DoneSandbox | undefined>();
+  });
+
+  describe("step_started.agent", () => {
+    it.each(["security", "maintainability", "a", "agent-2", `a${"b".repeat(39)}`])("accepts %s", (agent) => {
+      const event = withEnvelope({ ...samples.step_started, agent });
+      expect(RunEventSchema.parse(event)).toEqual(event);
+    });
+
+    it.each<[string, unknown]>([
+      ["an empty id", ""],
+      ["upper case", "Security"],
+      ["a leading digit", "1security"],
+      ["a leading hyphen", "-security"],
+      ["an underscore", "code_quality"],
+      ["a slash", "security/step"],
+      ["a space", "sec urity"],
+      ["41 characters", `a${"b".repeat(40)}`],
+      ["a number", 7],
+      ["null", null],
+    ])("rejects %s", (_name, agent) => {
+      expect(accepts({ ...samples.step_started, agent })).toBe(false);
+    });
+  });
+
+  describe("finding.callId", () => {
+    it("accepts the reporting call id", () => {
+      const event = withEnvelope({ ...samples.finding, callId: "call_7" });
+      expect(RunEventSchema.parse(event)).toEqual(event);
+    });
+
+    it.each<[string, unknown]>([
+      ["an empty id", ""],
+      ["a number", 7],
+      ["null", null],
+    ])("rejects %s", (_name, callId) => {
+      expect(accepts({ ...samples.finding, callId })).toBe(false);
+    });
+  });
+
+  describe("verdict", () => {
+    it.each(VERDICT_STAGES)("accepts stage %s", (stage) => {
+      const event = withEnvelope({ ...samples.verdict, stage });
+      expect(RunEventSchema.parse(event)).toEqual(event);
+    });
+
+    it("accepts a reason of exactly 500 characters and rejects 501", () => {
+      expect(accepts({ ...samples.verdict, reason: "r".repeat(MAX_VERDICT_REASON_CHARS) })).toBe(true);
+      expect(accepts({ ...samples.verdict, reason: "r".repeat(MAX_VERDICT_REASON_CHARS + 1) })).toBe(false);
+    });
+
+    it.each<[string, unknown]>([
+      ["an unknown stage", "dedupe"],
+      ["an empty stage", ""],
+      ["a null stage", null],
+    ])("rejects %s", (_name, stage) => {
+      expect(accepts({ ...samples.verdict, stage })).toBe(false);
+    });
+  });
+
+  describe("sandbox_result", () => {
+    const extras = {
+      language: "typescript",
+      command: "node --experimental-strip-types --test src/a.test.ts",
+      testPath: "src/a.test.ts",
+      testCode: "import test from 'node:test';\n",
+      timedOut: false,
+    } as const;
+
+    it("accepts every extra field", () => {
+      const event = withEnvelope({ ...samples.sandbox_result, ...extras });
+      expect(RunEventSchema.parse(event)).toEqual(event);
+    });
+
+    it.each(SANDBOX_LANGUAGES)("accepts language %s", (language) => {
+      expect(accepts({ ...samples.sandbox_result, language })).toBe(true);
+    });
+
+    it("accepts a sandbox failure: error, killed, timed out and empty output", () => {
+      const failure = {
+        ...samples.sandbox_result,
+        exitCode: null,
+        output: "",
+        timedOut: true,
+        error: "The sandbox could not run the test.",
+      };
+      const event = withEnvelope(failure);
+      expect(RunEventSchema.parse(event)).toEqual(event);
+    });
+
+    it("bounds output, testCode and the short texts", () => {
+      const at = (field: string, length: number) => accepts({ ...samples.sandbox_result, [field]: "x".repeat(length) });
+      expect(at("output", MAX_SANDBOX_OUTPUT_CHARS)).toBe(true);
+      expect(at("output", MAX_SANDBOX_OUTPUT_CHARS + 1)).toBe(false);
+      expect(at("testCode", MAX_SANDBOX_TEST_CODE_CHARS)).toBe(true);
+      expect(at("testCode", MAX_SANDBOX_TEST_CODE_CHARS + 1)).toBe(false);
+      for (const field of ["command", "testPath", "error"]) {
+        expect(at(field, MAX_SANDBOX_META_CHARS), field).toBe(true);
+        expect(at(field, MAX_SANDBOX_META_CHARS + 1), field).toBe(false);
+      }
+    });
+
+    it.each<[string, object]>([
+      ["an unknown language", { language: "ruby" }],
+      ["a language alias", { language: "ts" }],
+      ["a string timedOut", { timedOut: "yes" }],
+      ["a numeric command", { command: 1 }],
+      ["a null testPath", { testPath: null }],
+    ])("rejects %s", (_name, extra) => {
+      expect(accepts({ ...samples.sandbox_result, ...extra })).toBe(false);
+    });
+  });
+
+  describe("done.mode and done.sandbox", () => {
+    it.each(REVIEW_MODES)("accepts mode %s", (mode) => {
+      const event = withEnvelope({ ...samples.done, mode });
+      expect(RunEventSchema.parse(event)).toEqual(event);
+    });
+
+    it.each(DONE_SANDBOX_VALUES)("accepts sandbox %s", (sandbox) => {
+      const event = withEnvelope({ ...samples.done, mode: "multi-agent", sandbox });
+      expect(RunEventSchema.parse(event)).toEqual(event);
+    });
+
+    it.each<[string, object]>([
+      ["an unknown mode", { mode: "solo" }],
+      ["an empty mode", { mode: "" }],
+      ["a null mode", { mode: null }],
+      ["an unknown sandbox kind", { sandbox: "podman" }],
+      ["a boolean sandbox", { sandbox: false }],
+    ])("rejects %s", (_name, extra) => {
+      expect(accepts({ ...samples.done, ...extra })).toBe(false);
+    });
+  });
+
+  it("emits events with every new field through createRunEmitter", () => {
+    const received: RunEvent[] = [];
+    const emitter = createRunEmitter("run_p4", (event) => received.push(event));
+    const step = { type: "step_started", stepId: "security/step-1", label: "Step 1", kind: "review" } as const;
+    emitter.emit({ ...step, agent: "security" });
+    emitter.emit({ type: "finding", finding, callId: "call_1" });
+    emitter.emit({ type: "verdict", findingId: "f1", decision: "dropped", reason: "Duplicate of f2", stage: "merge" });
+    emitter.emit({ ...(samples.sandbox_result as InputOf<"sandbox_result">), language: "python", timedOut: false });
+    emitter.emit({ ...(samples.done as InputOf<"done">), mode: "multi-agent", sandbox: "off" });
+    expect(received).toMatchObject([
+      { seq: 0, agent: "security" },
+      { seq: 1, callId: "call_1" },
+      { seq: 2, stage: "merge" },
+      { seq: 3, language: "python", timedOut: false },
+      { seq: 4, mode: "multi-agent", sandbox: "off" },
+    ]);
+    const verdict = samples.verdict as InputOf<"verdict">;
+    expect(() => emitter.emit({ ...verdict, reason: "r".repeat(MAX_VERDICT_REASON_CHARS + 1) })).toThrow();
+  });
+});
+
+describe("older recordings keep parsing (P4 adds optional fields only)", () => {
+  /** A hand-written v1 recording as a pre-P4 build stored it: none of the P4 fields on any event. */
+  const legacyEvents = [
+    { type: "step_started", stepId: "source", label: "Fetching acme/app#7", kind: "tool" },
+    { type: "step_started", stepId: "step-1", label: "Step 1", kind: "review" },
+    { type: "tool_call", stepId: "step-1", callId: "call_1", name: "report_finding", input: { line: 4 } },
+    { type: "finding", finding },
+    { type: "tool_result", stepId: "step-1", callId: "call_1", name: "report_finding", ok: true, summary: "f1" },
+    { type: "verdict", findingId: "f1", decision: "kept", reason: "The query concatenates user input." },
+    { ...samples.sandbox_result },
+    { ...samples.done, stopReason: "finished", steps: 1 },
+  ];
+  const legacy = {
+    v: 1,
+    id: "legacy-run",
+    createdAt: "2026-12-23T10:00:00.000Z",
+    expiresAt: null,
+    target: null,
+    label: "acme/app#7",
+    provider: "mock",
+    model: "mock-1",
+    simulated: true,
+    events: legacyEvents.map((event, seq) => ({ ...envelope, seq, ...event })),
+  };
+
+  /** The P4 fields per event type; none may appear (not even as `undefined`) when parsing an older run. */
+  const p4Fields: Partial<Record<RunEvent["type"], string[]>> = {
+    step_started: ["agent"],
+    finding: ["callId"],
+    verdict: ["stage"],
+    sandbox_result: ["language", "command", "testPath", "testCode", "timedOut", "error"],
+    done: ["mode", "sandbox"],
+  };
+
+  it("parses a hand-written v1 recording without the new fields to an identical object", () => {
+    const parsed = parseRecording(legacy);
+    expect(parsed).not.toBeNull();
+    expect(parsed).toStrictEqual(legacy);
+    for (const event of parsed?.events ?? []) {
+      for (const field of p4Fields[event.type] ?? []) expect(event, `${event.type}.${field}`).not.toHaveProperty(field);
+    }
+  });
+
+  it("parses every bundled demo recording to an identical object", async () => {
+    const names = (await readdir(DEFAULT_DEMO_RECORDINGS_ROOT)).filter((name) => name.endsWith(".json")).sort();
+    expect(names.length).toBeGreaterThanOrEqual(6);
+    for (const name of names) {
+      const raw: unknown = JSON.parse(await readFile(join(DEFAULT_DEMO_RECORDINGS_ROOT, name), "utf8"));
+      expect(parseRecording(raw), name).toStrictEqual(raw);
+    }
   });
 });
 

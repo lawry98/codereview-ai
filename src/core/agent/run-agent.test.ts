@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ProviderError, SourceError } from "../errors";
+import { InputError, ProviderError, SourceError } from "../errors";
 import { createRunEmitter, isTerminalEvent, RunEventSchema, type RunEvent, type RunEventOf } from "../events";
 import {
   createMockProvider,
@@ -187,6 +187,25 @@ function trace(events: RunEvent[]): string[] {
   });
 }
 
+interface FindingWithCall {
+  finding: RunEventOf<"finding">;
+  call: RunEventOf<"tool_call">;
+}
+
+/** Every `finding` event with the `tool_call` emitted most recently before it. */
+function findingsWithPrecedingCall(events: RunEvent[]): FindingWithCall[] {
+  let call: RunEventOf<"tool_call"> | null = null;
+  const pairs: FindingWithCall[] = [];
+  for (const event of events) {
+    if (event.type === "tool_call") call = event;
+    if (event.type === "finding") {
+      if (call === null) throw new Error("finding before any tool_call");
+      pairs.push({ finding: event, call });
+    }
+  }
+  return pairs;
+}
+
 function lastToolResults(req: ChatRequest): Extract<UserPart, { type: "tool_result" }>[] {
   const last = req.messages[req.messages.length - 1];
   if (last.role !== "user" || typeof last.content === "string") throw new Error("expected tool results");
@@ -321,6 +340,30 @@ describe("runAgentReview", () => {
     expect(outcome.result.findings[1]).toMatchObject({ severity: "critical", file: "src/a.ts", line: 3 });
     expect(outcome.usage).toEqual(done.usage);
     expect(done.usage.outputTokens).toBeGreaterThan(0);
+
+    // P4 attribution: each finding names its report_finding call; a single-agent run has no agent, mode or sandbox.
+    const pairs = findingsWithPrecedingCall(events);
+    expect(pairs).toHaveLength(2);
+    for (const { finding: event, call: reportCall } of pairs) {
+      expect(reportCall.name).toBe("report_finding");
+      expect(event.callId).toBe(reportCall.callId);
+    }
+    expect(pairs[0].call.callId).not.toBe(pairs[1].call.callId);
+    for (const event of events) expect(event).not.toHaveProperty("agent");
+    expect(done).not.toHaveProperty("mode");
+    expect(done).not.toHaveProperty("sandbox");
+    const outcomeKeys = ["durationMs", "label", "model", "provider", "result", "runId", "simulated", "stopReason"];
+    expect(Object.keys(outcome).sort()).toEqual([...outcomeKeys, "steps", "usage"].sort());
+  });
+
+  it("gives a finding the generated callId of a report_finding call that has no id", async () => {
+    const { events } = await run({
+      script: [tools(call("report_finding", finding(), "")), tools(finish())],
+    });
+    expectValidStream(events);
+    const [pair] = findingsWithPrecedingCall(events);
+    expect(pair.call.callId).toBe("step-1-call-1");
+    expect(pair.finding.callId).toBe("step-1-call-1");
   });
 
   it("answers several tool calls of one turn in one ordered user message", async () => {
@@ -835,6 +878,98 @@ describe("runAgentLoop", () => {
       stopReason: "tool_call_limit",
     });
   });
+
+  it("stamps every step of a loop with its agent id and every finding with its report_finding callId", async () => {
+    const events: RunEvent[] = [];
+    const emitter = createRunEmitter("run-agents", (event) => events.push(event));
+    const source = prSource();
+    const collector = createFindingCollector({ maxFindings: 10, isKnownFile: () => true });
+    const limits = resolveAgentLimits({ maxSteps: 5 });
+    const security = createMockProvider({
+      script: [
+        tools(readFile("src/a.ts")),
+        tools(call("report_finding", finding({ category: "security", line: 3, issue: "eval runs input." }))),
+        tools(finish("Security: one problem.", 4)),
+      ],
+    });
+    const correctness = createMockProvider({
+      script: [tools(call("report_finding", finding()), call("report_finding", finding({ line: 5 }))), tools(finish())],
+    });
+    const plain = createMockProvider({ script: [tools(call("get_pr_diff")), tools(finish())] });
+
+    await Promise.all([
+      runAgentLoop({
+        provider: security,
+        source,
+        emitter,
+        findings: collector,
+        limits,
+        stepPrefix: "security/",
+        agent: "security",
+      }),
+      runAgentLoop({
+        provider: correctness,
+        source,
+        emitter,
+        findings: collector,
+        limits,
+        stepPrefix: "correctness/",
+        agent: "correctness",
+      }),
+      runAgentLoop({ provider: plain, source, emitter, findings: collector, limits, stepPrefix: "plain/" }),
+    ]);
+
+    for (const event of events) expect(RunEventSchema.parse(event)).toEqual(event);
+    const steps = events.filter((event): event is RunEventOf<"step_started"> => event.type === "step_started");
+    expect(steps).toHaveLength(7);
+    for (const step of steps) {
+      const prefix = step.stepId.split("/")[0];
+      if (prefix === "plain") expect(step).not.toHaveProperty("agent");
+      else expect(step.agent).toBe(prefix);
+    }
+    expect(steps.filter((step) => step.agent === "security")).toHaveLength(3);
+    expect(steps.filter((step) => step.agent === "correctness")).toHaveLength(2);
+
+    // Interleaved loops: each finding is matched to its own call through callId, not through event order.
+    const calls = new Map(
+      events.flatMap((event) => (event.type === "tool_call" ? [[event.callId, event] as const] : [])),
+    );
+    const found = events.filter((event): event is RunEventOf<"finding"> => event.type === "finding");
+    expect(found).toHaveLength(3);
+    for (const event of found) {
+      const reportCall = calls.get(event.callId ?? "");
+      expect(reportCall?.name).toBe("report_finding");
+      expect(reportCall?.input).toMatchObject({ line: event.finding.line, issue: event.finding.issue });
+    }
+    expect(new Set(found.map((event) => event.callId)).size).toBe(3);
+    // Tool events carry no agent: the step id they name ties them to an attributed step.
+    for (const event of events) if (event.type !== "step_started") expect(event).not.toHaveProperty("agent");
+  });
+
+  it.each(["", "Security", "1st", "code_quality", "security/", `a${"b".repeat(40)}`])(
+    "rejects the invalid agent id %j before calling the source or provider",
+    async (agent) => {
+      const events: RunEvent[] = [];
+      const provider = createMockProvider({ script: [tools(finish())] });
+      const { source, reads } = countingSource(prSource());
+      let infoCalls = 0;
+      const counted: CodeSource = { ...source, info: (options) => ((infoCalls += 1), source.info(options)) };
+      const promise = runAgentLoop({
+        provider,
+        source: counted,
+        emitter: createRunEmitter("run-bad-agent", (event) => events.push(event)),
+        findings: createFindingCollector({ maxFindings: 10, isKnownFile: () => true }),
+        limits: resolveAgentLimits(),
+        agent,
+      });
+      await expect(promise).rejects.toBeInstanceOf(InputError);
+      await expect(promise).rejects.toMatchObject({ code: "input_error", issues: [expect.stringMatching(/^agent: /)] });
+      expect(events).toEqual([]);
+      expect(provider.requests).toHaveLength(0);
+      expect(infoCalls).toBe(0);
+      expect(reads).toEqual([]);
+    },
+  );
 
   it("uses the model of the last response", async () => {
     const emitter = createRunEmitter("run-model", () => {});
