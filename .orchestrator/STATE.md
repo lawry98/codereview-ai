@@ -94,7 +94,11 @@ P4-T05 | done | 1 | 14fe290 | verifier runner (+retry pool check)
 P4-T09 | done | 1 | 3e63429 | vercel adapter, @vercel/sandbox 5.4.1; T13 re-check build when route imports adapter; P4-F02 in handoff
 P4-T11 | done | 1 | f8dda76 | proof flow + Mock prover declines
 P4-BV3 | done | 1 | fcf64d0 | verifier retry pool check; shared TokenPool type; exitCode??0 risk
-P4-T14 | implemented | 1 | - | awaiting BV4; Mock callIds collide across specialists (BV4 to judge); T12: no agent on merge/verify/sandbox steps
-P4-T06 | implemented | 1 | - | awaiting BV4; proofs: SandboxProof[], sandbox: DoneSandbox for T12
-P4-T10 | implemented | 1 | - | awaiting BV4; vercel random marker; T20 residuals (rm/mkdir trust SDK exit, PYTHONDONTWRITEBYTECODE, /proc marker forge, .env.example VERCEL_* note)
-P4-BV4 | in-progress | 0 | - | verify T14+T06+T10
+P4-T14 | done | 1 | 076cc21 | timeline lanes/verdicts/badges; T12: no agent on merge/verify/sandbox steps
+P4-T06 | done | 1 | 8db289a | multi-agent orchestrator (+focused Mock unique callIds)
+P4-T10 | done | 1 | ba9933f | sandbox config/detect/check + vercel marker
+P4-BV4 | done | 1 | 15391d4 | Mock callId fix
+P4-T15 | implemented | 1 | - | awaiting BV5
+P4-T12 | implemented | 1 | - | awaiting BV5; T13: resolveSandbox only for multi-agent; T18: recordRun does not forward mode yet
+P4-T16 | implemented | 1 | - | awaiting BV5; new eval names not in barrel (BV5 may add after T12)
+P4-BV5 | in-progress | 0 | - | verify T15+T12+T16
