@@ -1,0 +1,58 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "src/UserRepository.php",
+      "startLine": 22,
+      "endLine": 24,
+      "category": "performance",
+      "severity": "warning",
+      "title": "Case-folding the column keeps sign-in from using the e-mail index",
+      "explanation": "migrations/001_create_users.sql indexes users only on email (UNIQUE users_email_key) and already guarantees that every stored address is lower case (CHECK users_email_lowercase). Wrapping the column in lower() means PostgreSQL cannot use that index, so every sign-in attempt, including each one with an unknown address, scans the whole users table. Because stored addresses are already lower case, compare email = lower(:email): it is just as case-insensitive and uses the unique index (alternatively, add an expression index on lower(email)).",
+      "evidence": "WHERE lower(email) = lower(:email)"
+    },
+    {
+      "id": "b2",
+      "file": "src/LoginService.php",
+      "startLine": 32,
+      "endLine": 34,
+      "category": "bug",
+      "severity": "critical",
+      "title": "Argon2id hashes are longer than the 60-character column",
+      "explanation": "With PHP's default cost settings, password_hash(..., PASSWORD_ARGON2ID) returns strings of about 97 characters, but migrations/001_create_users.sql declares password_hash VARCHAR(60), sized for bcrypt. PostgreSQL rejects the UPDATE (value too long for type character varying(60)), PDO throws (its default error mode since PHP 8), and attempt() fails right after the password was verified. Every existing account has a bcrypt hash, so password_needs_rehash is true for all of them and nobody can sign in. Widen the column (VARCHAR(255) or TEXT, as the PHP manual recommends for password_hash output) in a migration that is deployed before this change.",
+      "evidence": "password_hash($password, self::HASH_ALGORITHM)"
+    }
+  ],
+  "neutral": [
+    {
+      "id": "n1",
+      "file": "migrations/001_create_users.sql",
+      "startLine": 4,
+      "endLine": 4,
+      "categories": [
+        "bug"
+      ],
+      "reason": "The hash column is declared on this line. A finding here that it is too narrow for Argon2id hashes describes b2 from the schema side, so if it is not matched to b2 it counts as neither a true nor a false positive."
+    },
+    {
+      "id": "n2",
+      "file": "migrations/001_create_users.sql",
+      "startLine": 7,
+      "endLine": 8,
+      "categories": [
+        "performance"
+      ],
+      "reason": "The e-mail constraints are declared on these lines. A finding here that lookups by lower(email) need a matching index describes b1 from the schema side, so if it is not matched to b1 it counts as neither a true nor a false positive."
+    },
+    {
+      "id": "n3",
+      "file": "src/LoginService.php",
+      "startLine": 9,
+      "endLine": 9,
+      "categories": [
+        "bug"
+      ],
+      "reason": "The new hashing algorithm is chosen on this line. A finding here that its hashes do not fit the stored column describes b2 from where the algorithm is set, so if it is not matched to b2 it counts as neither a true nor a false positive."
+    }
+  ]
+}

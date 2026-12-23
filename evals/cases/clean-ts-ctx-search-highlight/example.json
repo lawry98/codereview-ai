@@ -1,0 +1,13 @@
+{
+  "slug": "clean-ts-ctx-search-highlight",
+  "title": "Search term highlighting (TypeScript, React)",
+  "summary": "Decoy: results are rendered with dangerouslySetInnerHTML, which looks like XSS, but highlightTerms in the unchanged src/lib/highlight.ts escapes every piece of text before adding <mark>.",
+  "languages": [
+    "typescript"
+  ],
+  "pr": {
+    "title": "Highlight search terms in help center results",
+    "description": "Search results in the help center are a plain list of links, and it is hard to tell why an article matched. Results now highlight every word of the query in the title and the excerpt, ignoring case. The `<mark>` styling already comes from the design system, so there is no CSS change.\n\nAdded a test for the highlighting next to the existing result tests."
+  },
+  "deleted": []
+}

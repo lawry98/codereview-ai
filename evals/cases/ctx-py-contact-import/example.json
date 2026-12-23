@@ -1,0 +1,13 @@
+{
+  "slug": "ctx-py-contact-import",
+  "title": "Streaming CSV reader for a contact import (Python)",
+  "summary": "A contact import's CSV reader becomes a generator to save memory, but the unchanged importer iterates the result twice: once to validate every row and once to insert.",
+  "languages": [
+    "python"
+  ],
+  "pr": {
+    "title": "Stream the CRM export instead of loading it all at once",
+    "description": "The nightly CRM export has grown to about 1.8 million rows, and the import now peaks at more than 3 GB of memory because `read_contacts` builds a `Contact` for every row up front. The VM it runs on has 4 GB, and the job was OOM-killed twice last week.\n\n`read_contacts` now yields contacts while the CSV is being read, so only the current row is held in memory. Parsing is unchanged (same columns, same `DictReader` handling of quoted fields).\n\nTests cover quoted fields and rows being produced as they are requested."
+  },
+  "deleted": []
+}

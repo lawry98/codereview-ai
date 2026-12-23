@@ -1,0 +1,37 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "contacts/reader.py",
+      "startLine": 15,
+      "endLine": 19,
+      "category": "bug",
+      "severity": "critical",
+      "title": "Generator is consumed by validation, so the import writes nothing",
+      "explanation": "read_contacts now returns a one-shot generator. import_contacts in contacts/importer.py, which this change leaves as it is, stores the result, iterates it once to collect validation problems and then again to build the executemany parameters. The validation pass exhausts the generator, so the insert pass sees no rows: a valid export is reported as 'imported 0 contacts' with exit status 0, and the nightly import silently stops writing anything. Either keep returning a list, or rework the importer to validate and insert in one pass (or to call read_contacts again for the insert pass), and cover the importer with an end-to-end test.",
+      "evidence": "yield Contact(email=row[\"email\"], name=row[\"name\"])"
+    }
+  ],
+  "neutral": [
+    {
+      "id": "n1",
+      "file": "contacts/importer.py",
+      "startLine": 36,
+      "endLine": 39,
+      "categories": [
+        "bug"
+      ],
+      "reason": "The importer keeps the reader's result and walks it for validation on these lines. A finding here about the generator being consumed describes b1 from the caller, so if it is not matched to b1 it counts as neither a true nor a false positive."
+    },
+    {
+      "id": "n2",
+      "file": "contacts/importer.py",
+      "startLine": 48,
+      "endLine": 48,
+      "categories": [
+        "bug"
+      ],
+      "reason": "The importer walks the reader's result a second time for the insert on this line. A finding here about it receiving no rows describes b1 from the caller, so if it is not matched to b1 it counts as neither a true nor a false positive."
+    }
+  ]
+}
