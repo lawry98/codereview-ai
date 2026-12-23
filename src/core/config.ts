@@ -8,6 +8,8 @@
 import { z } from "zod";
 
 import { ConfigError, formatIssues } from "./errors";
+// Type-only: events.ts imports PROVIDER_IDS from this module at runtime, so a value import would be a cycle.
+import type { ReviewMode } from "./events";
 import type { ProviderId } from "./llm/types";
 import type { StoreKind } from "./store/types";
 
@@ -40,6 +42,54 @@ export interface SandboxConfig {
   vercel: { token: string | null; teamId: string | null; projectId: string | null };
 }
 
+/** Default `GITHUB_APP_REVIEW_MODE` (P5-plan-03): one agent, cheaper and inside the webhook's time budget. */
+export const DEFAULT_GITHUB_APP_REVIEW_MODE = "single-agent" satisfies ReviewMode;
+/** Default `GITHUB_APP_DAILY_LIMIT`: App reviews per installation per UTC day (P5-plan-11). */
+export const DEFAULT_GITHUB_APP_DAILY_LIMIT = 20;
+/** Shortest accepted `MCP_AUTH_TOKEN`; a shorter one makes `/api/mcp` fail closed (P5-plan-13). */
+export const MIN_MCP_AUTH_TOKEN_LENGTH = 32;
+/** The variables a GitHub App needs, in the order `githubAppStatus` lists the missing ones. */
+export const GITHUB_APP_REQUIRED_VARS = [
+  "GITHUB_APP_ID",
+  "GITHUB_APP_PRIVATE_KEY",
+  "GITHUB_APP_WEBHOOK_SECRET",
+] as const;
+export type GithubAppVar = (typeof GITHUB_APP_REQUIRED_VARS)[number];
+
+/**
+ * Review modes `GITHUB_APP_REVIEW_MODE` accepts. A local tuple (not `REVIEW_MODES` from events.ts) so this module
+ * keeps a type-only import of events.ts.
+ */
+const GITHUB_APP_REVIEW_MODES = ["single-agent", "multi-agent"] as const satisfies readonly ReviewMode[];
+
+/**
+ * GitHub App (P5): credentials and review settings. Holds the private key and the webhook secret. An invalid
+ * credential reads as null (missing, see `githubAppStatus`); an invalid mode or limit reads as its default.
+ */
+export interface GithubAppConfig {
+  /** `GITHUB_APP_ID`: digits only. An identifier, not a secret. */
+  appId: string | null;
+  /** `GITHUB_APP_PRIVATE_KEY`: PEM text with real newlines (literal `\n` sequences converted). */
+  privateKey: string | null;
+  /** `GITHUB_APP_WEBHOOK_SECRET`: HMAC key for `X-Hub-Signature-256`. */
+  webhookSecret: string | null;
+  /** `GITHUB_APP_REVIEW_MODE`; webhook runs never use a sandbox. */
+  reviewMode: ReviewMode;
+  /** `GITHUB_APP_DAILY_LIMIT`: App reviews per installation per UTC day. */
+  dailyLimit: number;
+}
+
+/** MCP over HTTP (`/api/mcp`, P5). Holds the bearer token. */
+export interface McpConfig {
+  /** `MCP_AUTH_TOKEN` (>= 32 characters): `Authorization: Bearer` required. Null: unset or invalid. */
+  authToken: string | null;
+  /** `MCP_AUTH_TOKEN` is set but shorter than 32 characters: `/api/mcp` must answer 503, never run open. */
+  authTokenInvalid: boolean;
+}
+
+/** `githubAppStatus` result: configured, or the names (never values) of the missing or invalid variables. */
+export type GithubAppStatus = { configured: true } | { configured: false; missing: GithubAppVar[] };
+
 export type StoreConfig =
   | { kind: Extract<StoreKind, "memory"> }
   | { kind: Extract<StoreKind, "upstash">; url: string; token: string };
@@ -63,6 +113,12 @@ export interface CoreConfig {
   share: { ttlSeconds: number };
   /** Sandbox proofs (P4): the `SANDBOX_PROVIDER` setting, whether this runs on Vercel, Vercel Sandbox credentials. */
   sandbox: SandboxConfig;
+  /** GitHub App (P5): credentials (private key, webhook secret), review mode and per-installation daily cap. */
+  githubApp: GithubAppConfig;
+  /** MCP over HTTP (P5): the bearer token for `/api/mcp`. */
+  mcp: McpConfig;
+  /** `PUBLIC_BASE_URL` (P5): origin (and optional path) for absolute share links, no trailing slash. */
+  publicBaseUrl: string | null;
 }
 
 /** Environment shape accepted by `getConfig` (`process.env` fits). */
@@ -96,6 +152,11 @@ const EnvSchema = z.object({
 
 const HttpUrlSchema = z.url({ protocol: /^https?$/ });
 
+/** Optional trimmed text of one variable; blank or unset -> null. Never throws. */
+function envText(env: Env, name: string): string | null {
+  return optionalString.parse(env[name]) ?? null;
+}
+
 const isSandboxProviderSetting = (value: string): value is SandboxProviderSetting =>
   (SANDBOX_PROVIDER_SETTINGS as readonly string[]).includes(value);
 
@@ -107,7 +168,7 @@ const isSandboxProviderSetting = (value: string): value is SandboxProviderSettin
  * `npm run sandbox:check` calls it alone so unrelated configuration errors cannot hide the sandbox state.
  */
 export function getSandboxConfig(env: Env = process.env): SandboxConfig {
-  const text = (name: string): string | null => optionalString.parse(env[name]) ?? null;
+  const text = (name: string): string | null => envText(env, name);
   const setting = text("SANDBOX_PROVIDER");
   let provider: SandboxProviderSetting = "auto";
   let invalidProvider: string | null = null;
@@ -128,6 +189,70 @@ export function getSandboxConfig(env: Env = process.env): SandboxConfig {
   };
 }
 
+/** `-----BEGIN <label>PRIVATE KEY-----` ... `-----END <same label>PRIVATE KEY-----` (PKCS#1 `RSA `, PKCS#8, ...). */
+const PEM_PRIVATE_KEY_BLOCK = /-----BEGIN ([A-Z0-9 ]*)PRIVATE KEY-----[\s\S]+?-----END \1PRIVATE KEY-----/;
+
+/** Positive integer, else `fallback` (the `RATE_LIMIT_PER_DAY` tolerance). */
+function positiveIntOr(value: string | undefined, fallback: number): number {
+  return z.coerce.number().int().positive().catch(fallback).parse(value);
+}
+
+/**
+ * The GitHub App part of the configuration; never throws (a bad App variable must not take `/api/review` down,
+ * P5-plan-17). `GITHUB_APP_ID`: digits only, else null. `GITHUB_APP_PRIVATE_KEY`: literal `\n` sequences become
+ * newlines, then trimmed; without a `-----BEGIN ... PRIVATE KEY-----` block -> null. `GITHUB_APP_WEBHOOK_SECRET`:
+ * trimmed, blank -> null. `GITHUB_APP_REVIEW_MODE`: case-insensitive `single-agent` (default) or `multi-agent`,
+ * anything else -> default. `GITHUB_APP_DAILY_LIMIT`: positive integer, else 20.
+ */
+function getGithubAppConfig(env: Env): GithubAppConfig {
+  const appId = envText(env, "GITHUB_APP_ID");
+  const rawKey = env.GITHUB_APP_PRIVATE_KEY;
+  const privateKey = typeof rawKey === "string" ? rawKey.replaceAll("\\n", "\n").trim() : "";
+  const mode = envText(env, "GITHUB_APP_REVIEW_MODE")?.toLowerCase();
+  return {
+    appId: appId !== null && /^\d+$/.test(appId) ? appId : null,
+    privateKey: PEM_PRIVATE_KEY_BLOCK.test(privateKey) ? privateKey : null,
+    webhookSecret: envText(env, "GITHUB_APP_WEBHOOK_SECRET"),
+    reviewMode: GITHUB_APP_REVIEW_MODES.find((value) => value === mode) ?? DEFAULT_GITHUB_APP_REVIEW_MODE,
+    dailyLimit: positiveIntOr(env.GITHUB_APP_DAILY_LIMIT, DEFAULT_GITHUB_APP_DAILY_LIMIT),
+  };
+}
+
+/** `MCP_AUTH_TOKEN`, trimmed: blank -> no token; shorter than 32 characters -> no token and `authTokenInvalid`. */
+function getMcpConfig(env: Env): McpConfig {
+  const token = envText(env, "MCP_AUTH_TOKEN");
+  if (token !== null && token.length < MIN_MCP_AUTH_TOKEN_LENGTH) return { authToken: null, authTokenInvalid: true };
+  return { authToken: token, authTokenInvalid: false };
+}
+
+/**
+ * `PUBLIC_BASE_URL`, trimmed: an absolute http(s) URL without credentials, query or fragment, returned normalised
+ * (origin + path) with trailing slashes stripped; anything else -> null (it only builds links).
+ */
+function getPublicBaseUrl(env: Env): string | null {
+  const text = envText(env, "PUBLIC_BASE_URL");
+  if (text === null || !HttpUrlSchema.safeParse(text).success) return null;
+  const url = new URL(text);
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") return null;
+  return `${url.origin}${url.pathname}`.replace(/\/+$/, "");
+}
+
+/**
+ * Whether the GitHub App can run: every credential in `GITHUB_APP_REQUIRED_VARS` is set and valid. Lists the
+ * missing or invalid variables by name only (safe to log or show; never values).
+ */
+export function githubAppStatus(config: Pick<CoreConfig, "githubApp">): GithubAppStatus {
+  const { appId, privateKey, webhookSecret } = config.githubApp;
+  const values: Record<GithubAppVar, string | null> = {
+    GITHUB_APP_ID: appId,
+    GITHUB_APP_PRIVATE_KEY: privateKey,
+    GITHUB_APP_WEBHOOK_SECRET: webhookSecret,
+  };
+  const missing = GITHUB_APP_REQUIRED_VARS.filter((name) => values[name] === null || values[name] === "");
+  return missing.length === 0 ? { configured: true } : { configured: false, missing };
+}
+
 const KEY_VARS: Record<Exclude<ProviderId, "mock">, string> = {
   anthropic: "ANTHROPIC_API_KEY",
   openai: "OPENAI_API_KEY",
@@ -143,6 +268,11 @@ const KEY_VARS: Record<Exclude<ProviderId, "mock">, string> = {
  * Demo: `DEMO_SIGNING_SECRET` (trimmed; blank means unset; set but shorter than 32 characters throws `ConfigError`),
  * `DEMO_DAILY_LIMIT` (positive integer, default 30). Share: `SHARE_TTL_DAYS` (integer 1..365, default 30). Invalid
  * numbers fall back to their defaults, like `RATE_LIMIT_PER_DAY`. Sandbox: `getSandboxConfig` (never throws).
+ * P5 (none of them ever throws, P5-plan-17): GitHub App `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`,
+ * `GITHUB_APP_WEBHOOK_SECRET` (invalid -> null, see `githubAppStatus`), `GITHUB_APP_REVIEW_MODE` (default
+ * single-agent), `GITHUB_APP_DAILY_LIMIT` (default 20); `MCP_AUTH_TOKEN` (shorter than 32 characters ->
+ * `authTokenInvalid`, so `/api/mcp` fails closed); `PUBLIC_BASE_URL` (http(s), trailing slashes stripped; invalid ->
+ * null).
  *
  * Error messages name variables, never their values.
  */
@@ -199,16 +329,20 @@ export function getConfig(env: Env = process.env): CoreConfig {
     demo: { signingSecret, dailyLimit: vars.DEMO_DAILY_LIMIT },
     share: { ttlSeconds: vars.SHARE_TTL_DAYS * SECONDS_PER_DAY },
     sandbox: getSandboxConfig(env),
+    githubApp: getGithubAppConfig(env),
+    mcp: getMcpConfig(env),
+    publicBaseUrl: getPublicBaseUrl(env),
   };
 }
 
 /**
  * Every secret value in `config` (Anthropic and OpenAI keys, GitHub token, Upstash token, demo signing secret, Vercel
- * token): non-null and deduplicated. Redaction (`redactSecrets`) uses it so no configured secret can reach a stored
- * run, a shared run or a stream. Never log or return the result.
+ * token, GitHub App private key and webhook secret, MCP token): non-null and deduplicated. Redaction
+ * (`redactSecrets`) uses it so no configured secret can reach a stored run, a shared run, a stream, a posted review or
+ * printed output. Never log or return the result.
  */
 export function secretValues(
-  config: Pick<CoreConfig, "anthropic" | "openai" | "github" | "store" | "demo" | "sandbox">,
+  config: Pick<CoreConfig, "anthropic" | "openai" | "github" | "store" | "demo" | "sandbox" | "githubApp" | "mcp">,
 ): string[] {
   const values = [
     config.anthropic.apiKey,
@@ -217,6 +351,9 @@ export function secretValues(
     config.store.kind === "upstash" ? config.store.token : null,
     config.demo.signingSecret,
     config.sandbox.vercel.token,
+    config.githubApp.privateKey,
+    config.githubApp.webhookSecret,
+    config.mcp.authToken,
   ];
   return [...new Set(values.filter((value): value is string => value !== null && value !== ""))];
 }

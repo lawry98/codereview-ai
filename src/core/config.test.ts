@@ -1,15 +1,22 @@
+import { generateKeyPairSync } from "node:crypto";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_ANTHROPIC_MODEL,
   DEFAULT_DEMO_DAILY_LIMIT,
+  DEFAULT_GITHUB_APP_DAILY_LIMIT,
+  DEFAULT_GITHUB_APP_REVIEW_MODE,
   DEFAULT_OPENAI_MODEL,
   DEFAULT_RATE_LIMIT_PER_DAY,
   DEFAULT_SHARE_TTL_DAYS,
   getConfig,
   getSandboxConfig,
+  GITHUB_APP_REQUIRED_VARS,
+  githubAppStatus,
   MAX_SHARE_TTL_DAYS,
   MIN_DEMO_SIGNING_SECRET_LENGTH,
+  MIN_MCP_AUTH_TOKEN_LENGTH,
   SANDBOX_PROVIDER_SETTINGS,
   secretValues,
   type Env,
@@ -32,6 +39,23 @@ const SANDBOX_DEFAULT = {
   onVercel: false,
   vercel: { token: null, teamId: null, projectId: null },
 };
+const GITHUB_APP_DEFAULT = {
+  appId: null,
+  privateKey: null,
+  webhookSecret: null,
+  reviewMode: "single-agent",
+  dailyLimit: 20,
+};
+const MCP_DEFAULT = { authToken: null, authTokenInvalid: false };
+// The App private key is generated at runtime and never committed (P5 rule); GitHub hands out PKCS#1 PEM files.
+const APP_KEY_PAIR = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+  privateKeyEncoding: { type: "pkcs1", format: "pem" },
+  publicKeyEncoding: { type: "spki", format: "pem" },
+});
+const APP_PRIVATE_KEY = APP_KEY_PAIR.privateKey.trim();
+const WEBHOOK_SECRET = ["webhook", "test", "Wh5".repeat(6)].join("-");
+const MCP_TOKEN = ["mcp", "test", "Mc8".repeat(10)].join("-");
 
 /** Calls getConfig expecting a ConfigError and returns it. */
 function configError(env: Env): ConfigError {
@@ -56,6 +80,9 @@ describe("getConfig provider resolution", () => {
       demo: { signingSecret: null, dailyLimit: DEFAULT_DEMO_DAILY_LIMIT },
       share: { ttlSeconds: DEFAULT_SHARE_TTL_DAYS * DAY_SECONDS },
       sandbox: SANDBOX_DEFAULT,
+      githubApp: GITHUB_APP_DEFAULT,
+      mcp: MCP_DEFAULT,
+      publicBaseUrl: null,
     });
     expect(DEFAULT_ANTHROPIC_MODEL).toBe("claude-opus-5-5");
     expect(DEFAULT_OPENAI_MODEL).toBe("gpt-5");
@@ -111,10 +138,18 @@ describe("getConfig provider resolution", () => {
       { AI_PROVIDER: "openai", GITHUB_TOKEN },
       { AI_PROVIDER: "gemini", GITHUB_TOKEN },
       { UPSTASH_REDIS_REST_URL: "ftp://x", UPSTASH_REDIS_REST_TOKEN: "t", GITHUB_TOKEN },
+      {
+        AI_PROVIDER: "anthropic",
+        GITHUB_APP_PRIVATE_KEY: APP_PRIVATE_KEY,
+        GITHUB_APP_WEBHOOK_SECRET: WEBHOOK_SECRET,
+        MCP_AUTH_TOKEN: MCP_TOKEN,
+      },
     ];
+    const secrets = [ANTHROPIC_KEY, OPENAI_KEY, GITHUB_TOKEN, "upstash-secret-token", "not a url"];
+    secrets.push(APP_PRIVATE_KEY, WEBHOOK_SECRET, MCP_TOKEN);
     for (const env of envs) {
       const message = configError(env).message;
-      for (const secret of [ANTHROPIC_KEY, OPENAI_KEY, GITHUB_TOKEN, "upstash-secret-token", "not a url"]) {
+      for (const secret of secrets) {
         expect(message).not.toContain(secret);
       }
     }
@@ -312,6 +347,216 @@ describe("sandbox configuration", () => {
   });
 });
 
+describe("GitHub App, MCP and public URL configuration (P5)", () => {
+  it("has the planned defaults when nothing is set", () => {
+    expect(DEFAULT_GITHUB_APP_REVIEW_MODE).toBe("single-agent");
+    expect(DEFAULT_GITHUB_APP_DAILY_LIMIT).toBe(20);
+    expect(MIN_MCP_AUTH_TOKEN_LENGTH).toBe(32);
+    const config = getConfig({});
+    expect(config.githubApp).toEqual(GITHUB_APP_DEFAULT);
+    expect(config.mcp).toEqual(MCP_DEFAULT);
+    expect(config.publicBaseUrl).toBeNull();
+  });
+
+  it.each<[string | undefined, string | null]>([
+    [undefined, null],
+    ["123456", "123456"],
+    [" 42 \n", "42"],
+    ["0", "0"],
+    ["", null],
+    ["   ", null],
+    ["12a", null],
+    ["-1", null],
+    ["1.5", null],
+    ["1e3", null],
+    ["0x1F", null],
+    ["12 34", null],
+  ])("GITHUB_APP_ID=%j -> %j", (value, appId) => {
+    expect(getConfig({ GITHUB_APP_ID: value }).githubApp.appId).toBe(appId);
+  });
+
+  it("reads a PEM private key as it is, trimmed", () => {
+    expect(getConfig({ GITHUB_APP_PRIVATE_KEY: APP_PRIVATE_KEY }).githubApp.privateKey).toBe(APP_PRIVATE_KEY);
+    expect(getConfig({ GITHUB_APP_PRIVATE_KEY: `\n  ${APP_PRIVATE_KEY}\n\n` }).githubApp.privateKey).toBe(
+      APP_PRIVATE_KEY,
+    );
+  });
+
+  it("turns literal \\n sequences (one-line env values) into real newlines", () => {
+    const escaped = APP_PRIVATE_KEY.replaceAll("\n", "\\n");
+    expect(escaped).not.toContain("\n");
+    const privateKey = getConfig({ GITHUB_APP_PRIVATE_KEY: `${escaped}\\n` }).githubApp.privateKey;
+    expect(privateKey).toBe(APP_PRIVATE_KEY);
+    expect(privateKey?.split("\n").length).toBeGreaterThan(3);
+  });
+
+  it("accepts a PKCS#8 private key block too", () => {
+    const pkcs8 = generateKeyPairSync("ec", {
+      namedCurve: "P-256",
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+      publicKeyEncoding: { type: "spki", format: "pem" },
+    }).privateKey.trim();
+    expect(getConfig({ GITHUB_APP_PRIVATE_KEY: pkcs8 }).githubApp.privateKey).toBe(pkcs8);
+  });
+
+  it("reads a private key without a PEM private key block as null", () => {
+    const body = APP_PRIVATE_KEY.split("\n").slice(1, -1).join("\n");
+    const begin = APP_PRIVATE_KEY.split("\n")[0];
+    const mismatched = APP_PRIVATE_KEY.replace(/-----END RSA /, "-----END ");
+    for (const value of [
+      "",
+      "   ",
+      "not a key",
+      body,
+      `${begin}\n${body}`,
+      mismatched,
+      APP_KEY_PAIR.publicKey,
+      APP_PRIVATE_KEY.replaceAll("-----", "----"),
+    ]) {
+      expect(getConfig({ GITHUB_APP_PRIVATE_KEY: value }).githubApp.privateKey).toBeNull();
+    }
+  });
+
+  it("reads the webhook secret trimmed, blank as unset", () => {
+    expect(getConfig({ GITHUB_APP_WEBHOOK_SECRET: ` ${WEBHOOK_SECRET}\n` }).githubApp.webhookSecret).toBe(
+      WEBHOOK_SECRET,
+    );
+    for (const value of [undefined, "", "  ", "\n\t"]) {
+      expect(getConfig({ GITHUB_APP_WEBHOOK_SECRET: value }).githubApp.webhookSecret).toBeNull();
+    }
+  });
+
+  it.each<[string | undefined, string]>([
+    [undefined, "single-agent"],
+    ["single-agent", "single-agent"],
+    ["multi-agent", "multi-agent"],
+    ["MULTI-AGENT", "multi-agent"],
+    [" Multi-Agent \n", "multi-agent"],
+    ["Single-Agent", "single-agent"],
+    ["", "single-agent"],
+    ["parallel", "single-agent"],
+    ["multi", "single-agent"],
+    ["multi_agent", "single-agent"],
+  ])("GITHUB_APP_REVIEW_MODE=%j -> %s", (value, reviewMode) => {
+    expect(getConfig({ GITHUB_APP_REVIEW_MODE: value }).githubApp.reviewMode).toBe(reviewMode);
+  });
+
+  it.each<[string | undefined, number]>([
+    [undefined, 20],
+    ["1", 1],
+    ["5", 5],
+    [" 50 ", 50],
+    ["", 20],
+    ["0", 20],
+    ["-3", 20],
+    ["x", 20],
+    ["2.5", 20],
+  ])("GITHUB_APP_DAILY_LIMIT=%j -> %d", (value, dailyLimit) => {
+    expect(getConfig({ GITHUB_APP_DAILY_LIMIT: value }).githubApp.dailyLimit).toBe(dailyLimit);
+  });
+
+  it("reads MCP_AUTH_TOKEN of at least 32 characters trimmed", () => {
+    expect(getConfig({ MCP_AUTH_TOKEN: ` ${MCP_TOKEN}\n` }).mcp).toEqual({
+      authToken: MCP_TOKEN,
+      authTokenInvalid: false,
+    });
+    const exact = "t".repeat(MIN_MCP_AUTH_TOKEN_LENGTH);
+    expect(getConfig({ MCP_AUTH_TOKEN: exact }).mcp).toEqual({ authToken: exact, authTokenInvalid: false });
+  });
+
+  it.each(["", "   ", "\n\t"])("treats a blank MCP_AUTH_TOKEN (%j) as unset, not invalid", (value) => {
+    expect(getConfig({ MCP_AUTH_TOKEN: value }).mcp).toEqual(MCP_DEFAULT);
+  });
+
+  it("marks a set MCP_AUTH_TOKEN under 32 characters invalid and drops it (fail closed, never a throw)", () => {
+    const short = "t".repeat(MIN_MCP_AUTH_TOKEN_LENGTH - 1);
+    expect(short).toHaveLength(31);
+    for (const value of [short, `  ${short}  `, "x"]) {
+      expect(getConfig({ MCP_AUTH_TOKEN: value }).mcp).toEqual({ authToken: null, authTokenInvalid: true });
+    }
+  });
+
+  it.each<[string | undefined, string | null]>([
+    [undefined, null],
+    ["https://review.example.com", "https://review.example.com"],
+    ["https://review.example.com/", "https://review.example.com"],
+    ["http://localhost:3000//", "http://localhost:3000"],
+    ["  https://example.com/base/ \n", "https://example.com/base"],
+    ["https://example.com/base/app", "https://example.com/base/app"],
+    ["HTTPS://Review.Example.COM/", "https://review.example.com"],
+    ["", null],
+    ["   ", null],
+    ["ftp://example.com", null],
+    ["garbage", null],
+    ["example.com", null],
+    ["https://", null],
+    ["javascript:alert(1)", null],
+    ["https://user:pass@example.com", null],
+    ["https://example.com/?ref=x", null],
+    ["https://example.com/#top", null],
+  ])("PUBLIC_BASE_URL=%j -> %j", (value, publicBaseUrl) => {
+    expect(getConfig({ PUBLIC_BASE_URL: value }).publicBaseUrl).toBe(publicBaseUrl);
+  });
+
+  it("never throws for any P5 value", () => {
+    const odd = ["", "  ", "\u0000", "x".repeat(100_000), "-----BEGIN PRIVATE KEY-----", "%%%", "\\n\\n", "null"];
+    const names = [
+      "GITHUB_APP_ID",
+      "GITHUB_APP_PRIVATE_KEY",
+      "GITHUB_APP_WEBHOOK_SECRET",
+      "GITHUB_APP_REVIEW_MODE",
+      "GITHUB_APP_DAILY_LIMIT",
+      "MCP_AUTH_TOKEN",
+      "PUBLIC_BASE_URL",
+    ];
+    for (const value of odd) {
+      for (const name of names) {
+        expect(() => getConfig({ [name]: value })).not.toThrow();
+      }
+      expect(() => getConfig(Object.fromEntries(names.map((name) => [name, value])))).not.toThrow();
+    }
+  });
+});
+
+describe("githubAppStatus", () => {
+  const complete: Env = {
+    GITHUB_APP_ID: "123456",
+    GITHUB_APP_PRIVATE_KEY: APP_PRIVATE_KEY,
+    GITHUB_APP_WEBHOOK_SECRET: WEBHOOK_SECRET,
+  };
+
+  it("is configured when the id, private key and webhook secret are all valid", () => {
+    expect(GITHUB_APP_REQUIRED_VARS).toEqual(["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY", "GITHUB_APP_WEBHOOK_SECRET"]);
+    expect(githubAppStatus(getConfig(complete))).toEqual({ configured: true });
+  });
+
+  it("lists every variable when nothing is set", () => {
+    expect(githubAppStatus(getConfig({}))).toEqual({ configured: false, missing: [...GITHUB_APP_REQUIRED_VARS] });
+  });
+
+  it("lists the one missing variable", () => {
+    expect(githubAppStatus(getConfig({ ...complete, GITHUB_APP_WEBHOOK_SECRET: " " }))).toEqual({
+      configured: false,
+      missing: ["GITHUB_APP_WEBHOOK_SECRET"],
+    });
+  });
+
+  it("counts an invalid value as missing, by name only", () => {
+    expect(githubAppStatus(getConfig({ ...complete, GITHUB_APP_ID: "12a" }))).toEqual({
+      configured: false,
+      missing: ["GITHUB_APP_ID"],
+    });
+    const status = githubAppStatus(getConfig({ ...complete, GITHUB_APP_ID: "x", GITHUB_APP_PRIVATE_KEY: "nope" }));
+    expect(status).toEqual({ configured: false, missing: ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY"] });
+    expect(JSON.stringify(status)).not.toContain(WEBHOOK_SECRET);
+  });
+
+  it("does not depend on the review mode or the daily limit", () => {
+    const env = { ...complete, GITHUB_APP_REVIEW_MODE: "bogus", GITHUB_APP_DAILY_LIMIT: "-1" };
+    expect(githubAppStatus(getConfig(env))).toEqual({ configured: true });
+  });
+});
+
 describe("secretValues", () => {
   it("is empty with no secrets configured", () => {
     expect(secretValues(getConfig({}))).toEqual([]);
@@ -329,11 +574,34 @@ describe("secretValues", () => {
       VERCEL_ORG_ID: VERCEL_TEAM,
       VERCEL_PROJECT_ID: VERCEL_PROJECT,
       ANTHROPIC_MODEL: "claude-test-model",
+      GITHUB_APP_ID: "123456",
+      GITHUB_APP_PRIVATE_KEY: APP_PRIVATE_KEY.replaceAll("\n", "\\n"),
+      GITHUB_APP_WEBHOOK_SECRET: WEBHOOK_SECRET,
+      MCP_AUTH_TOKEN: MCP_TOKEN,
+      PUBLIC_BASE_URL: "https://review.example.com",
     });
-    // The Vercel team and project ids are identifiers, not secrets.
+    // The Vercel team and project ids, the App id and the public URL are identifiers, not secrets.
     expect(secretValues(config).sort()).toEqual(
-      [ANTHROPIC_KEY, OPENAI_KEY, GITHUB_TOKEN, UPSTASH_TOKEN, SIGNING_SECRET, VERCEL_TOKEN].sort(),
+      [
+        ANTHROPIC_KEY,
+        OPENAI_KEY,
+        GITHUB_TOKEN,
+        UPSTASH_TOKEN,
+        SIGNING_SECRET,
+        VERCEL_TOKEN,
+        APP_PRIVATE_KEY,
+        WEBHOOK_SECRET,
+        MCP_TOKEN,
+      ].sort(),
     );
+  });
+
+  it("includes the App private key (with real newlines), the webhook secret and the MCP token", () => {
+    expect(secretValues(getConfig({ GITHUB_APP_PRIVATE_KEY: APP_PRIVATE_KEY }))).toEqual([APP_PRIVATE_KEY]);
+    expect(secretValues(getConfig({ GITHUB_APP_WEBHOOK_SECRET: WEBHOOK_SECRET }))).toEqual([WEBHOOK_SECRET]);
+    expect(secretValues(getConfig({ MCP_AUTH_TOKEN: MCP_TOKEN }))).toEqual([MCP_TOKEN]);
+    // Values that read as missing or invalid are not in the config, so there is nothing to add.
+    expect(secretValues(getConfig({ GITHUB_APP_ID: "123456", MCP_AUTH_TOKEN: "short" }))).toEqual([]);
   });
 
   it("includes the Vercel token alone (sandbox off or not)", () => {
@@ -349,6 +617,8 @@ describe("secretValues", () => {
     const shared = "shared-secret-value-".padEnd(MIN_DEMO_SIGNING_SECRET_LENGTH, "y");
     const config = getConfig({ ANTHROPIC_API_KEY: shared, OPENAI_API_KEY: shared, DEMO_SIGNING_SECRET: shared });
     expect(secretValues(config)).toEqual([shared]);
+    const p5 = getConfig({ GITHUB_APP_WEBHOOK_SECRET: shared, MCP_AUTH_TOKEN: shared, GITHUB_TOKEN: shared });
+    expect(secretValues(p5)).toEqual([shared]);
   });
 });
 

@@ -19,6 +19,8 @@
 
 # production
 /build
+# built bins (tsup: codereview, codereview-mcp)
+/dist
 
 # misc
 .DS_Store
