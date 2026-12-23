@@ -9,8 +9,10 @@ import {
   FileSearch,
   FlaskConical,
   Flag,
+  GitMerge,
   Loader2,
   ShieldCheck,
+  Users,
   Wrench,
   XCircle,
 } from 'lucide-react';
@@ -21,6 +23,7 @@ import {
   type RunEventOf,
   type StepKind,
 } from '@/core/events';
+import { specialistById } from '@/core/agent/specialists';
 import {
   FINDING_CATEGORIES,
   groupFindingsByCategory,
@@ -39,6 +42,12 @@ import { cn, getSeverityColor } from '@/lib/utils';
  * verdicts, sandbox results and the final summary or error. Presentational only: the live run (SSE), recorded replays
  * and share links all pass their events here. Events are untrusted data (they quote repository code and model
  * output), so everything is rendered as plain text and unexpected shapes degrade to a generic row instead of throwing.
+ *
+ * Multi-agent runs (P4): steps whose `step_started` names an `agent` are grouped into one lane per specialist under
+ * "Specialist reviewers"; findings attach to their `report_finding` call by `finding.callId` (older recordings without
+ * it use the last open report call); verdicts read "Merged into fN", "Verified" or "Dropped by verifier"; the final
+ * cards name the reporting specialist and the verdict, and dropped findings are listed apart. A run without agents,
+ * verdicts or `done.mode` renders exactly as before.
  */
 
 export type RunTimelineStatus = 'idle' | 'running' | 'done' | 'error';
@@ -61,6 +70,8 @@ type TokenUsage = DoneEvent['usage'];
 interface CallView {
   type: 'call';
   callId: string;
+  /** The step the call was made in (calls of parallel agents may share a `callId`, never a step). */
+  stepId: string;
   name: string;
   /** `undefined` when a result arrived without its call. */
   input: unknown;
@@ -79,14 +90,32 @@ interface StepView {
   stepId: string;
   label: string;
   kind: StepKind;
+  /** (P4) The agent loop that ran this step (`step_started.agent`); absent in single-agent runs. */
+  agent?: string;
   items: StepItem[];
 }
 
+/** (P4) One specialist's steps, in the order they started. */
+interface LaneView {
+  agent: string;
+  label: string;
+  steps: StepView[];
+  /** Findings recorded in this lane's steps. */
+  findingCount: number;
+}
+
+/** A top-level row of the step list: a step without an agent, or the one group of specialist lanes. */
+type TimelineEntry = { type: 'step'; step: StepView; index: number } | { type: 'lanes'; lanes: LaneView[] };
+
 interface TimelineView {
   steps: StepView[];
+  /** `steps` with every agent step moved into its lane; the lanes group sits where the first agent step started. */
+  entries: TimelineEntry[];
   /** Unique by id, in first-seen order. */
   findings: FindingWithId[];
   verdicts: Map<string, VerdictEvent>;
+  /** (P4) The agent that reported each finding (its call's step's `agent`), when known. */
+  findingAgents: Map<string, string>;
   hasOpenCall: boolean;
   done: DoneEvent | null;
   error: ErrorEvent | null;
@@ -111,9 +140,11 @@ const numberFormat = new Intl.NumberFormat('en-US');
 /** Folds the event list into steps. Tolerates missing, repeated and out-of-place events. */
 function buildTimeline(events: readonly RunEvent[]): TimelineView {
   const steps = new Map<string, StepView>();
-  const calls = new Map<string, CallView>();
+  /** Every call per `callId`, in order: parallel agents (e.g. the Mock's `mock_<turn>_<n>`) may reuse an id. */
+  const callsById = new Map<string, CallView[]>();
   const openReportCalls: CallView[] = [];
   const findings = new Map<string, FindingWithId>();
+  const findingCalls = new Map<string, CallView>();
   const verdicts = new Map<string, VerdictEvent>();
   let currentStepId: string | null = null;
   let done: DoneEvent | null = null;
@@ -132,18 +163,48 @@ function buildTimeline(events: readonly RunEvent[]): TimelineView {
     currentStepId === null ? stepFor(RUN_STEP_ID, 'Run') : stepFor(currentStepId);
 
   const addCall = (step: StepView, event: ToolCallEvent | ToolResultEvent, input: unknown): CallView => {
-    const call: CallView = { type: 'call', callId: event.callId, name: event.name, input, result: null, findings: [] };
+    const call: CallView = {
+      type: 'call',
+      callId: event.callId,
+      stepId: step.stepId,
+      name: event.name,
+      input,
+      result: null,
+      findings: [],
+    };
     step.items.push(call);
-    calls.set(event.callId, call);
+    const sameId = callsById.get(event.callId);
+    if (sameId) sameId.push(call);
+    else callsById.set(event.callId, [call]);
     return call;
   };
 
-  for (const event of events) {
+  /**
+   * The call that reported a finding with `callId`. A loop emits `finding` and its call's `tool_result` back to back,
+   * so when the next event is that result, its step picks the call even if parallel agents reused the id; otherwise
+   * the last unanswered call with the id (preferring `report_finding`), then any call with it.
+   */
+  const reportingCall = (callId: string, next: RunEvent | undefined): CallView | null => {
+    const sameId = callsById.get(callId) ?? [];
+    if (next?.type === 'tool_result' && next.callId === callId) {
+      const inStep = lastWhere(sameId, (call) => call.stepId === next.stepId && call.result === null);
+      if (inStep) return inStep;
+    }
+    return (
+      lastWhere(sameId, (call) => call.result === null && call.name === 'report_finding') ??
+      lastWhere(sameId, (call) => call.result === null) ??
+      sameId.at(-1) ??
+      null
+    );
+  };
+
+  events.forEach((event, index) => {
     switch (event.type) {
       case 'step_started': {
         const step = stepFor(event.stepId, event.label, event.kind);
         step.label = event.label;
         step.kind = event.kind;
+        if (event.agent !== undefined) step.agent = event.agent;
         break;
       }
       case 'tool_call': {
@@ -153,8 +214,11 @@ function buildTimeline(events: readonly RunEvent[]): TimelineView {
       }
       case 'tool_result': {
         const step = stepFor(event.stepId);
-        const existing = calls.get(event.callId);
-        const call = existing && existing.result === null ? existing : addCall(step, event, undefined);
+        const sameId = callsById.get(event.callId) ?? [];
+        const last = sameId.at(-1);
+        const call =
+          lastWhere(sameId, (candidate) => candidate.stepId === event.stepId && candidate.result === null) ??
+          (last && last.result === null ? last : addCall(step, event, undefined));
         call.result = event;
         const open = openReportCalls.indexOf(call);
         if (open !== -1) openReportCalls.splice(open, 1);
@@ -163,9 +227,15 @@ function buildTimeline(events: readonly RunEvent[]): TimelineView {
       case 'finding': {
         const { finding } = event;
         findings.set(finding.id, finding);
-        const owner = openReportCalls.at(-1);
-        if (owner) owner.findings.push(finding);
-        else currentStep().items.push({ type: 'finding', finding });
+        // P4 events name their call; older recordings fall back to the last open report call.
+        const owner =
+          event.callId !== undefined ? reportingCall(event.callId, events[index + 1]) : openReportCalls.at(-1);
+        if (owner) {
+          owner.findings.push(finding);
+          findingCalls.set(finding.id, owner);
+        } else {
+          currentStep().items.push({ type: 'finding', finding });
+        }
         break;
       }
       case 'verdict':
@@ -185,16 +255,72 @@ function buildTimeline(events: readonly RunEvent[]): TimelineView {
         // An event type this build does not know (newer recording): ignore it.
         break;
     }
+  });
+
+  const stepList = [...steps.values()];
+  const findingAgents = new Map<string, string>();
+  for (const [findingId, call] of findingCalls) {
+    const agent = steps.get(call.stepId)?.agent;
+    if (agent !== undefined) findingAgents.set(findingId, agent);
   }
 
   return {
-    steps: [...steps.values()],
+    steps: stepList,
+    entries: groupLanes(stepList),
     findings: [...findings.values()],
     verdicts,
-    hasOpenCall: [...calls.values()].some((call) => call.result === null),
+    findingAgents,
+    hasOpenCall: [...callsById.values()].some((sameId) => sameId.some((call) => call.result === null)),
     done,
     error,
   };
+}
+
+/** Moves every step with an `agent` into its lane (lanes in first-seen order), placed where the first one started. */
+function groupLanes(steps: readonly StepView[]): TimelineEntry[] {
+  const entries: TimelineEntry[] = [];
+  const lanes = new Map<string, LaneView>();
+  let group: Extract<TimelineEntry, { type: 'lanes' }> | null = null;
+  steps.forEach((step, index) => {
+    if (step.agent === undefined) {
+      entries.push({ type: 'step', step, index });
+      return;
+    }
+    if (group === null) {
+      group = { type: 'lanes', lanes: [] };
+      entries.push(group);
+    }
+    let lane = lanes.get(step.agent);
+    if (!lane) {
+      lane = { agent: step.agent, label: specialistLabel(step.agent), steps: [], findingCount: 0 };
+      lanes.set(step.agent, lane);
+      group.lanes.push(lane);
+    }
+    lane.steps.push(step);
+    lane.findingCount += countStepFindings(step);
+  });
+  return entries;
+}
+
+function countStepFindings(step: StepView): number {
+  let count = 0;
+  for (const item of step.items) {
+    if (item.type === 'call') count += item.findings.length;
+    else if (item.type === 'finding') count += 1;
+  }
+  return count;
+}
+
+/** The roster label of a specialist (`Security`, ...), or the raw id for an agent this build does not know. */
+function specialistLabel(agent: string): string {
+  return specialistById(agent)?.label ?? agent;
+}
+
+function lastWhere<T>(items: readonly T[], predicate: (item: T) => boolean): T | undefined {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    if (predicate(items[index])) return items[index];
+  }
+  return undefined;
 }
 
 export default function RunTimeline({ events, status, label }: RunTimelineProps) {
@@ -205,6 +331,9 @@ export default function RunTimeline({ events, status, label }: RunTimelineProps)
   const running = status === 'running';
   const lastStepIndex = view.steps.length - 1;
   const interrupted = !running && events.length > 0 && view.done === null && view.error === null;
+  // Specialists run in parallel, so while the latest step is an agent step every unfinished lane is working.
+  const specialistsRunning = running && view.steps.at(-1)?.agent !== undefined;
+  const dropped = view.findings.filter((finding) => view.verdicts.get(finding.id)?.decision === 'dropped');
 
   return (
     <section aria-label="Review run" className="space-y-6 animate-in fade-in duration-500">
@@ -224,15 +353,25 @@ export default function RunTimeline({ events, status, label }: RunTimelineProps)
                 <Spinner label="Starting…" />
               </li>
             )}
-            {view.steps.map((step, index) => (
-              <StepRow
-                key={step.stepId}
-                step={step}
-                running={running}
-                active={running && index === lastStepIndex && !view.hasOpenCall}
-                verdicts={view.verdicts}
-              />
-            ))}
+            {view.entries.map((entry) =>
+              entry.type === 'step' ? (
+                <StepRow
+                  key={entry.step.stepId}
+                  step={entry.step}
+                  running={running}
+                  active={running && entry.index === lastStepIndex && !view.hasOpenCall}
+                  verdicts={view.verdicts}
+                />
+              ) : (
+                <SpecialistLanes
+                  key="specialist-lanes"
+                  lanes={entry.lanes}
+                  running={running}
+                  specialistsRunning={specialistsRunning}
+                  verdicts={view.verdicts}
+                />
+              ),
+            )}
             {view.done && <DoneRow done={view.done} />}
             {view.error && (
               <li className="flex items-center gap-2 text-sm font-medium text-red-500">
@@ -265,6 +404,10 @@ export default function RunTimeline({ events, status, label }: RunTimelineProps)
               view.verdicts.get(finding.id)?.decision !== 'dropped' &&
               (FINDING_CATEGORIES as readonly string[]).includes(finding.category),
           )}
+          dropped={dropped}
+          counts={verificationCounts(view.findings.length, dropped, view.verdicts)}
+          verdicts={view.verdicts}
+          findingAgents={view.findingAgents}
         />
       )}
     </section>
@@ -344,6 +487,70 @@ function StepRow({
       )}
     </li>
   );
+}
+
+/** (P4) The specialist reviewers of a multi-agent run: one lane per agent with its steps and a findings count. */
+function SpecialistLanes({
+  lanes,
+  running,
+  specialistsRunning,
+  verdicts,
+}: {
+  lanes: LaneView[];
+  running: boolean;
+  specialistsRunning: boolean;
+  verdicts: Map<string, VerdictEvent>;
+}) {
+  return (
+    <li className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Users aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <h3 className="text-sm font-medium">Specialist reviewers</h3>
+        <span className="text-xs text-muted-foreground">{pluralise(lanes.length, 'specialist')} in parallel</span>
+      </div>
+      <ul aria-label="Specialist reviewers" className="ml-2 space-y-4 border-l border-border pl-4">
+        {lanes.map((lane) => {
+          const lastStep = lane.steps.length - 1;
+          const working = specialistsRunning && !laneHasOpenCall(lane) && !laneFinished(lane);
+          return (
+            <li key={lane.agent} data-agent={lane.agent} className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h4 className="text-sm font-semibold">{lane.label}</h4>
+                <Badge variant="outline" className="text-muted-foreground">
+                  {pluralise(lane.findingCount, 'finding')}
+                </Badge>
+              </div>
+              <ol aria-label={`${lane.label} steps`} className="space-y-4">
+                {lane.steps.map((step, index) => (
+                  <StepRow
+                    key={step.stepId}
+                    step={step}
+                    running={running}
+                    active={working && index === lastStep}
+                    verdicts={verdicts}
+                  />
+                ))}
+              </ol>
+            </li>
+          );
+        })}
+      </ul>
+    </li>
+  );
+}
+
+function laneCalls(lane: LaneView): CallView[] {
+  return lane.steps.flatMap((step) => step.items.filter((item): item is CallView => item.type === 'call'));
+}
+
+function laneHasOpenCall(lane: LaneView): boolean {
+  return laneCalls(lane).some((call) => call.result === null);
+}
+
+/** Whether the lane's loop called `finish` (a loop stopped by a limit keeps "working" until the next phase starts). */
+function laneFinished(lane: LaneView): boolean {
+  const last = laneCalls(lane).at(-1);
+  return last?.name === 'finish' && last.result?.ok === true;
 }
 
 function StepItemRow({
@@ -436,7 +643,7 @@ function FindingInline({ finding, verdict }: { finding: FindingWithId; verdict?:
         {location && <code className="min-w-0 break-all font-mono text-xs">{location}</code>}
         {dropped && (
           <Badge variant="outline" className="text-muted-foreground">
-            dropped
+            {verdict.stage === 'merge' ? 'merged' : 'dropped'}
           </Badge>
         )}
       </div>
@@ -446,27 +653,62 @@ function FindingInline({ finding, verdict }: { finding: FindingWithId; verdict?:
 }
 
 function VerdictRow({ event }: { event: VerdictEvent }) {
-  const kept = event.decision === 'kept';
+  const label = verdictLabel(event);
+  const Icon = event.stage === 'merge' ? GitMerge : ShieldCheck;
   return (
-    <div className="space-y-1">
+    <div className="space-y-1" data-verdict-for={event.findingId}>
       <div className="flex flex-wrap items-center gap-2">
-        <ShieldCheck aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        <Icon aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         <span className="text-xs">
-          Verifier {kept ? 'kept' : 'dropped'} finding <code className="font-mono">{event.findingId}</code>
+          Finding <code className="font-mono">{event.findingId}</code>
         </span>
-        <Badge
-          variant="outline"
-          className={
-            kept
-              ? 'bg-green-500/10 text-green-500 border-green-500/20'
-              : 'bg-red-500/10 text-red-500 border-red-500/20'
-          }
-        >
-          {kept ? 'kept' : 'dropped'}
-        </Badge>
+        <VerdictBadge label={label} />
       </div>
       {event.reason && <p className="break-words text-xs text-muted-foreground">{event.reason}</p>}
     </div>
+  );
+}
+
+type VerdictTone = 'verified' | 'unverified' | 'merged' | 'dropped';
+
+interface VerdictLabel {
+  text: string;
+  tone: VerdictTone;
+}
+
+const VERDICT_TONE_CLASSES: Record<VerdictTone, string> = {
+  verified: 'bg-green-500/10 text-green-500 border-green-500/20',
+  unverified: 'bg-amber-500/10 text-amber-500 border-amber-500/20',
+  merged: 'bg-blue-500/10 text-blue-500 border-blue-500/20',
+  dropped: 'bg-red-500/10 text-red-500 border-red-500/20',
+};
+
+/** Same text as `NOT_VERIFIED_PREFIX` in `core/agent/verifier.ts` (server-only): a finding kept without a check. */
+const NOT_VERIFIED_PREFIX = 'Not verified: ';
+
+/** The kept finding a merge reason names (`Duplicate of f1 (...)`, `core/agent/merge.ts`), or null. */
+const MERGE_TARGET = /^Duplicate of ([A-Za-z0-9_-]{1,40})(?![A-Za-z0-9_-])/;
+
+/**
+ * The badge text of a verdict: "Merged into fN" (merge stage), "Verified" / "Dropped by verifier" (verify stage, the
+ * default), or "Not verified" for a finding the verifier kept without judging it (fail-open, P4-plan-06).
+ */
+function verdictLabel(event: VerdictEvent): VerdictLabel {
+  if (event.stage === 'merge') {
+    if (event.decision === 'kept') return { text: 'Kept', tone: 'verified' };
+    const target = MERGE_TARGET.exec(event.reason)?.[1];
+    return { text: target ? `Merged into ${target}` : 'Merged as a duplicate', tone: 'merged' };
+  }
+  if (event.decision === 'dropped') return { text: 'Dropped by verifier', tone: 'dropped' };
+  if (event.reason.startsWith(NOT_VERIFIED_PREFIX)) return { text: 'Not verified', tone: 'unverified' };
+  return { text: 'Verified', tone: 'verified' };
+}
+
+function VerdictBadge({ label, title }: { label: VerdictLabel; title?: string }) {
+  return (
+    <Badge variant="outline" data-verdict={label.tone} className={VERDICT_TONE_CLASSES[label.tone]} title={title}>
+      {label.text}
+    </Badge>
   );
 }
 
@@ -510,7 +752,45 @@ function DoneRow({ done }: { done: DoneEvent }) {
   );
 }
 
-function DoneSummary({ done, findings }: { done: DoneEvent; findings: FindingWithId[] }) {
+const MULTI_AGENT_TITLE =
+  'Specialist reviewers ran in parallel; duplicate findings were merged and a verifier re-checked the rest.';
+
+/** (P4) What happened to the reported findings of a run; `reported = merged + dropped + kept`. */
+interface VerificationCounts {
+  reported: number;
+  /** Dropped at the merge step as duplicates of another finding. */
+  merged: number;
+  /** Dropped by the verifier. */
+  dropped: number;
+  kept: number;
+}
+
+function verificationCounts(
+  reported: number,
+  dropped: readonly FindingWithId[],
+  verdicts: Map<string, VerdictEvent>,
+): VerificationCounts {
+  const merged = dropped.filter((finding) => verdicts.get(finding.id)?.stage === 'merge').length;
+  return { reported, merged, dropped: dropped.length - merged, kept: reported - dropped.length };
+}
+
+function DoneSummary({
+  done,
+  findings,
+  dropped,
+  counts,
+  verdicts,
+  findingAgents,
+}: {
+  done: DoneEvent;
+  /** Kept findings with a known category: the final cards. */
+  findings: FindingWithId[];
+  /** Findings with a `dropped` verdict (merge or verifier), in first-seen order. */
+  dropped: FindingWithId[];
+  counts: VerificationCounts;
+  verdicts: Map<string, VerdictEvent>;
+  findingAgents: Map<string, string>;
+}) {
   const stopNote = stopReasonNote(done.stopReason);
   const groups = groupFindingsByCategory(findings);
   const categories = FINDING_CATEGORIES.filter((category) => groups[category].length > 0);
@@ -548,6 +828,28 @@ function DoneSummary({ done, findings }: { done: DoneEvent; findings: FindingWit
             <Stat term="Tokens" value={formatUsage(done.usage)} />
             {done.steps !== undefined && <Stat term="Steps" value={numberFormat.format(done.steps)} />}
           </dl>
+          {done.mode === 'multi-agent' && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              <Badge
+                variant="outline"
+                className="bg-blue-500/10 text-blue-500 border-blue-500/20"
+                title={MULTI_AGENT_TITLE}
+              >
+                Multi-agent
+              </Badge>
+              <dl className="flex flex-wrap gap-x-4 gap-y-1">
+                <Stat term="Reported" value={numberFormat.format(counts.reported)} />
+                <Stat term="Merged" value={numberFormat.format(counts.merged)} />
+                <Stat term="Dropped" value={numberFormat.format(counts.dropped)} />
+                <Stat term="Kept" value={numberFormat.format(counts.kept)} />
+              </dl>
+            </div>
+          )}
+          {done.sandbox === 'off' && (
+            <p className="text-xs text-muted-foreground">
+              Sandbox proofs did not run: no sandbox was available for this run.
+            </p>
+          )}
           {stopNote && <p className="text-sm text-amber-500">{stopNote}</p>}
         </div>
       </div>
@@ -560,10 +862,83 @@ function DoneSummary({ done, findings }: { done: DoneEvent; findings: FindingWit
               title={CATEGORY_CONFIG[category].title}
               icon={CATEGORY_CONFIG[category].icon}
               items={groups[category]}
+              itemBadges={(item) => (
+                <FindingCardBadges agent={findingAgents.get(item.id)} verdict={verdicts.get(item.id)} />
+              )}
             />
           ))}
         </div>
       )}
+
+      {dropped.length > 0 && (
+        <details className="rounded-lg border border-border bg-card p-4 text-sm">
+          <summary className="cursor-pointer font-medium">
+            Dropped findings ({numberFormat.format(dropped.length)})
+          </summary>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Merged duplicates and findings the verifier dropped. They are left out of the results above.
+          </p>
+          <ul aria-label="Dropped findings" className="mt-3 space-y-3">
+            {dropped.map((finding) => (
+              <li key={finding.id}>
+                <DroppedFindingRow
+                  finding={finding}
+                  verdict={verdicts.get(finding.id)}
+                  agent={findingAgents.get(finding.id)}
+                />
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+/** (P4) Extra badges of a final finding card: the reporting specialist and the verdict; none in single-agent runs. */
+function FindingCardBadges({ agent, verdict }: { agent?: string; verdict?: VerdictEvent }) {
+  if (agent === undefined && verdict === undefined) return null;
+  return (
+    <>
+      {agent !== undefined && <SpecialistBadge agent={agent} />}
+      {verdict !== undefined && <VerdictBadge label={verdictLabel(verdict)} title={verdict.reason || undefined} />}
+    </>
+  );
+}
+
+function SpecialistBadge({ agent }: { agent: string }) {
+  return (
+    <Badge variant="outline" className="text-xs text-muted-foreground" data-specialist={agent}>
+      Reported by {specialistLabel(agent)}
+    </Badge>
+  );
+}
+
+function DroppedFindingRow({
+  finding,
+  verdict,
+  agent,
+}: {
+  finding: FindingWithId;
+  verdict?: VerdictEvent;
+  agent?: string;
+}) {
+  const location = finding.file !== null ? formatLocation(finding.file, finding.line, finding.endLine) : null;
+  const category = CATEGORY_CONFIG[finding.category]?.label ?? String(finding.category);
+  return (
+    <div data-dropped-finding-id={finding.id} className="space-y-1 rounded-md border border-border bg-muted/30 p-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <code className="font-mono text-xs text-muted-foreground">{finding.id}</code>
+        <Badge variant="outline" className={getSeverityColor(finding.severity)}>
+          {finding.severity}
+        </Badge>
+        <Badge variant="outline">{category}</Badge>
+        {location && <code className="min-w-0 break-all font-mono text-xs">{location}</code>}
+        {verdict && <VerdictBadge label={verdictLabel(verdict)} />}
+        {agent !== undefined && <SpecialistBadge agent={agent} />}
+      </div>
+      <p className="break-words text-sm">{finding.issue}</p>
+      {verdict?.reason && <p className="break-words text-xs text-muted-foreground">{verdict.reason}</p>}
     </div>
   );
 }

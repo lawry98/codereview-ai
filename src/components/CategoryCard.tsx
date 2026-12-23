@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Copy, Check } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -15,6 +15,8 @@ interface CategoryCardProps {
   icon: string;
   items: AnalysisFinding[];
   defaultOpen?: boolean;
+  /** Extra badges after an item's location badges (e.g. the run timeline's specialist and verdict); none by default. */
+  itemBadges?: (item: AnalysisFinding) => ReactNode;
 }
 
 export default function CategoryCard({
@@ -22,6 +24,7 @@ export default function CategoryCard({
   icon,
   items,
   defaultOpen = true,
+  itemBadges,
 }: CategoryCardProps) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -119,6 +122,7 @@ export default function CategoryCard({
                         {formatLines(item.line, item.endLine)}
                       </Badge>
                     )}
+                    {itemBadges?.(item)}
                   </div>
                   <Button
                     variant="ghost"

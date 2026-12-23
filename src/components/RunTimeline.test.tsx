@@ -389,3 +389,384 @@ describe('RunTimeline', () => {
     expect(screen.getByText('Starting…')).toBeInTheDocument();
   });
 });
+
+/* ---------------------------------------------------------------------------------------------------------------- */
+/* P4: multi-agent runs                                                                                              */
+/* ---------------------------------------------------------------------------------------------------------------- */
+
+const EVAL_SEC = finding({
+  id: 'f2',
+  category: 'security',
+  severity: 'critical',
+  file: 'src/lib/run.ts',
+  line: 3,
+  issue: 'eval() on user input allows code execution',
+});
+/** The same problem restated by the correctness specialist: merged into f2. */
+const EVAL_DUP = finding({
+  id: 'f1',
+  category: 'security',
+  severity: 'critical',
+  file: 'src/lib/run.ts',
+  line: 3,
+  issue: 'eval() runs request data',
+});
+const LOOSE_EQ = finding({
+  id: 'f3',
+  category: 'best_practice',
+  severity: 'info',
+  file: 'src/lib/run.ts',
+  line: 8,
+  issue: 'Loose equality between a string and a number',
+});
+const JSON_CLONE = finding({
+  id: 'f4',
+  category: 'performance',
+  severity: 'warning',
+  file: 'src/lib/state.ts',
+  line: 20,
+  issue: 'JSON round trip used to clone state on every render',
+});
+const TODO_NOTE = finding({
+  id: 'f5',
+  category: 'refactoring',
+  severity: 'info',
+  file: 'src/lib/state.ts',
+  line: 2,
+  issue: 'Leftover TODO describes unfinished work',
+});
+
+function reportCall(stepId: string, callId: string, reported: FindingWithId): RunEventInput {
+  return { type: 'tool_call', stepId, callId, name: 'report_finding', input: { ...reported, id: undefined } };
+}
+
+function reportResult(stepId: string, callId: string, reported: FindingWithId): RunEventInput {
+  return {
+    type: 'tool_result',
+    stepId,
+    callId,
+    name: 'report_finding',
+    ok: true,
+    summary: `Recorded ${reported.id}: ${reported.severity} ${reported.category} at ${reported.file}:${reported.line}`,
+  };
+}
+
+function finishCalls(stepId: string, callId: string): RunEventInput[] {
+  return [
+    { type: 'tool_call', stepId, callId, name: 'finish', input: { summary: 'Done.', overallScore: 5 } },
+    { type: 'tool_result', stepId, callId, name: 'finish', ok: true, summary: 'Finished with score 5/10' },
+  ];
+}
+
+const MERGE_REASON = 'Duplicate of f2 (same file, overlapping lines, compatible category).';
+
+/**
+ * Four specialists interleaved on one emitter, as `runMultiAgentReview` emits them. Every loop reuses the Mock's call
+ * ids (`mock_<turn>_<n>`), so only `finding.callId` plus the step of the result that follows tells the calls apart; the
+ * old "last open report call" rule would hand f1 to the maintainability lane. Lanes start in a non-roster order.
+ */
+const SPECIALIST_EVENTS: RunEventInput[] = [
+  { type: 'step_started', stepId: 'source', label: 'Fetching acme/shop#7', kind: 'tool' },
+  { type: 'step_started', stepId: 'correctness/step-1', label: 'Step 1', kind: 'review', agent: 'correctness' },
+  { type: 'step_started', stepId: 'security/step-1', label: 'Step 1', kind: 'review', agent: 'security' },
+  { type: 'step_started', stepId: 'performance/step-1', label: 'Step 1', kind: 'review', agent: 'performance' },
+  { type: 'step_started', stepId: 'maintainability/step-1', label: 'Step 1', kind: 'review', agent: 'maintainability' },
+  reportCall('security/step-1', 'mock_1_1', EVAL_SEC),
+  reportCall('correctness/step-1', 'mock_1_1', EVAL_DUP),
+  {
+    type: 'tool_call',
+    stepId: 'performance/step-1',
+    callId: 'mock_1_1',
+    name: 'read_file',
+    input: { path: 'src/lib/state.ts', startLine: null, endLine: null },
+  },
+  reportCall('maintainability/step-1', 'mock_1_1', LOOSE_EQ),
+  { type: 'finding', finding: EVAL_DUP, callId: 'mock_1_1' },
+  reportResult('correctness/step-1', 'mock_1_1', EVAL_DUP),
+  { type: 'finding', finding: EVAL_SEC, callId: 'mock_1_1' },
+  reportResult('security/step-1', 'mock_1_1', EVAL_SEC),
+  {
+    type: 'tool_result',
+    stepId: 'performance/step-1',
+    callId: 'mock_1_1',
+    name: 'read_file',
+    ok: true,
+    summary: 'Read src/lib/state.ts lines 1-40 of 40',
+  },
+  { type: 'finding', finding: LOOSE_EQ, callId: 'mock_1_1' },
+  reportResult('maintainability/step-1', 'mock_1_1', LOOSE_EQ),
+  { type: 'step_started', stepId: 'performance/step-2', label: 'Step 2', kind: 'review', agent: 'performance' },
+  { type: 'step_started', stepId: 'maintainability/step-2', label: 'Step 2', kind: 'review', agent: 'maintainability' },
+  reportCall('performance/step-2', 'mock_2_1', JSON_CLONE),
+  reportCall('maintainability/step-2', 'mock_2_1', TODO_NOTE),
+  { type: 'finding', finding: TODO_NOTE, callId: 'mock_2_1' },
+  reportResult('maintainability/step-2', 'mock_2_1', TODO_NOTE),
+  { type: 'finding', finding: JSON_CLONE, callId: 'mock_2_1' },
+  reportResult('performance/step-2', 'mock_2_1', JSON_CLONE),
+  { type: 'step_started', stepId: 'correctness/step-2', label: 'Step 2', kind: 'review', agent: 'correctness' },
+  ...finishCalls('correctness/step-2', 'mock_2_1'),
+  { type: 'step_started', stepId: 'security/step-2', label: 'Step 2', kind: 'review', agent: 'security' },
+  ...finishCalls('security/step-2', 'mock_2_1'),
+  { type: 'step_started', stepId: 'performance/step-3', label: 'Step 3', kind: 'review', agent: 'performance' },
+  ...finishCalls('performance/step-3', 'mock_3_1'),
+  { type: 'step_started', stepId: 'maintainability/step-3', label: 'Step 3', kind: 'review', agent: 'maintainability' },
+  ...finishCalls('maintainability/step-3', 'mock_3_1'),
+];
+
+const VERIFY_EVENTS: RunEventInput[] = [
+  { type: 'step_started', stepId: 'merge', label: 'Merging duplicate findings', kind: 'other' },
+  { type: 'verdict', findingId: 'f1', decision: 'dropped', reason: MERGE_REASON, stage: 'merge' },
+  { type: 'step_started', stepId: 'verify', label: 'Verifying 4 findings', kind: 'verify' },
+  { type: 'verdict', findingId: 'f2', decision: 'kept', reason: 'Simulated check: input reaches eval unchanged.' },
+  { type: 'verdict', findingId: 'f3', decision: 'dropped', reason: 'The comparison is intentional.', stage: 'verify' },
+  { type: 'verdict', findingId: 'f4', decision: 'kept', reason: "Not verified: the run's time limit was reached." },
+];
+
+function multiDone(overrides: Partial<Extract<RunEventInput, { type: 'done' }>> = {}): RunEventInput {
+  return done({
+    provider: 'mock',
+    model: 'mock-reviewer',
+    simulated: true,
+    summary:
+      'Simulated multi-agent review: 4 specialists reported 5 findings; 1 merged as duplicates; ' +
+      'the verifier kept 3 and dropped 1.',
+    findingCount: 3,
+    overallScore: 5,
+    steps: 13,
+    mode: 'multi-agent',
+    sandbox: 'off',
+    ...overrides,
+  });
+}
+
+function lanesList(): HTMLElement {
+  return within(stepsList()).getByRole('list', { name: 'Specialist reviewers' });
+}
+
+function lane(agent: string): HTMLElement {
+  const element = lanesList().querySelector<HTMLElement>(`:scope > li[data-agent="${agent}"]`);
+  if (!element) throw new Error(`No lane for ${agent}`);
+  return element;
+}
+
+function droppedList(): HTMLElement {
+  return screen.getByRole('list', { name: 'Dropped findings', hidden: true });
+}
+
+describe('RunTimeline (multi-agent)', () => {
+  it('groups specialist steps into lanes, attaches findings by callId and labels verdicts', () => {
+    render(<RunTimeline events={run([...SPECIALIST_EVENTS, ...VERIFY_EVENTS, multiDone()])} status="done" />);
+
+    // Top level: the source step, the specialist group where the first agent step started, merge, verify, done.
+    const topLevel = [...stepsList().children].map((row) => row.textContent ?? '');
+    expect(topLevel).toHaveLength(5);
+    expect(topLevel[0]).toContain('Fetching acme/shop#7');
+    expect(topLevel[1]).toContain('Specialist reviewers');
+    expect(topLevel[2]).toContain('Merging duplicate findings');
+    expect(topLevel[3]).toContain('Verifying 4 findings');
+    expect(topLevel[4]).toBe('Review finished: score 5/10, 3 findings');
+    expect(within(stepsList()).getByText('4 specialists in parallel')).toBeInTheDocument();
+
+    // Four lanes in first-seen order, titled with the roster labels, each with its own steps and a findings count.
+    const lanes = [...lanesList().querySelectorAll<HTMLElement>(':scope > li')];
+    expect(lanes.map((row) => row.dataset.agent)).toEqual([
+      'correctness',
+      'security',
+      'performance',
+      'maintainability',
+    ]);
+    expect(lanes.map((row) => within(row).getByRole('heading').textContent)).toEqual([
+      'Correctness',
+      'Security',
+      'Performance',
+      'Maintainability',
+    ]);
+    expect(within(lane('correctness')).getByText('1 finding')).toBeInTheDocument();
+    expect(within(lane('security')).getByText('1 finding')).toBeInTheDocument();
+    expect(within(lane('performance')).getByText('1 finding')).toBeInTheDocument();
+    expect(within(lane('maintainability')).getByText('2 findings')).toBeInTheDocument();
+    expect(within(lane('performance')).getByRole('list', { name: 'Performance steps' }).children).toHaveLength(3);
+    expect(within(lane('performance')).getByText('Read src/lib/state.ts lines 1-40 of 40')).toBeInTheDocument();
+    expect(within(lane('security')).getAllByText('Finished with score 5/10')).toHaveLength(1);
+
+    // Each finding sits under its own lane's report_finding call, although every lane reused the same call ids.
+    const owner = (id: string) =>
+      stepsList().querySelector(`[data-finding-id="${id}"]`)?.closest<HTMLElement>('li[data-agent]')?.dataset.agent;
+    expect(owner('f1')).toBe('correctness');
+    expect(owner('f2')).toBe('security');
+    expect(owner('f3')).toBe('maintainability');
+    expect(owner('f4')).toBe('performance');
+    expect(owner('f5')).toBe('maintainability');
+    const recorded = within(lane('correctness')).getByText(/^Recorded f1:/).closest('li') as HTMLElement;
+    expect(recorded.querySelector('[data-finding-id="f1"]')).not.toBeNull();
+
+    // Verdict rows: merge, verified, dropped by the verifier, kept without a check.
+    const verdict = (id: string) => stepsList().querySelector<HTMLElement>(`[data-verdict-for="${id}"]`) as HTMLElement;
+    expect(within(verdict('f1')).getByText('Merged into f2')).toBeInTheDocument();
+    expect(within(verdict('f1')).getByText(MERGE_REASON)).toBeInTheDocument();
+    expect(within(verdict('f2')).getByText('Verified')).toHaveClass('text-green-500');
+    expect(within(verdict('f2')).getByText('Simulated check: input reaches eval unchanged.')).toBeInTheDocument();
+    expect(within(verdict('f3')).getByText('Dropped by verifier')).toHaveClass('text-red-500');
+    expect(within(verdict('f3')).getByText('The comparison is intentional.')).toBeInTheDocument();
+    expect(within(verdict('f4')).getByText('Not verified')).toHaveClass('text-amber-500');
+    // The inline findings say how they left the result.
+    const inline = (id: string) => stepsList().querySelector<HTMLElement>(`[data-finding-id="${id}"]`) as HTMLElement;
+    expect(within(inline('f1')).getByText('merged')).toBeInTheDocument();
+    expect(within(inline('f3')).getByText('dropped')).toBeInTheDocument();
+  });
+
+  it('shows the mode badge with counts, the sandbox note, specialist and verdict badges and the dropped list', () => {
+    render(<RunTimeline events={run([...SPECIALIST_EVENTS, ...VERIFY_EVENTS, multiDone()])} status="done" />);
+
+    // Still labelled Simulated (Mock run), plus the multi-agent badge and counts taken from the events.
+    expect(screen.getByText('Simulated')).toHaveClass('text-amber-500');
+    expect(screen.getByText('Multi-agent')).toBeInTheDocument();
+    expect(screen.getByText('Reported:').nextElementSibling).toHaveTextContent('5');
+    expect(screen.getByText('Merged:').nextElementSibling).toHaveTextContent('1');
+    expect(screen.getByText('Dropped:').nextElementSibling).toHaveTextContent('1');
+    expect(screen.getByText('Kept:').nextElementSibling).toHaveTextContent('3');
+    expect(screen.getByText('Sandbox proofs did not run: no sandbox was available for this run.')).toHaveClass(
+      'text-muted-foreground',
+    );
+
+    // Final cards: kept findings only, each with its reporting specialist and verdict.
+    const security = card('Security');
+    expect(within(security).getByText(EVAL_SEC.issue)).toBeInTheDocument();
+    expect(within(security).queryByText(EVAL_DUP.issue)).not.toBeInTheDocument();
+    expect(within(security).getByText('Reported by Security')).toBeInTheDocument();
+    expect(within(security).getByText('Verified')).toHaveAttribute(
+      'title',
+      'Simulated check: input reaches eval unchanged.',
+    );
+    expect(within(card('Performance')).getByText('Reported by Performance')).toBeInTheDocument();
+    expect(within(card('Performance')).getByText('Not verified')).toBeInTheDocument();
+    // A finding without a verdict keeps its card and specialist, with no verdict badge.
+    const refactoring = card('Refactoring');
+    expect(within(refactoring).getByText(TODO_NOTE.issue)).toBeInTheDocument();
+    expect(within(refactoring).getByText('Reported by Maintainability')).toBeInTheDocument();
+    expect(refactoring.querySelector('[data-verdict]')).toBeNull();
+    expect(screen.queryByText('Best Practices', { selector: CARD_TITLE })).not.toBeInTheDocument();
+
+    // Dropped findings: collapsed, each with its verdict, reason and specialist.
+    const summary = screen.getByText('Dropped findings (2)');
+    const details = summary.closest('details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    const list = droppedList();
+    expect(details.contains(list)).toBe(true);
+    const merged = list.querySelector('[data-dropped-finding-id="f1"]') as HTMLElement;
+    expect(within(merged).getByText(EVAL_DUP.issue)).toBeInTheDocument();
+    expect(within(merged).getByText('Merged into f2')).toBeInTheDocument();
+    expect(within(merged).getByText(MERGE_REASON)).toBeInTheDocument();
+    expect(within(merged).getByText('Reported by Correctness')).toBeInTheDocument();
+    const rejected = list.querySelector('[data-dropped-finding-id="f3"]') as HTMLElement;
+    expect(within(rejected).getByText('Dropped by verifier')).toBeInTheDocument();
+    expect(within(rejected).getByText('The comparison is intentional.')).toBeInTheDocument();
+    expect(within(rejected).getByText('Reported by Maintainability')).toBeInTheDocument();
+    expect(list.children).toHaveLength(2);
+  });
+
+  it('shows a working spinner on every unfinished lane while the specialists run', () => {
+    // Cut after f4 is recorded: correctness and security have not finished, maintainability's last call is done.
+    const startOf = (stepId: string) =>
+      SPECIALIST_EVENTS.findIndex((event) => event.type === 'step_started' && event.stepId === stepId);
+    render(<RunTimeline events={run(SPECIALIST_EVENTS.slice(0, startOf('correctness/step-2')))} status="running" />);
+
+    for (const agent of ['correctness', 'security', 'performance', 'maintainability']) {
+      expect(within(lane(agent)).getByText('Working…')).toBeInTheDocument();
+    }
+    expect(screen.queryByText('Multi-agent')).not.toBeInTheDocument();
+
+    // A lane that called finish stops spinning; the others keep going.
+    render(<RunTimeline events={run(SPECIALIST_EVENTS.slice(0, startOf('performance/step-3')))} status="running" />, {
+      container: document.body.appendChild(document.createElement('div')),
+    });
+    const second = screen.getAllByRole('list', { name: 'Specialist reviewers' })[1];
+    const laneIn = (agent: string) => second.querySelector(`:scope > li[data-agent="${agent}"]`) as HTMLElement;
+    expect(within(laneIn('correctness')).queryByText('Working…')).not.toBeInTheDocument();
+    expect(within(laneIn('security')).queryByText('Working…')).not.toBeInTheDocument();
+    expect(within(laneIn('performance')).getByText('Working…')).toBeInTheDocument();
+  });
+
+  it('renders a single-agent run with callIds exactly like the same run without them', () => {
+    const withIds = PR_STEPS.map((input, index) => {
+      if (input.type !== 'finding') return input;
+      const call = PR_STEPS.slice(0, index).findLast((event) => event.type === 'tool_call');
+      return call?.type === 'tool_call' ? { ...input, callId: call.callId } : input;
+    });
+    expect(withIds.filter((input) => input.type === 'finding' && input.callId)).toHaveLength(2);
+
+    const before = render(<RunTimeline events={run([...PR_STEPS, done()])} status="done" />);
+    const html = before.container.innerHTML;
+    before.unmount();
+    const after = render(<RunTimeline events={run([...withIds, done()])} status="done" />);
+    expect(after.container.innerHTML).toBe(html);
+    expect(screen.queryByRole('list', { name: 'Specialist reviewers' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Multi-agent')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Sandbox proofs did not run/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Dropped findings/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Reported by/)).not.toBeInTheDocument();
+  });
+
+  it('attaches findings without callId by order (older recordings) and with callId to the named call', () => {
+    const A = finding({ id: 'f1', issue: 'Old-style finding without a call id' });
+    const B = finding({ id: 'f2', issue: 'New-style finding naming the first call' });
+    const events = run([
+      PR_STEPS[1],
+      reportCall('step-1', 'c1', B),
+      reportCall('step-1', 'c2', A),
+      // No callId: the last open report call (c2), as before P4.
+      { type: 'finding', finding: A },
+      // With callId: the call it names (c1), although c2 is the last open one.
+      { type: 'finding', finding: B, callId: 'c1' },
+      reportResult('step-1', 'c1', B),
+      reportResult('step-1', 'c2', A),
+    ]);
+    render(<RunTimeline events={events} status="idle" />);
+
+    const recordedRow = (id: string) => callRow(`Recorded ${id}: warning bug at src/app/page.tsx:12`);
+    expect(recordedRow('f2').querySelector('[data-finding-id="f2"]')).not.toBeNull();
+    expect(recordedRow('f1').querySelector('[data-finding-id="f1"]')).not.toBeNull();
+  });
+
+  it('degrades on unknown agents, unknown findings, unknown call ids and hostile strings', () => {
+    const hostile = finding({ id: 'f1', issue: '<img src=x onerror="alert(1)"> in a lane', file: '<b>x</b>.ts' });
+    const stray = finding({ id: 'f2', issue: 'Finding whose call id names no call' });
+    const events = run([
+      { type: 'step_started', stepId: 'custom/step-1', label: 'Step 1', kind: 'review', agent: 'custom-agent' },
+      reportCall('custom/step-1', 'k1', hostile),
+      { type: 'finding', finding: hostile, callId: 'k1' },
+      reportResult('custom/step-1', 'k1', hostile),
+      { type: 'finding', finding: stray, callId: 'nowhere' },
+      { type: 'step_started', stepId: 'merge', label: 'Merging duplicate findings', kind: 'other' },
+      { type: 'verdict', findingId: 'f2', decision: 'dropped', reason: 'Duplicate of <b>f1</b>', stage: 'merge' },
+      { type: 'verdict', findingId: 'f99', decision: 'dropped', reason: '<script>alert(1)</script>' },
+      multiDone({ findingCount: 1, summary: '<script>alert(2)</script>', sandbox: undefined }),
+    ]);
+    const { container } = render(<RunTimeline events={events} status="done" />);
+
+    expect(container.querySelector('img, script, b')).toBeNull();
+    // Unknown agent id: its own lane, titled with the raw id.
+    expect(within(lane('custom-agent')).getByRole('heading', { name: 'custom-agent' })).toBeInTheDocument();
+    expect(within(lane('custom-agent')).getByText('2 findings')).toBeInTheDocument();
+    expect(within(lane('custom-agent')).getAllByText('<img src=x onerror="alert(1)"> in a lane')).toHaveLength(1);
+    expect(within(card('Bugs')).getByText('Reported by custom-agent')).toBeInTheDocument();
+    // A call id that names no call: shown in the step, with no specialist.
+    expect(within(lane('custom-agent')).getByText(stray.issue)).toBeInTheDocument();
+    // A merge reason that names no finding id, and a verdict for a finding the run never reported.
+    expect(screen.getAllByText('Merged as a duplicate').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('Duplicate of <b>f1</b>', { selector: '[data-verdict-for] p' })).toBeInTheDocument();
+    const unknown = stepsList().querySelector<HTMLElement>('[data-verdict-for="f99"]') as HTMLElement;
+    expect(within(unknown).getByText('Dropped by verifier')).toBeInTheDocument();
+    expect(screen.getByText('<script>alert(1)</script>')).toBeInTheDocument();
+    expect(screen.getByText('<script>alert(2)</script>')).toBeInTheDocument();
+    // Counts follow the reported findings only; the unknown f99 is neither counted nor listed.
+    expect(screen.getByText('Reported:').nextElementSibling).toHaveTextContent('2');
+    expect(screen.getByText('Merged:').nextElementSibling).toHaveTextContent('1');
+    expect(screen.getByText('Dropped:').nextElementSibling).toHaveTextContent('0');
+    expect(screen.getByText('Kept:').nextElementSibling).toHaveTextContent('1');
+    expect(screen.getByText('Dropped findings (1)')).toBeInTheDocument();
+    expect(droppedList().querySelector('[data-dropped-finding-id="f99"]')).toBeNull();
+    // No `done.sandbox`: no sandbox note.
+    expect(screen.queryByText(/Sandbox proofs did not run/)).not.toBeInTheDocument();
+  });
+});
