@@ -128,6 +128,8 @@ P5-T08 | done | 1 | 5ceb80c | app orchestrator + barrel (+double-post test); T09
 P5-T11 | done | 1 | 5bb6d60 | /api/mcp (+MCP-accurate credits text)
 P5-T12 | done | 1 | aa85428 | MCP stdio (+keepConsoleRouted); T14 check-bins stdio recipe in handoff
 P5-BV4 | done | 1 | 7220ee1 | credits text, header-strip test, console routing
-P5-T09 | implemented | 1 | - | awaiting BV5; webhook route + app.yml + health fields
-P5-T14 | implemented | 1 | - | awaiting BV5; tsup 9, bins ~568KB; build = next build && build:bins (tsup + check-bins)
-P5-BV5 | in-progress | 0 | - | verify T09+T14
+P5-T09 | done | 1 | 6fb164b | webhook route + app.yml + health fields
+P5-T14 | done | 1 | 0582393 | tsup bins + check-bins in build
+P5-BV5 | done | 1 | a71d5f9 | no fixes
+P5-T15 | done | 1 | f8edcaf | docs GITHUB_APP/MCP/CLI + P5-F01..F09
+P5-gate | in-progress | 0 | - | round 1
