@@ -64,7 +64,11 @@ P3-T03 | done | 1 | 0bb438b | results schemas; T14 truncate issue after redactio
 P3-T05 | done | 1 | 4129ed8 | case loader + createExampleSource
 P3-T06 | done | 1 | a69c2ee | budget guard; T13: wrap once per suite, budget_exceeded → skip rest complete:false
 P3-BV2 | done | 1 | 777868b | SuiteSummary swap
-P3-T04 | implemented | 1 | - | awaiting BV3; T13: aggregateResults(cases,{costUsd:spentUsd()}); error=...scoreCase([],key); skipped=empty lists, counts 0
-P3-T07 | implemented | 1 | - | awaiting BV3; 6 TS cases; webhook test literal secret kept (T07 dec 5)
-P3-T08 | implemented | 1 | - | awaiting BV3; 5 JS cases
-P3-BV3 | in-progress | 0 | - | verify T04+T07+T08
+P3-T04 | done | 1 | c5b2c78 | matching + scoring
+P3-T07 | done | 1 | 357f821 | 6 TS cases
+P3-T08 | done | 1 | f844c73 | 5 JS cases
+P3-BV3 | done | 1 | 81c1b6f | fixed ESM type:module + 2 explanations
+P3-T09 | implemented | 1 | - | awaiting BV4; 6 py cases
+P3-T10 | implemented | 1 | - | awaiting BV4; 5 go cases
+P3-T11 | implemented | 1 | - | awaiting BV4; 6 java/cs cases; C# never compiled (no dotnet)
+P3-BV4 | in-progress | 0 | - | verify T09+T10+T11
