@@ -68,7 +68,10 @@ P3-T04 | done | 1 | c5b2c78 | matching + scoring
 P3-T07 | done | 1 | 357f821 | 6 TS cases
 P3-T08 | done | 1 | f844c73 | 5 JS cases
 P3-BV3 | done | 1 | 81c1b6f | fixed ESM type:module + 2 explanations
-P3-T09 | implemented | 1 | - | awaiting BV4; 6 py cases
-P3-T10 | implemented | 1 | - | awaiting BV4; 5 go cases
-P3-T11 | implemented | 1 | - | awaiting BV4; 6 java/cs cases; C# never compiled (no dotnet)
-P3-BV4 | in-progress | 0 | - | verify T09+T10+T11
+P3-T09 | done | 1 | 9a72733 | 6 py cases
+P3-T10 | done | 1 | 1896d83 | 5 go cases (+neutral zones flag-refresh)
+P3-T11 | done | 1 | 57ecf27 | 6 java/cs cases; C# uncompiled (no dotnet)
+P3-BV4 | done | 1 | f5bcda5 | suite 34 cases/36 bugs
+P3-T12 | implemented | 1 | - | awaiting BV5; suite 40/12/41/10; kotlin read-only
+P3-T13 | implemented | 1 | - | awaiting BV5; T15: exit 2 from stoppedReason!==null (subset always complete:false)
+P3-BV5 | in-progress | 0 | - | verify T12+T13
