@@ -21,14 +21,14 @@ P1-plan | done | 1 | a743e74 | 14 tasks; fixtures from lawry98/codereview-ai PR 
 P1-T01 | done | 1 | cad792b | deps octokit+tsx, SourceError, done.stopReason
 P1-T02 | done | 1 | ee78f6c | source/agent types + path guard
 P1-T03 | done | 1 | d85de4e | github url+client
-P1-T04 | in-progress | 0 | - |
+P1-T04 | done | 1 | 8762229 | github source + real fixtures
 P1-T05 | done | 1 | ae88686 | memory source, cache, search
 P1-T06 | done | 1 | dcba76e | untrusted fencing + agent prompt
-P1-T07 | in-progress | 0 | - |
-P1-T08 | todo | 0 | - |
-P1-T09 | todo | 0 | - |
+P1-T07 | done | 1 | 957f15f | agent findings + tools
+P1-T08 | in-progress | 0 | - |
+P1-T09 | in-progress | 0 | - |
 P1-T10 | todo | 0 | - |
 P1-T11 | todo | 0 | - |
-P1-T12 | in-progress | 0 | - |
+P1-T12 | done | 1 | c80ec7a | RunTimeline component
 P1-T13 | todo | 0 | - |
 P1-T14 | todo | 0 | - |
