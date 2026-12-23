@@ -106,6 +106,8 @@ P4-T13 | done | 1 | 82279b4 | /api/review mode + sandbox; health; BYOK multi-age
 P4-T18 | done | 1 | 3431773 | multi-agent Mock recordings + gallery mode
 P4-T17 | done | 1 | 47177f6 | --mode CLI + side-by-side /evals
 P4-BV6 | done | 1 | b9707ef | BYOK test; P4-BV6-02 truncation-before-redaction
-P4-T19 | implemented | 1 | - | awaiting BV7; home switch + gallery badge
-P4-FIX-01 | implemented | 1 | - | awaiting BV7; cut-prefix redaction + recap after redaction
-P4-BV7 | in-progress | 0 | - | verify T19+FIX-01
+P4-T19 | done | 1 | c7e3f3e | home switch + gallery badge
+P4-FIX-01 | done | 1 | da65fa8 | cut-prefix redaction + recap after redaction
+P4-BV7 | done | 1 | 93abf28 | barrel consts; model field recap leftover (P4-BV7-03)
+P4-T20 | done | 1 | 7dfead6 | docs + P4-F01..F05
+P4-gate | in-progress | 0 | - | round 1
