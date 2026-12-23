@@ -35,3 +35,23 @@ P1-T14 | done | 1 | 703e9ce | docs + P1-F01/F02
 P1-gate | partial | 1 | c00fb78 | round 1: added P1-FIX-01; net guard in vitest.setup
 P1-FIX-01 | done | 1 | daa6579 | per-run maxFileReads budget
 P1-gate2 | done | 1 | daa6579 | green, pushed
+P2-plan | done | 1 | f7e9cdc | 19 tasks
+P2-T01 | in-progress | 0 | - |
+P2-T02 | todo | 0 | - |
+P2-T03 | todo | 0 | - |
+P2-T04 | todo | 0 | - |
+P2-T05 | todo | 0 | - |
+P2-T06 | todo | 0 | - |
+P2-T07 | todo | 0 | - |
+P2-T08 | todo | 0 | - |
+P2-T09 | todo | 0 | - |
+P2-T10 | todo | 0 | - |
+P2-T11 | todo | 0 | - |
+P2-T12 | todo | 0 | - |
+P2-T13 | todo | 0 | - |
+P2-T14 | todo | 0 | - |
+P2-T15 | todo | 0 | - |
+P2-T16 | todo | 0 | - |
+P2-T17 | todo | 0 | - |
+P2-T18 | todo | 0 | - |
+P2-T19 | todo | 0 | - |

@@ -1,5 +1,5 @@
 /**
- * Review targets and the `CodeSource` contract every source (GitHub, memory; later demo and local) implements.
+ * Review targets and the `CodeSource` contract every source (GitHub, memory, demo; later local) implements.
  *
  * Zod schemas and types only: this module is SDK-free so client components may import it directly
  * (`@/core/source/types`). The agent tools, search and the web UI depend only on these shapes, never on a
@@ -77,26 +77,50 @@ export const GitHubRepoTargetSchema = z.object({
   ref: z.string().refine(isValidGitRef, { error: "Invalid git ref" }).nullable(),
 });
 
+/** Demo example slug: lowercase alphanumeric words joined by single hyphens (no leading/trailing hyphen). */
+export const DEMO_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** Longest demo example slug accepted. */
+export const MAX_DEMO_SLUG_LENGTH = 64;
+
+/** A bundled demo example (`demo/examples/<slug>/`), reviewed exactly like a pull request. */
+export const DemoTargetSchema = z.object({
+  kind: z.literal("demo"),
+  slug: z
+    .string()
+    .max(MAX_DEMO_SLUG_LENGTH, { error: `Demo slug must be at most ${MAX_DEMO_SLUG_LENGTH} characters` })
+    .regex(DEMO_SLUG_PATTERN, { error: "Invalid demo slug" }),
+});
+
+/** A GitHub pull request or repository: what `parseGitHubUrl` returns and what `createGitHubSource` serves. */
+export const GitHubTargetSchema = z.discriminatedUnion("kind", [GitHubPrTargetSchema, GitHubRepoTargetSchema]);
+
 /**
- * What to review. Built from untrusted input by `parseGitHubUrl` (src/core/github/url.ts) and validated again by
- * this schema wherever a target crosses a trust boundary. Later phases add kinds: (P2) `demo { slug }`,
- * (P5) `local { root }`.
+ * What to review. GitHub targets are built from untrusted input by `parseGitHubUrl` (src/core/github/url.ts), demo
+ * targets from a `{ demo: slug }` request body; this schema validates them again wherever a target crosses a trust
+ * boundary. A later phase adds (P5) `local { root }`.
  */
-export const ReviewTargetSchema = z.discriminatedUnion("kind", [GitHubPrTargetSchema, GitHubRepoTargetSchema]);
+export const ReviewTargetSchema = z.discriminatedUnion("kind", [
+  GitHubPrTargetSchema,
+  GitHubRepoTargetSchema,
+  DemoTargetSchema,
+]);
 
 export type GitHubPrTarget = z.infer<typeof GitHubPrTargetSchema>;
 export type GitHubRepoTarget = z.infer<typeof GitHubRepoTargetSchema>;
+export type GitHubTarget = z.infer<typeof GitHubTargetSchema>;
+export type DemoTarget = z.infer<typeof DemoTargetSchema>;
 export type ReviewTarget = z.infer<typeof ReviewTargetSchema>;
 export type ReviewTargetKind = ReviewTarget["kind"];
 
-/** Kinds of `CodeSource`. Later phases add (P2) `demo` and (P5) `local`. */
-export const SOURCE_KINDS = ["github_pr", "github_repo", "memory"] as const;
+/** Kinds of `CodeSource`. A later phase adds (P5) `local`. */
+export const SOURCE_KINDS = ["github_pr", "github_repo", "memory", "demo"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 
 /** Metadata about what is being reviewed. `title` and `description` are untrusted (PR author's text). */
 export interface SourceInfo {
   kind: SourceKind;
-  /** Short human-readable label, e.g. `owner/repo#12`, `owner/repo` or `owner/repo@ref`. */
+  /** Short human-readable label, e.g. `owner/repo#12`, `owner/repo`, `owner/repo@ref` or `demo/<slug>`. */
   label: string;
   /** PR title; null for repository and memory sources without one. Untrusted. */
   title: string | null;

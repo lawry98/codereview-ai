@@ -26,7 +26,7 @@ import type {
   FileContent,
   GitHubPrTarget,
   GitHubRepoTarget,
-  ReviewTarget,
+  GitHubTarget,
   SourceCallOptions,
   SourceFile,
   SourceInfo,
@@ -234,7 +234,7 @@ function memoise<T>(load: (signal: AbortSignal | undefined) => Promise<T>): (sig
  * called. Every method rejects with `signal.reason` when the given signal is aborted, and with `SourceError`
  * for every other failure.
  */
-export function createGitHubSource(target: ReviewTarget, options: GitHubSourceOptions): CodeSource {
+export function createGitHubSource(target: GitHubTarget, options: GitHubSourceOptions): CodeSource {
   const { client, maxFileBytes } = options;
   const maxChangedFiles = positiveInt(options.maxChangedFiles, DEFAULT_MAX_CHANGED_FILES);
   const maxTreeEntries = positiveInt(options.maxTreeEntries, DEFAULT_MAX_TREE_ENTRIES);

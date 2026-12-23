@@ -85,20 +85,26 @@ export {
   type AgentSystemPromptOptions,
 } from "./agent/prompt";
 
-// Code sources (P1)
+// Code sources (P1; demo target P2)
 export { createSourceForTarget, type CreateSourceOptions } from "./source/resolve";
 export { createMemorySource, type MemorySourceOptions } from "./source/memory";
 export { cachedSource } from "./source/cache";
 export {
   CHANGED_FILE_STATUSES,
+  DEMO_SLUG_PATTERN,
+  DemoTargetSchema,
+  GitHubTargetSchema,
+  MAX_DEMO_SLUG_LENGTH,
   ReviewTargetSchema,
   SOURCE_KINDS,
   type ChangedFile,
   type ChangedFileStatus,
   type CodeSource,
+  type DemoTarget,
   type FileContent,
   type GitHubPrTarget,
   type GitHubRepoTarget,
+  type GitHubTarget,
   type ReviewTarget,
   type ReviewTargetKind,
   type SourceCallOptions,
@@ -152,10 +158,15 @@ export type {
 // Configuration
 export {
   DEFAULT_ANTHROPIC_MODEL,
+  DEFAULT_DEMO_DAILY_LIMIT,
   DEFAULT_OPENAI_MODEL,
   DEFAULT_RATE_LIMIT_PER_DAY,
+  DEFAULT_SHARE_TTL_DAYS,
   getConfig,
+  MAX_SHARE_TTL_DAYS,
+  MIN_DEMO_SIGNING_SECRET_LENGTH,
   PROVIDER_IDS,
+  secretValues,
   type CoreConfig,
   type Env,
   type StoreConfig,

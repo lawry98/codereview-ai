@@ -15,7 +15,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "fixtures:github": "tsx scripts/record-github-fixtures.ts"
+    "fixtures:github": "tsx scripts/record-github-fixtures.ts",
+    "demo:catalog": "tsx scripts/build-demo-catalog.ts",
+    "record": "tsx scripts/record-demo-runs.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.74.0",
@@ -23,6 +25,7 @@
     "@upstash/redis": "^1.41.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "diff": "^9.0.0",
     "lucide-react": "^0.564.0",
     "next": "16.1.6",
     "next-themes": "^0.4.6",

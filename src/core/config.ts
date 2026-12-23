@@ -16,6 +16,13 @@ export const PROVIDER_IDS = ["anthropic", "openai", "mock"] as const satisfies r
 export const DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5";
 export const DEFAULT_OPENAI_MODEL = "gpt-5";
 export const DEFAULT_RATE_LIMIT_PER_DAY = 3;
+export const DEFAULT_DEMO_DAILY_LIMIT = 30;
+/** Shortest accepted `DEMO_SIGNING_SECRET` (HMAC key for the demo-credit visitor cookie). */
+export const MIN_DEMO_SIGNING_SECRET_LENGTH = 32;
+export const DEFAULT_SHARE_TTL_DAYS = 30;
+export const MAX_SHARE_TTL_DAYS = 365;
+
+const SECONDS_PER_DAY = 86_400;
 
 export type StoreConfig =
   | { kind: Extract<StoreKind, "memory"> }
@@ -27,10 +34,17 @@ export interface CoreConfig {
   anthropic: { apiKey: string | null; model: string };
   openai: { apiKey: string | null; model: string };
   store: StoreConfig;
-  /** Reviews allowed per client per UTC day. */
+  /** Free live runs (demo credits) per visitor per UTC day. */
   rateLimitPerDay: number;
   /** GitHub API access. `token: null` means anonymous requests (public repos only, 60 requests/hour). */
   github: { token: string | null };
+  /**
+   * Demo credits. `signingSecret` is the HMAC key for the visitor cookie (null: callers use an ephemeral
+   * per-process secret); `dailyLimit` caps live runs on the server's key across all visitors per UTC day.
+   */
+  demo: { signingSecret: string | null; dailyLimit: number };
+  /** Share links: how long a stored run stays available, in seconds. */
+  share: { ttlSeconds: number };
 }
 
 /** Environment shape accepted by `getConfig` (`process.env` fits). */
@@ -57,6 +71,9 @@ const EnvSchema = z.object({
   GITHUB_TOKEN: optionalString,
   // Same tolerance as the original limiter: a missing, invalid or non-positive value falls back to the default.
   RATE_LIMIT_PER_DAY: z.coerce.number().int().positive().catch(DEFAULT_RATE_LIMIT_PER_DAY),
+  DEMO_SIGNING_SECRET: optionalString,
+  DEMO_DAILY_LIMIT: z.coerce.number().int().positive().catch(DEFAULT_DEMO_DAILY_LIMIT),
+  SHARE_TTL_DAYS: z.coerce.number().int().min(1).max(MAX_SHARE_TTL_DAYS).catch(DEFAULT_SHARE_TTL_DAYS),
 });
 
 const HttpUrlSchema = z.url({ protocol: /^https?$/ });
@@ -73,6 +90,9 @@ const KEY_VARS: Record<Exclude<ProviderId, "mock">, string> = {
  * `ConfigError`. Unset: `anthropic` if `ANTHROPIC_API_KEY`, else `openai` if `OPENAI_API_KEY`, else `mock`.
  * Store: Upstash only when both `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are set, else memory.
  * GitHub: `GITHUB_TOKEN` (trimmed; blank means unset) authenticates Octokit, else requests are anonymous.
+ * Demo: `DEMO_SIGNING_SECRET` (trimmed; blank means unset; set but shorter than 32 characters throws `ConfigError`),
+ * `DEMO_DAILY_LIMIT` (positive integer, default 30). Share: `SHARE_TTL_DAYS` (integer 1..365, default 30). Invalid
+ * numbers fall back to their defaults, like `RATE_LIMIT_PER_DAY`.
  *
  * Error messages name variables, never their values.
  */
@@ -114,6 +134,11 @@ export function getConfig(env: Env = process.env): CoreConfig {
     store = { kind: "upstash", url: vars.UPSTASH_REDIS_REST_URL, token: vars.UPSTASH_REDIS_REST_TOKEN };
   }
 
+  const signingSecret = vars.DEMO_SIGNING_SECRET ?? null;
+  if (signingSecret !== null && signingSecret.length < MIN_DEMO_SIGNING_SECRET_LENGTH) {
+    throw new ConfigError(`DEMO_SIGNING_SECRET must be at least ${MIN_DEMO_SIGNING_SECRET_LENGTH} characters long.`);
+  }
+
   return {
     provider,
     anthropic,
@@ -121,5 +146,25 @@ export function getConfig(env: Env = process.env): CoreConfig {
     store,
     rateLimitPerDay: vars.RATE_LIMIT_PER_DAY,
     github: { token: vars.GITHUB_TOKEN ?? null },
+    demo: { signingSecret, dailyLimit: vars.DEMO_DAILY_LIMIT },
+    share: { ttlSeconds: vars.SHARE_TTL_DAYS * SECONDS_PER_DAY },
   };
+}
+
+/**
+ * Every secret value in `config` (Anthropic and OpenAI keys, GitHub token, Upstash token, demo signing secret):
+ * non-null and deduplicated. Redaction (`redactSecrets`) uses it so no configured secret can reach a stored run,
+ * a shared run or a stream. Never log or return the result.
+ */
+export function secretValues(
+  config: Pick<CoreConfig, "anthropic" | "openai" | "github" | "store" | "demo">,
+): string[] {
+  const values = [
+    config.anthropic.apiKey,
+    config.openai.apiKey,
+    config.github.token,
+    config.store.kind === "upstash" ? config.store.token : null,
+    config.demo.signingSecret,
+  ];
+  return [...new Set(values.filter((value): value is string => value !== null && value !== ""))];
 }

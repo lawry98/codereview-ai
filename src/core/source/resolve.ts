@@ -1,7 +1,7 @@
 /**
  * Turns a `ReviewTarget` into the `CodeSource` that serves it. The one place a surface's target becomes a source,
- * so the web route, GitHub App, MCP server and CLI never build GitHub clients themselves. Later phases add kinds
- * here: (P2) `demo { slug }`, (P5) `local { root }`.
+ * so the web route, GitHub App, MCP server and CLI never build GitHub clients themselves. Kinds: GitHub PR/repo and
+ * (P2) `demo { slug }`; a later phase adds (P5) `local { root }`.
  *
  * Server-only: it pulls in the GitHub SDK (Octokit). Client components import `./types` instead.
  */
@@ -39,5 +39,8 @@ export function createSourceForTarget(target: ReviewTarget, options: CreateSourc
       const client = createGitHubClient({ token: options.config.github.token, fetch: options.fetch });
       return createGitHubSource(valid, { client, maxFileBytes: options.maxFileBytes });
     }
+    case "demo":
+      // Placeholder until the demo catalog exists (P2-T04 replaces it with `createDemoSource`).
+      throw new InputError("Demo examples are not available yet.");
   }
 }

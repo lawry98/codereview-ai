@@ -1,9 +1,9 @@
 # HANDOFF (orchestrator resume note)
-- Current phase: 2 (Recruiter-proof demo). Planning.
+- Current phase: 2 (Recruiter-proof demo). 19 tasks P2-T01..T19.
 - Phase 2 starting sha: daa6579
 - Last pushed sha: daa6579 (Phases 0-1 complete, gates green)
 - Done: Phase 0, Phase 1 (P1-T01..T14, P1-FIX-01, 2 gate rounds)
-- Next: Phase 2 PLANNER (template A) → tasks
+- Order: T01→T02→T03→T04 (solo) → {T07,T08} → T05 → T06 (solo, catalog regen) → T09 solo → {T10,T12,T13} → T11 solo → {T14,T15,T16} → T18 solo → T17 → T19 → GATE
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
 - Open risks: no AI key → recordings must be mock "simulated"; no VERCEL_TOKEN (P0-F01); docker daemon down (P4); GitHub proxy reaches only lawry98/codereview-ai; Node fetch needs NODE_USE_ENV_PROXY=1 for live GitHub here
@@ -11,3 +11,4 @@
 - Notes for P2: rate limit shared /api/analyze+/api/review (demo credits may want own scope); a caller wrapping a source without budget before runAgentReview disables maxFileReads (first wrapper wins); client code imports SDK-free modules only; vitest.setup blocks unstubbed fetch; stopReason normal = 'finished'
 - Servers: free port; kill next-server child by PID too
 - GATE: npm run lint && npm run typecheck && npm test && npm run build
+- In flight: P2-T01 solo

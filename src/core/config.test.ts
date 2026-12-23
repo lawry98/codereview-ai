@@ -2,9 +2,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_ANTHROPIC_MODEL,
+  DEFAULT_DEMO_DAILY_LIMIT,
   DEFAULT_OPENAI_MODEL,
   DEFAULT_RATE_LIMIT_PER_DAY,
+  DEFAULT_SHARE_TTL_DAYS,
   getConfig,
+  MAX_SHARE_TTL_DAYS,
+  MIN_DEMO_SIGNING_SECRET_LENGTH,
+  secretValues,
   type Env,
 } from "./config";
 import { ConfigError } from "./errors";
@@ -12,6 +17,9 @@ import { ConfigError } from "./errors";
 const ANTHROPIC_KEY = "sk-ant-test-secret";
 const OPENAI_KEY = "sk-openai-test-secret";
 const GITHUB_TOKEN = "ghp_test-secret-token";
+const UPSTASH_TOKEN = "upstash-test-secret-token";
+const SIGNING_SECRET = "demo-signing-secret-".padEnd(MIN_DEMO_SIGNING_SECRET_LENGTH + 4, "x");
+const DAY_SECONDS = 86_400;
 
 /** Calls getConfig expecting a ConfigError and returns it. */
 function configError(env: Env): ConfigError {
@@ -33,6 +41,8 @@ describe("getConfig provider resolution", () => {
       store: { kind: "memory" },
       rateLimitPerDay: DEFAULT_RATE_LIMIT_PER_DAY,
       github: { token: null },
+      demo: { signingSecret: null, dailyLimit: DEFAULT_DEMO_DAILY_LIMIT },
+      share: { ttlSeconds: DEFAULT_SHARE_TTL_DAYS * DAY_SECONDS },
     });
     expect(DEFAULT_ANTHROPIC_MODEL).toBe("claude-opus-5-5");
     expect(DEFAULT_OPENAI_MODEL).toBe("gpt-5");
@@ -155,6 +165,99 @@ describe("getConfig github", () => {
     const config = getConfig({ GITHUB_TOKEN: `  ${GITHUB_TOKEN}\n` });
     expect(config.github).toEqual({ token: GITHUB_TOKEN });
     expect(config.provider).toBe("mock");
+  });
+});
+
+describe("getConfig demo and share", () => {
+  it("has the planned defaults", () => {
+    expect(DEFAULT_DEMO_DAILY_LIMIT).toBe(30);
+    expect(DEFAULT_SHARE_TTL_DAYS).toBe(30);
+    expect(MAX_SHARE_TTL_DAYS).toBe(365);
+    expect(MIN_DEMO_SIGNING_SECRET_LENGTH).toBe(32);
+    const config = getConfig({});
+    expect(config.demo).toEqual({ signingSecret: null, dailyLimit: 30 });
+    expect(config.share).toEqual({ ttlSeconds: 30 * DAY_SECONDS });
+  });
+
+  it("passes a DEMO_SIGNING_SECRET of at least 32 characters through trimmed", () => {
+    expect(getConfig({ DEMO_SIGNING_SECRET: ` ${SIGNING_SECRET}\n` }).demo.signingSecret).toBe(SIGNING_SECRET);
+    const exact = "k".repeat(MIN_DEMO_SIGNING_SECRET_LENGTH);
+    expect(getConfig({ DEMO_SIGNING_SECRET: exact }).demo.signingSecret).toBe(exact);
+  });
+
+  it.each(["", "   ", "\n\t"])("treats a blank DEMO_SIGNING_SECRET (%j) as unset", (value) => {
+    expect(getConfig({ DEMO_SIGNING_SECRET: value }).demo.signingSecret).toBeNull();
+  });
+
+  it("rejects a set DEMO_SIGNING_SECRET under 32 characters, naming the variable but never the value", () => {
+    const short = "short-secret-value-31-characters".slice(0, MIN_DEMO_SIGNING_SECRET_LENGTH - 1);
+    expect(short).toHaveLength(31);
+    const error = configError({ DEMO_SIGNING_SECRET: `  ${short}  ` });
+    expect(error.message).toContain("DEMO_SIGNING_SECRET");
+    expect(error.message).toContain("32");
+    expect(error.message).not.toContain(short);
+    expect(error.message).not.toContain(short.slice(0, 8));
+  });
+
+  it.each<[string | undefined, number]>([
+    [undefined, 30],
+    ["100", 100],
+    [" 5 ", 5],
+    ["1", 1],
+    ["", 30],
+    ["abc", 30],
+    ["0", 30],
+    ["-5", 30],
+    ["2.5", 30],
+  ])("DEMO_DAILY_LIMIT=%j -> %d", (value, expected) => {
+    expect(getConfig({ DEMO_DAILY_LIMIT: value }).demo.dailyLimit).toBe(expected);
+  });
+
+  it.each<[string | undefined, number]>([
+    [undefined, 30],
+    ["1", 1],
+    ["7", 7],
+    [" 90 ", 90],
+    ["365", 365],
+    ["", 30],
+    ["0", 30],
+    ["366", 30],
+    ["-1", 30],
+    ["1.5", 30],
+    ["forever", 30],
+  ])("SHARE_TTL_DAYS=%j -> %d days", (value, days) => {
+    expect(getConfig({ SHARE_TTL_DAYS: value }).share).toEqual({ ttlSeconds: days * DAY_SECONDS });
+  });
+});
+
+describe("secretValues", () => {
+  it("is empty with no secrets configured", () => {
+    expect(secretValues(getConfig({}))).toEqual([]);
+  });
+
+  it("returns every configured secret value and nothing else", () => {
+    const config = getConfig({
+      ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+      OPENAI_API_KEY: OPENAI_KEY,
+      GITHUB_TOKEN,
+      UPSTASH_REDIS_REST_URL: "https://example.upstash.io",
+      UPSTASH_REDIS_REST_TOKEN: UPSTASH_TOKEN,
+      DEMO_SIGNING_SECRET: SIGNING_SECRET,
+      ANTHROPIC_MODEL: "claude-test-model",
+    });
+    expect(secretValues(config).sort()).toEqual(
+      [ANTHROPIC_KEY, OPENAI_KEY, GITHUB_TOKEN, UPSTASH_TOKEN, SIGNING_SECRET].sort(),
+    );
+  });
+
+  it("ignores the Upstash token when the memory store is used", () => {
+    expect(secretValues(getConfig({ UPSTASH_REDIS_REST_TOKEN: UPSTASH_TOKEN }))).toEqual([]);
+  });
+
+  it("deduplicates values shared by several variables", () => {
+    const shared = "shared-secret-value-".padEnd(MIN_DEMO_SIGNING_SECRET_LENGTH, "y");
+    const config = getConfig({ ANTHROPIC_API_KEY: shared, OPENAI_API_KEY: shared, DEMO_SIGNING_SECRET: shared });
+    expect(secretValues(config)).toEqual([shared]);
   });
 });
 

@@ -1,6 +1,6 @@
 /**
- * Turns untrusted user input (a pasted GitHub URL or `owner/repo` shorthand) into a validated `ReviewTarget`, and
- * formats targets back into labels and canonical URLs.
+ * Turns untrusted user input (a pasted GitHub URL or `owner/repo` shorthand) into a validated `GitHubTarget`, and
+ * formats targets back into labels (any `ReviewTarget`) and canonical URLs (GitHub targets).
  *
  * SDK-free (imports only `errors` and `source/types`), so client components may use it for instant validation.
  * Only `github.com` targets are accepted, and nothing here contacts the network: sources later call the fixed
@@ -11,8 +11,9 @@ import {
   GITHUB_OWNER_PATTERN,
   isValidGitHubRepoName,
   isValidGitRef,
+  GitHubTargetSchema,
   MAX_PR_NUMBER,
-  ReviewTargetSchema,
+  type GitHubTarget,
   type ReviewTarget,
 } from "../source/types";
 
@@ -106,15 +107,15 @@ function parseRef(segment: string): string {
   return ref;
 }
 
-/** Final guard: the same schema every trust boundary uses must accept what the hand-written parser built. */
-function checked(target: ReviewTarget): ReviewTarget {
-  const result = ReviewTargetSchema.safeParse(target);
+/** Final guard: the schema every trust boundary uses for GitHub targets must accept what the parser built. */
+function checked(target: GitHubTarget): GitHubTarget {
+  const result = GitHubTargetSchema.safeParse(target);
   if (!result.success) throw invalid("The URL does not point to a repository or pull request.");
   return result.data;
 }
 
 /** `owner/repo` or `owner/repo#123`. */
-function parseShorthand(text: string): ReviewTarget {
+function parseShorthand(text: string): GitHubTarget {
   const match = /^([^/#]+)\/([^/#]+)(?:#(.*))?$/.exec(text);
   if (!match) throw invalid("Use a full GitHub URL, owner/repo or owner/repo#123.");
   const owner = parseOwner(match[1]);
@@ -124,7 +125,7 @@ function parseShorthand(text: string): ReviewTarget {
 }
 
 /** `host[/path][?query][#fragment]`, with the scheme already removed. */
-function parseHostAndPath(rest: string): ReviewTarget {
+function parseHostAndPath(rest: string): GitHubTarget {
   const match = /^([^/?#]*)([^?#]*)/.exec(rest);
   const authority = match?.[1] ?? "";
   if (authority.includes("@")) throw invalid("URLs with a user name or password are not supported.");
@@ -157,7 +158,7 @@ function parseHostAndPath(rest: string): ReviewTarget {
 }
 
 /**
- * Parses a GitHub pull request or repository reference into a `ReviewTarget`.
+ * Parses a GitHub pull request or repository reference into a `GitHubTarget` (checked with `GitHubTargetSchema`).
  *
  * Accepts `https://github.com/o/r[.git][/]`, `/tree/<ref>` (one path segment, percent-decoded),
  * `/pull/<n>[/files|/commits]`, `http://`, scheme-less (`github.com/...`) and `www.` forms, and the shorthands
@@ -167,7 +168,7 @@ function parseHostAndPath(rest: string): ReviewTarget {
  * hosts or schemes, ports, credentials, invalid owner/repo names, `.`/`..`, reserved GitHub pages, PR numbers
  * outside 1..2147483647, whitespace or control characters, and inputs over `MAX_GITHUB_URL_LENGTH` characters.
  */
-export function parseGitHubUrl(input: unknown): ReviewTarget {
+export function parseGitHubUrl(input: unknown): GitHubTarget {
   if (typeof input !== "string") throw invalid("Enter a URL.");
   const text = input.trim();
   if (text === "") throw invalid("Enter a URL.");
@@ -186,9 +187,11 @@ export function parseGitHubUrl(input: unknown): ReviewTarget {
   return parseShorthand(text);
 }
 
-/** Short label for a target: `o/r#12` (pull request), `o/r` (default branch) or `o/r@ref`. */
+/** Short label for a target: `o/r#12` (pull request), `o/r` (default branch), `o/r@ref` or `demo/<slug>`. */
 export function formatTargetLabel(target: ReviewTarget): string {
   switch (target.kind) {
+    case "demo":
+      return `demo/${target.slug}`;
     case "github_pr":
       return `${target.owner}/${target.repo}#${target.number}`;
     case "github_repo":
@@ -196,8 +199,8 @@ export function formatTargetLabel(target: ReviewTarget): string {
   }
 }
 
-/** Canonical `https://github.com/...` URL of a target (each ref segment percent-encoded). */
-export function targetUrl(target: ReviewTarget): string {
+/** Canonical `https://github.com/...` URL of a GitHub target (each ref segment percent-encoded). */
+export function targetUrl(target: GitHubTarget): string {
   const base = `https://github.com/${target.owner}/${target.repo}`;
   switch (target.kind) {
     case "github_pr":

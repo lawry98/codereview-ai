@@ -95,6 +95,33 @@ describe("core public API", () => {
     expect(core.UNTRUSTED_CODE_TAG).toBe("untrusted_code");
   });
 
+  it("exposes the P2 shared contracts (demo target, demo/share config, secretValues)", () => {
+    expect(core.SOURCE_KINDS).toContain("demo");
+    expect(core.DEMO_SLUG_PATTERN.test("ts-sql-injection")).toBe(true);
+    expect(core.DEMO_SLUG_PATTERN.test("../x")).toBe(false);
+    expect(core.MAX_DEMO_SLUG_LENGTH).toBe(64);
+
+    const demo: core.DemoTarget = { kind: "demo", slug: "ts-sql-injection" };
+    expect(core.DemoTargetSchema.parse(demo)).toEqual(demo);
+    expect(core.ReviewTargetSchema.parse(demo)).toEqual(demo);
+    expect(core.GitHubTargetSchema.safeParse(demo).success).toBe(false);
+    expect(core.formatTargetLabel(demo)).toBe("demo/ts-sql-injection");
+
+    const github: core.GitHubTarget = core.parseGitHubUrl("octo/hello");
+    expect(core.GitHubTargetSchema.parse(github)).toEqual({ kind: "github_repo", owner: "octo", repo: "hello", ref: null });
+
+    expect(core.DEFAULT_DEMO_DAILY_LIMIT).toBe(30);
+    expect(core.DEFAULT_SHARE_TTL_DAYS).toBe(30);
+    expect(core.MAX_SHARE_TTL_DAYS).toBe(365);
+    expect(core.MIN_DEMO_SIGNING_SECRET_LENGTH).toBe(32);
+    const config = core.getConfig({});
+    expect(config.demo).toEqual({ signingSecret: null, dailyLimit: 30 });
+    expect(config.share.ttlSeconds).toBe(30 * 86_400);
+    expect(core.secretValues(config)).toEqual([]);
+    const secret = "s".repeat(core.MIN_DEMO_SIGNING_SECRET_LENGTH);
+    expect(core.secretValues(core.getConfig({ DEMO_SIGNING_SECRET: secret }))).toEqual([secret]);
+  });
+
   it("reviews a GitHub PR with zero secrets through the barrel (recorded fixture)", async () => {
     const provider = core.createProvider({ config: core.getConfig({}) });
     const events: core.RunEvent[] = [];

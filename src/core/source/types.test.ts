@@ -5,13 +5,19 @@ import { describe, expect, it } from "vitest";
 
 import {
   CHANGED_FILE_STATUSES,
+  DEMO_SLUG_PATTERN,
+  DemoTargetSchema,
+  GitHubTargetSchema,
   isValidGitHubRepoName,
   isValidGitRef,
+  MAX_DEMO_SLUG_LENGTH,
   MAX_PR_NUMBER,
   ReviewTargetSchema,
   SOURCE_KINDS,
   type ChangedFile,
   type CodeSource,
+  type DemoTarget,
+  type GitHubTarget,
   type ReviewTarget,
   type SourceInfo,
 } from "./types";
@@ -31,6 +37,7 @@ describe("ReviewTargetSchema", () => {
     ["a 39-character owner", { kind: "github_repo", owner: `a${"b".repeat(38)}`, repo: "r", ref: null }],
     ["a repo name with dots, dashes and underscores", { kind: "github_repo", owner: "o-1", repo: "a.b_c-d", ref: null }],
     ["a repo name starting with a dot", { kind: "github_repo", owner: "o", repo: ".github", ref: null }],
+    ["a demo example", { kind: "demo", slug: "ts-sql-injection" }],
   ])("accepts %s", (_name, target) => {
     expect(ReviewTargetSchema.parse(target)).toEqual(target);
   });
@@ -65,8 +72,60 @@ describe("ReviewTargetSchema", () => {
     ["an empty ref", { kind: "github_repo", owner: "o", repo: "r", ref: "" }],
     ["a ref with '..'", { kind: "github_repo", owner: "o", repo: "r", ref: "a..b" }],
     ["a ref with a space", { kind: "github_repo", owner: "o", repo: "r", ref: "my branch" }],
+    ["a demo without a slug", { kind: "demo" }],
+    ["a demo with an invalid slug", { kind: "demo", slug: "../x" }],
+    ["a local target (not yet supported)", { kind: "local", root: "/" }],
   ])("rejects %s", (_name, value) => {
     expect(ReviewTargetSchema.safeParse(value).success).toBe(false);
+  });
+});
+
+describe("DemoTargetSchema", () => {
+  it.each(["a", "ts-sql-injection", "go-path-traversal", "abc123", "1-2-3", "x".repeat(MAX_DEMO_SLUG_LENGTH)])(
+    "accepts slug %j",
+    (slug) => {
+      const target: DemoTarget = { kind: "demo", slug };
+      expect(DemoTargetSchema.parse(target)).toEqual(target);
+      expect(DEMO_SLUG_PATTERN.test(slug)).toBe(true);
+    },
+  );
+
+  it.each<[string, unknown]>([
+    ["uppercase letters", "TS-sql"],
+    ["a double hyphen", "ts--sql"],
+    ["a leading hyphen", "-ts"],
+    ["a trailing hyphen", "ts-"],
+    [`${MAX_DEMO_SLUG_LENGTH + 1} characters`, "x".repeat(MAX_DEMO_SLUG_LENGTH + 1)],
+    ["a path traversal", "../x"],
+    ["a slash", "a/b"],
+    ["an underscore", "a_b"],
+    ["a dot", "a.b"],
+    ["a space", "a b"],
+    ["a trailing newline", "abc\n"],
+    ["an empty string", ""],
+    ["a number", 12],
+  ])("rejects a slug with %s", (_name, slug) => {
+    expect(DemoTargetSchema.safeParse({ kind: "demo", slug }).success).toBe(false);
+    expect(ReviewTargetSchema.safeParse({ kind: "demo", slug }).success).toBe(false);
+  });
+
+  it("strips unknown keys", () => {
+    expect(DemoTargetSchema.parse({ kind: "demo", slug: "a-b", answerKey: "x" })).toEqual({ kind: "demo", slug: "a-b" });
+  });
+});
+
+describe("GitHubTargetSchema", () => {
+  it("accepts PR and repository targets", () => {
+    const targets: GitHubTarget[] = [
+      { kind: "github_pr", owner: "o", repo: "r", number: 1 },
+      { kind: "github_repo", owner: "o", repo: "r", ref: null },
+    ];
+    for (const target of targets) expect(GitHubTargetSchema.parse(target)).toEqual(target);
+  });
+
+  it("rejects demo targets and invalid GitHub targets", () => {
+    expect(GitHubTargetSchema.safeParse({ kind: "demo", slug: "a" }).success).toBe(false);
+    expect(GitHubTargetSchema.safeParse({ kind: "github_pr", owner: "o", repo: "..", number: 1 }).success).toBe(false);
   });
 });
 
@@ -119,7 +178,7 @@ describe("isValidGitRef", () => {
 
 describe("source contract constants", () => {
   it("lists the source kinds and changed-file statuses", () => {
-    expect(SOURCE_KINDS).toEqual(["github_pr", "github_repo", "memory"]);
+    expect(SOURCE_KINDS).toEqual(["github_pr", "github_repo", "memory", "demo"]);
     expect(CHANGED_FILE_STATUSES).toEqual(["added", "modified", "removed", "renamed", "other"]);
   });
 

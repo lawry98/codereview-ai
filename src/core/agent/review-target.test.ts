@@ -335,4 +335,10 @@ describe("createSourceForTarget", () => {
       expect(() => createSourceForTarget(target, { config: NO_TOKEN, maxFileBytes: 1_000 })).toThrow(InputError);
     }
   });
+
+  it("rejects demo targets until the demo catalog exists (placeholder)", () => {
+    expect(() =>
+      createSourceForTarget({ kind: "demo", slug: "ts-sql-injection" }, { config: NO_TOKEN, maxFileBytes: 1_000 }),
+    ).toThrow(new InputError("Demo examples are not available yet."));
+  });
 });

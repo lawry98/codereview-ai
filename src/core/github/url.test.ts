@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { InputError, toErrorInfo } from "../errors";
-import { MAX_PR_NUMBER, ReviewTargetSchema, type ReviewTarget } from "../source/types";
+import {
+  GitHubTargetSchema,
+  MAX_PR_NUMBER,
+  ReviewTargetSchema,
+  type DemoTarget,
+  type GitHubTarget,
+} from "../source/types";
 import {
   formatTargetLabel,
   GITHUB_URL_ERROR_MESSAGE,
@@ -11,8 +17,8 @@ import {
   targetUrl,
 } from "./url";
 
-const pr = (owner: string, repo: string, number: number): ReviewTarget => ({ kind: "github_pr", owner, repo, number });
-const repo = (owner: string, name: string, ref: string | null = null): ReviewTarget => ({
+const pr = (owner: string, repo: string, number: number): GitHubTarget => ({ kind: "github_pr", owner, repo, number });
+const repo = (owner: string, name: string, ref: string | null = null): GitHubTarget => ({
   kind: "github_repo",
   owner,
   repo: name,
@@ -30,7 +36,7 @@ function rejection(input: unknown): InputError {
 }
 
 describe("parseGitHubUrl: accepted forms", () => {
-  it.each<[string, ReviewTarget]>([
+  it.each<[string, GitHubTarget]>([
     ["https://github.com/octo/hello/pull/1", pr("octo", "hello", 1)],
     ["https://github.com/octo/hello/pull/1/files", pr("octo", "hello", 1)],
     ["https://github.com/octo/hello/pull/42/commits", pr("octo", "hello", 42)],
@@ -64,6 +70,7 @@ describe("parseGitHubUrl: accepted forms", () => {
     const target = parseGitHubUrl(input);
     expect(target).toEqual(expected);
     expect(ReviewTargetSchema.parse(target)).toEqual(expected);
+    expect(GitHubTargetSchema.parse(target)).toEqual(expected);
   });
 });
 
@@ -172,7 +179,7 @@ describe("parseGitHubUrl: rejected input", () => {
 });
 
 describe("formatTargetLabel and targetUrl", () => {
-  it.each<[ReviewTarget, string, string]>([
+  it.each<[GitHubTarget, string, string]>([
     [pr("o", "r", 12), "o/r#12", "https://github.com/o/r/pull/12"],
     [repo("o", "r"), "o/r", "https://github.com/o/r"],
     [repo("o", "r", "main"), "o/r@main", "https://github.com/o/r/tree/main"],
@@ -187,5 +194,10 @@ describe("formatTargetLabel and targetUrl", () => {
     for (const target of [pr("octo", "hello", 99), repo("octo", "hello"), repo("octo", "hello", "v1.2.3")]) {
       expect(parseGitHubUrl(targetUrl(target))).toEqual(target);
     }
+  });
+
+  it("labels a demo target demo/<slug>", () => {
+    const demo: DemoTarget = { kind: "demo", slug: "ts-sql-injection" };
+    expect(formatTargetLabel(demo)).toBe("demo/ts-sql-injection");
   });
 });

@@ -25,7 +25,7 @@ import { createRecordingFetch, type GitHubFixture } from "../src/core/github/fix
 import { createGitHubSource } from "../src/core/github/source";
 import { MOCK_AGENT_MAX_READS } from "../src/core/llm/mock-agent";
 import { languageFromPath } from "../src/core/source/paths";
-import type { CodeSource, ReviewTarget } from "../src/core/source/types";
+import type { CodeSource, GitHubTarget } from "../src/core/source/types";
 
 const OWNER = "lawry98";
 const REPO = "codereview-ai";
@@ -38,7 +38,7 @@ const OUTPUT_DIR = resolve(process.cwd(), "src/core/github/__fixtures__");
 
 async function record(
   token: string,
-  target: ReviewTarget,
+  target: GitHubTarget,
   description: string,
   run: (source: CodeSource) => Promise<void>,
 ): Promise<GitHubFixture> {
@@ -54,7 +54,7 @@ async function record(
 }
 
 async function recordPullRequest(token: string): Promise<GitHubFixture> {
-  const target: ReviewTarget = { kind: "github_pr", owner: OWNER, repo: REPO, number: PR_NUMBER };
+  const target: GitHubTarget = { kind: "github_pr", owner: OWNER, repo: REPO, number: PR_NUMBER };
   return record(
     token,
     target,
@@ -77,7 +77,7 @@ async function recordPullRequest(token: string): Promise<GitHubFixture> {
 }
 
 async function recordRepository(token: string): Promise<GitHubFixture> {
-  const target: ReviewTarget = { kind: "github_repo", owner: OWNER, repo: REPO, ref: PINNED_SHA };
+  const target: GitHubTarget = { kind: "github_repo", owner: OWNER, repo: REPO, ref: PINNED_SHA };
   return record(
     token,
     target,
@@ -99,7 +99,7 @@ async function recordRepository(token: string): Promise<GitHubFixture> {
 }
 
 async function recordNotFound(token: string): Promise<GitHubFixture> {
-  const target: ReviewTarget = { kind: "github_pr", owner: OWNER, repo: REPO, number: MISSING_PR_NUMBER };
+  const target: GitHubTarget = { kind: "github_pr", owner: OWNER, repo: REPO, number: MISSING_PR_NUMBER };
   return record(
     token,
     target,
