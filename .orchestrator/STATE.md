@@ -60,7 +60,11 @@ P3-plan | done | 1 | 3549e2e | 17 tasks, 13 decisions
 P3-T01 | done | 1 | 648e510 | rules + neutral zones
 P3-T02 | done | 1 | 8ee6817 | price table
 P3-BV1 | done | 1 | 20aaab9 | no fixes
-P3-T03 | implemented | 1 | - | awaiting BV2; T14 truncate issue after redaction; T04 truncate by JS length
-P3-T05 | implemented | 1 | - | awaiting BV2; SuiteSummary local iface → swap to schema type (T05-01)
-P3-T06 | implemented | 1 | - | awaiting BV2; T13: wrap once per suite, budget_exceeded → skip rest complete:false
-P3-BV2 | in-progress | 0 | - | verify T03+T05+T06
+P3-T03 | done | 1 | 0bb438b | results schemas; T14 truncate issue after redaction; T04 truncate by JS length
+P3-T05 | done | 1 | 4129ed8 | case loader + createExampleSource
+P3-T06 | done | 1 | a69c2ee | budget guard; T13: wrap once per suite, budget_exceeded → skip rest complete:false
+P3-BV2 | done | 1 | 777868b | SuiteSummary swap
+P3-T04 | implemented | 1 | - | awaiting BV3; T13: aggregateResults(cases,{costUsd:spentUsd()}); error=...scoreCase([],key); skipped=empty lists, counts 0
+P3-T07 | implemented | 1 | - | awaiting BV3; 6 TS cases; webhook test literal secret kept (T07 dec 5)
+P3-T08 | implemented | 1 | - | awaiting BV3; 5 JS cases
+P3-BV3 | in-progress | 0 | - | verify T04+T07+T08

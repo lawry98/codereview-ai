@@ -2,10 +2,10 @@
 - Current phase: 3 (Evals). 17 tasks P3-T01..T17 (plan 3549e2e).
 - Phase 3 starting sha: 5448871
 - Last pushed sha: 5448871 (Phases 0-2 complete, gates green, 1423 tests)
-- Done: Phases 0, 1, 2; P3-T01 648e510, P3-T02 8ee6817 (bk 20aaab9)
+- Done: Phases 0-2; P3-T01 648e510, T02 8ee6817, T03 0bb438b, T05 4129ed8, T06 a69c2ee (bk 777868b)
 - Order: {T01,T02} → {T03,T05,T06} → {T04,T07..T12 parallel, max 3 at once} → T13 → T14 → {T15,T16} → T17 → GATE
 - Mock eval output → gitignored evals/local/; only --live full-suite → evals/results/; /evals shows "No results yet"
-- In flight: P3-T03 + P3-T05 + P3-T06 (parallel batch 2)
+- In flight: P3-T04 + P3-T07 + P3-T08 (batch 3); next B4 {T09,T10,T11}, B5 {T12,T13}
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
 - Open risks: no AI key → recordings mock "simulated"; no VERCEL_TOKEN (P0-F01); docker daemon down (P4); GitHub proxy only lawry98/codereview-ai; live GitHub from node needs NODE_USE_ENV_PROXY=1
