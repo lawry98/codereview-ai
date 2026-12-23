@@ -35,7 +35,16 @@ export interface SseResponseOptions {
   signal?: AbortSignal;
   /** Interval between `: ping` comments; `0` disables them. Defaults to `DEFAULT_SSE_HEARTBEAT_MS`. */
   heartbeatMs?: number;
+  /**
+   * Extra response headers (e.g. a share id, credit counts, `Set-Cookie`). The stream's own `Content-Type`,
+   * `Cache-Control` and `X-Accel-Buffering` always win, and framing headers that would break a stream
+   * (`Content-Length`, `Transfer-Encoding`, `Connection`) are dropped.
+   */
+  headers?: HeadersInit;
 }
+
+/** Caller headers that describe or terminate the connection: the runtime frames the stream itself. */
+const DROPPED_STREAM_HEADERS = ['content-length', 'transfer-encoding', 'connection'] as const;
 
 /** Serialises one event as an SSE frame. JSON never contains a raw line break, so `data` is always one line. */
 export function encodeSseEvent(event: RunEvent): string {
@@ -48,7 +57,14 @@ export function encodeSseEvent(event: RunEvent): string {
  * every `heartbeatMs` until the stream closes.
  */
 export function sseResponse(run: SseRun, options: SseResponseOptions = {}): Response {
-  const { signal, heartbeatMs = DEFAULT_SSE_HEARTBEAT_MS } = options;
+  const { signal, heartbeatMs = DEFAULT_SSE_HEARTBEAT_MS, headers: extraHeaders } = options;
+  // Built first: invalid caller headers throw here, before the run starts.
+  const headers = new Headers(extraHeaders);
+  for (const name of DROPPED_STREAM_HEADERS) headers.delete(name);
+  headers.set('Content-Type', SSE_CONTENT_TYPE);
+  headers.set('Cache-Control', 'no-cache, no-transform');
+  // Stops nginx-style reverse proxies from buffering the stream.
+  headers.set('X-Accel-Buffering', 'no');
   const encoder = new TextEncoder();
   const runAbort = new AbortController();
   let closed = false;
@@ -114,15 +130,7 @@ export function sseResponse(run: SseRun, options: SseResponseOptions = {}): Resp
     },
   });
 
-  return new Response(stream, {
-    status: 200,
-    headers: {
-      'Content-Type': SSE_CONTENT_TYPE,
-      'Cache-Control': 'no-cache, no-transform',
-      // Stops nginx-style reverse proxies from buffering the stream.
-      'X-Accel-Buffering': 'no',
-    },
-  });
+  return new Response(stream, { status: 200, headers });
 }
 
 /** A stream that does not follow the run event SSE format (malformed frame, invalid event, oversized frame). */

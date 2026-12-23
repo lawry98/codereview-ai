@@ -2,8 +2,8 @@
 - Current phase: 2 (Recruiter-proof demo). 19 tasks P2-T01..T19.
 - Phase 2 starting sha: daa6579
 - Last pushed sha: daa6579 (Phases 0-1 complete)
-- Done: P2-T01..T05, T07, T08 (last commit 0d5ffbf)
-- In flight: P2-T06 solo (3 examples)
+- Done: P2-T01..T08 (last commit f53307a)
+- In flight: P2-T09 solo
 - Order: T05 → T06 (solo, catalog regen) → T09 solo → {T10,T12,T13} → T11 solo → {T14,T15,T16} → T18 solo → T17 → T19 → GATE
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
@@ -14,3 +14,4 @@
 - demo/ excluded from tsc + eslint (example code imports express/pg etc.)
 - Servers: free port; kill next-server child by PID too. vitest.setup blocks unstubbed fetch
 - GATE: npm run lint && npm run typecheck && npm test && npm run build
+- P3: injection comment in js-jwt-decode auth.js:4-9 → security finding there counts neutral, not FP (P2-T06-01)

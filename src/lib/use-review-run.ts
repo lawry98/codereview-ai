@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { isTerminalEvent, type RunEvent } from '@/core/events';
+import { REVIEW_ENDPOINT } from '@/lib/run-protocol';
 import { readRunEventStream, SseProtocolError } from '@/lib/sse';
 
 /**
@@ -14,7 +15,7 @@ import { readRunEventStream, SseProtocolError } from '@/lib/sse';
  * server ends with an `error` event instead, which the timeline renders; `error` stays `null` then.
  */
 
-export const REVIEW_ENDPOINT = '/api/review';
+export { REVIEW_ENDPOINT };
 
 /** Same states as `RunTimeline`'s `status`. `cancel()` returns a running run to `idle`, keeping its events. */
 export type ReviewRunStatus = 'idle' | 'running' | 'done' | 'error';

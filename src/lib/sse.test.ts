@@ -254,6 +254,48 @@ describe('sseResponse', () => {
     expect(await readText(response)).toBe(events.map(encodeSseEvent).join(''));
   });
 
+  it('merges caller headers, keeping its own stream headers and dropping framing headers', async () => {
+    const events = sampleEvents();
+    const cookie = 'cr_vid=abc.def; Path=/; HttpOnly; SameSite=Lax';
+    const response = sseResponse(
+      async (send) => {
+        for (const event of events) send(event);
+      },
+      {
+        heartbeatMs: 0,
+        headers: [
+          ['X-Share-Id', 'share-id-123'],
+          ['x-demo-credits-remaining', '2'],
+          ['Set-Cookie', cookie],
+          ['Content-Type', 'application/json'],
+          ['cache-control', 'public, max-age=3600'],
+          ['X-Accel-Buffering', 'yes'],
+          ['Content-Length', '12'],
+          ['Connection', 'close'],
+          ['Transfer-Encoding', 'gzip'],
+        ],
+      }
+    );
+
+    expect(response.headers.get('x-share-id')).toBe('share-id-123');
+    expect(response.headers.get('x-demo-credits-remaining')).toBe('2');
+    expect(response.headers.getSetCookie()).toEqual([cookie]);
+    expect(response.headers.get('content-type')).toBe(SSE_CONTENT_TYPE);
+    expect(response.headers.get('cache-control')).toBe('no-cache, no-transform');
+    expect(response.headers.get('x-accel-buffering')).toBe('no');
+    expect(response.headers.get('content-length')).toBeNull();
+    expect(response.headers.get('connection')).toBeNull();
+    expect(response.headers.get('transfer-encoding')).toBeNull();
+    expect(await readText(response)).toBe(events.map(encodeSseEvent).join(''));
+  });
+
+  it('throws on invalid caller headers before the run starts', async () => {
+    const run = vi.fn(async () => undefined);
+    expect(() => sseResponse(run, { headers: { 'bad header': 'x' } })).toThrow(TypeError);
+    await Promise.resolve();
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it('sends heartbeat comments while run is pending and clears the interval on close', async () => {
     const clearSpy = vi.spyOn(globalThis, 'clearInterval');
     const events = sampleEvents();

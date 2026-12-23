@@ -169,6 +169,104 @@ describe("core public API", () => {
     expect(core.redactText(`key ${secret}`, core.secretValues(config))).toBe("key [REDACTED]");
   });
 
+  it("exposes demo credits, BYOK, share links and replay pacing (P2)", async () => {
+    for (const name of [
+      "consumeCredit",
+      "getCreditStatus",
+      "creditLimitsFromConfig",
+      "creditKeys",
+      "resolveSigningSecret",
+      "createVisitorId",
+      "signVisitorId",
+      "verifyVisitorCookie",
+      "hashClientIp",
+      "utcDay",
+      "nextUtcMidnight",
+      "parseByok",
+      "createShareId",
+      "isShareId",
+      "runKey",
+      "saveRun",
+      "loadRun",
+      "getRun",
+      "clampReplaySpeed",
+      "resolveReplayPacing",
+      "replayDelays",
+      "replayEvents",
+      "defaultReplaySleep",
+    ]) {
+      expect(typeof core[name as keyof typeof core], name).toBe("function");
+    }
+    expect(core.CREDITS_TTL_SECONDS).toBe(2 * 86_400);
+    expect(core.BYOK_PROVIDERS).toEqual(["anthropic", "openai"]);
+    expect(core.BYOK_KEY_MIN_LENGTH).toBe(20);
+    expect(core.BYOK_KEY_MAX_LENGTH).toBe(512);
+    expect(core.SHARE_ID_BYTES).toBe(16);
+    expect(core.BUNDLED_RECORDING_PREFIX).toBe("demo-");
+    expect(core.MEMORY_STORE_MAX_TTL_SECONDS).toBe(86_400);
+    expect(core.DEFAULT_REPLAY_PACING.maxTotalMs).toBe(60_000);
+    expect([core.MIN_REPLAY_SPEED, core.MAX_REPLAY_SPEED]).toEqual([0.5, 8]);
+
+    // Credits: one visitor, one credit, through the barrel.
+    const config = core.getConfig({ RATE_LIMIT_PER_DAY: "1" });
+    const { secret } = core.resolveSigningSecret(config);
+    const visitorId = core.createVisitorId();
+    expect(core.VISITOR_ID_PATTERN.test(visitorId)).toBe(true);
+    expect(await core.verifyVisitorCookie(await core.signVisitorId(visitorId, secret), secret)).toBe(visitorId);
+    const subject: core.CreditSubject = {
+      visitorId,
+      ipHash: await core.hashClientIp("192.0.2.1", secret),
+      limits: core.creditLimitsFromConfig(config),
+    };
+    const store = core.createMemoryStore();
+    expect(await core.consumeCredit(store, subject)).toMatchObject({ allowed: true, remaining: 0 });
+    expect(await core.consumeCredit(store, subject)).toMatchObject({ allowed: false, scope: "visitor" });
+    expect(await core.getCreditStatus(store, subject)).toMatchObject({ limit: 1, remaining: 0 });
+
+    // BYOK: valid -> parsed; invalid -> InputError with the fixed message.
+    const apiKey = "sk-" + "ant-" + "b".repeat(30);
+    const byok: core.Byok | null = core.parseByok({ provider: "openai", apiKey });
+    expect(byok).toEqual({ provider: "openai", apiKey });
+    expect(core.parseByok(undefined)).toBeNull();
+    expect(() => core.parseByok({ provider: "openai", apiKey: "short" })).toThrow(core.BYOK_INVALID_MESSAGE);
+    expect(core.ByokSchema.safeParse({ provider: "mock", apiKey }).success).toBe(false);
+
+    // Share links: a sanitized run saved and loaded by its share id.
+    const id = core.createShareId();
+    expect(core.isShareId(id) && core.SHARE_ID_PATTERN.test(id)).toBe(true);
+    expect(core.runKey(id)).toBe(`run:${id}`);
+    const provider = core.createProvider({ config });
+    const recorder = core.createRunRecorder();
+    await core.reviewCode(
+      { code: `const key = "${apiKey}";\n`, language: "typescript" },
+      { provider, emit: recorder.sink, runId: "run_barrel_share" },
+    );
+    const recording = recorder.toRecording({
+      id,
+      target: null,
+      label: "TypeScript snippet",
+      provider: provider.id,
+      model: provider.model,
+      simulated: provider.simulated,
+    });
+    const saved: core.SaveRunResult = await core.saveRun(store, recording, { ttlSeconds: 3600, secrets: [apiKey] });
+    expect(saved.saved).toBe(true);
+    const loaded = await core.getRun(id, { store });
+    expect(loaded?.id).toBe(id);
+    expect(JSON.stringify(loaded)).not.toContain(apiKey);
+    expect(await core.loadRun(store, "../x")).toBeNull();
+
+    // Replay pacing: delays from event timestamps, events yielded in order.
+    const events = (loaded as core.RunRecording).events;
+    const delays = core.replayDelays(events);
+    expect(delays).toHaveLength(events.length);
+    expect(delays[0]).toBe(core.DEFAULT_REPLAY_PACING.initialDelayMs);
+    expect(core.clampReplaySpeed(100)).toBe(8);
+    const replayed: core.RunEvent[] = [];
+    for await (const event of core.replayEvents(events, { sleep: async () => undefined })) replayed.push(event);
+    expect(replayed).toEqual(events);
+  });
+
   it("reviews a GitHub PR with zero secrets through the barrel (recorded fixture)", async () => {
     const provider = core.createProvider({ config: core.getConfig({}) });
     const events: core.RunEvent[] = [];

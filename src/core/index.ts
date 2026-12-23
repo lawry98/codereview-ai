@@ -5,8 +5,8 @@
  * Importing this module has no side effects (no config is read and no SDK client is built until used), but it
  * pulls in the provider SDKs and Octokit: server code only. Client components that need schemas or constants (e.g.
  * `LANGUAGE_IDS`, `MAX_CODE_LENGTH`, `RUN_STOP_REASONS`) should import the SDK-free modules directly
- * (`@/core/review/schema`, `@/core/events`, `@/core/source/types`, `@/core/agent/types`, `@/core/runs/recording`),
- * and use `import type` for types.
+ * (`@/core/review/schema`, `@/core/events`, `@/core/source/types`, `@/core/agent/types`, `@/core/runs/recording`,
+ * `@/core/byok`, `@/core/runs/replay`), and use `import type` for types.
  */
 
 // Review engine
@@ -245,6 +245,71 @@ export {
   type SecretList,
   type SecretPattern,
 } from "./runs/sanitize";
+
+// Share links and replay pacing (P2)
+export {
+  BUNDLED_RECORDING_PREFIX,
+  createShareId,
+  getRun,
+  isShareId,
+  loadRun,
+  MEMORY_STORE_MAX_TTL_SECONDS,
+  runKey,
+  saveRun,
+  SHARE_ID_BYTES,
+  SHARE_ID_PATTERN,
+  type GetRunOptions,
+  type LoadRunOptions,
+  type SaveRunOptions,
+  type SaveRunResult,
+} from "./runs/share";
+export {
+  clampReplaySpeed,
+  DEFAULT_REPLAY_PACING,
+  defaultReplaySleep,
+  MAX_REPLAY_SPEED,
+  MIN_REPLAY_SPEED,
+  replayDelays,
+  replayEvents,
+  resolveReplayPacing,
+  type ReplayableEvent,
+  type ReplayOptions,
+  type ReplayPacing,
+  type ReplaySleep,
+} from "./runs/replay";
+
+// Demo credits and bring-your-own-key (P2)
+export {
+  consumeCredit,
+  creditKeys,
+  creditLimitsFromConfig,
+  CREDITS_TTL_SECONDS,
+  createVisitorId,
+  getCreditStatus,
+  hashClientIp,
+  nextUtcMidnight,
+  resolveSigningSecret,
+  signVisitorId,
+  utcDay,
+  verifyVisitorCookie,
+  VISITOR_ID_PATTERN,
+  type ConsumeCreditResult,
+  type CreditLimits,
+  type CreditScope,
+  type CreditStatus,
+  type CreditSubject,
+  type SigningSecret,
+} from "./credits";
+export {
+  BYOK_INVALID_MESSAGE,
+  BYOK_KEY_MAX_LENGTH,
+  BYOK_KEY_MIN_LENGTH,
+  BYOK_PROVIDERS,
+  ByokSchema,
+  parseByok,
+  type Byok,
+  type ByokProvider,
+} from "./byok";
 
 // Demo examples (P2): the bundled catalog (server-only). The builder and fs reader are for scripts and tests only.
 export { getBundledRecording, getDemoExample, isDemoSlug, listDemoExamples } from "./demo/catalog";
