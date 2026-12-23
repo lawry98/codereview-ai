@@ -11,6 +11,7 @@
 - Notes for P2: rate limit shared /api/analyze+/api/review (demo credits may want own scope); a caller wrapping a source without budget before runAgentReview disables maxFileReads (first wrapper wins); client code imports SDK-free modules only; vitest.setup blocks unstubbed fetch; stopReason normal = 'finished'
 - Servers: free port; kill next-server child by PID too
 - GATE: npm run lint && npm run typecheck && npm test && npm run build
-- In flight: P2-T03 solo
+- In flight: P2-T04 solo
 - P2-T04: replace demo placeholder test in src/core/agent/review-target.test.ts
 - P2-T08: saveRun must check MAX_RECORDING_BYTES via recordingByteLength (schema doesn't)
+- Eval bias: slug in model-facing prompt leaks bug type → P2-T04 told to keep slug out of model prompt (neutral title/label); P3 must check too

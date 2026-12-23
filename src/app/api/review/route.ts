@@ -7,10 +7,9 @@ import {
   getConfig,
   getStore,
   InputError,
-  parseGitHubUrl,
+  parseReviewTargetInput,
   recordUsage,
   reviewTarget,
-  ReviewTargetInputSchema,
   toErrorInfo,
 } from '@/core';
 import { sseResponse } from '@/lib/sse';
@@ -72,12 +71,9 @@ async function prepareRun(request: NextRequest) {
   const read = await readJsonBody(request);
   if (!read.ok) return read;
 
-  const parsed = ReviewTargetInputSchema.safeParse(read.body);
-  if (!parsed.success) {
-    return { ok: false as const, response: errorResponse(parsed.error.issues[0]?.message ?? 'Invalid request', 400) };
-  }
-  // Rejects non-GitHub and malformed URLs with an InputError (-> 400) before anything streams.
-  parseGitHubUrl(parsed.data.url);
+  // Validates `{ url } | { demo }`: a missing or malformed URL, a non-GitHub URL or an unknown demo example throws an
+  // InputError (-> 400) before anything streams. reviewTarget validates the same body again.
+  parseReviewTargetInput(read.body);
 
   // Reads env once (throws ConfigError on invalid configuration); never returned or logged.
   const config = getConfig();
@@ -97,7 +93,7 @@ async function prepareRun(request: NextRequest) {
   }
 
   const provider = createProvider({ config });
-  return { ok: true as const, input: parsed.data, config, store, clientId, provider };
+  return { ok: true as const, input: read.body, config, store, clientId, provider };
 }
 
 /** Reads and parses the JSON body, returning a 400/413 response for oversized, malformed or non-object bodies. */

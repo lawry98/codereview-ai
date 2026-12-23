@@ -3,9 +3,11 @@
  * so the web route, GitHub App, MCP server and CLI never build GitHub clients themselves. Kinds: GitHub PR/repo and
  * (P2) `demo { slug }`; a later phase adds (P5) `local { root }`.
  *
- * Server-only: it pulls in the GitHub SDK (Octokit). Client components import `./types` instead.
+ * Server-only: it pulls in the GitHub SDK (Octokit) and the bundled demo catalog. Client components import `./types`
+ * instead.
  */
 import type { CoreConfig } from "../config";
+import { createDemoSource } from "../demo/source";
 import { formatIssues, InputError } from "../errors";
 import { createGitHubClient } from "../github/client";
 import { createGitHubSource } from "../github/source";
@@ -24,7 +26,8 @@ export interface CreateSourceOptions {
  * Builds the source for `target`. The target is validated again with `ReviewTargetSchema` (it may come from any
  * surface, e.g. a webhook payload in P5): an invalid one throws `InputError` with the schema issues. GitHub targets
  * get a client for api.github.com that sends `config.github.token` when one is set; the source detects whether
- * requests are authenticated from the client.
+ * requests are authenticated from the client. Demo targets get the example's in-memory source (`createDemoSource`;
+ * an unknown slug throws `InputError`).
  */
 export function createSourceForTarget(target: ReviewTarget, options: CreateSourceOptions): CodeSource {
   const parsed = ReviewTargetSchema.safeParse(target);
@@ -40,7 +43,6 @@ export function createSourceForTarget(target: ReviewTarget, options: CreateSourc
       return createGitHubSource(valid, { client, maxFileBytes: options.maxFileBytes });
     }
     case "demo":
-      // Placeholder until the demo catalog exists (P2-T04 replaces it with `createDemoSource`).
-      throw new InputError("Demo examples are not available yet.");
+      return createDemoSource(valid.slug, { maxFileBytes: options.maxFileBytes });
   }
 }

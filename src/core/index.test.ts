@@ -189,6 +189,64 @@ describe("core public API", () => {
     expect(events.at(-1)).toMatchObject({ type: "done", simulated: true, stopReason: "finished" });
   });
 
+  it("exposes the demo catalog, demo source and target parser (P2) without the builder or fs reader", async () => {
+    for (const name of [
+      "createDemoSource",
+      "listDemoExamples",
+      "getDemoExample",
+      "getBundledRecording",
+      "isDemoSlug",
+      "parseReviewTargetInput",
+      "demoRecordingId",
+    ]) {
+      expect(typeof core[name as keyof typeof core], name).toBe("function");
+    }
+    for (const name of ["buildDemoExample", "buildDemoCatalog", "readDemoExamples", "writeDemoArtifacts"]) {
+      expect(name in core, name).toBe(false);
+    }
+
+    const summaries: core.DemoExampleSummary[] = core.listDemoExamples();
+    expect(summaries.length).toBeGreaterThan(0);
+    const slug = summaries[0].slug;
+    expect(core.isDemoSlug(slug)).toBe(true);
+    const example: core.DemoExample | null = core.getDemoExample(slug);
+    expect(example?.slug).toBe(slug);
+    expect(core.getBundledRecording("demo-nope")).toBeNull();
+    expect(core.demoRecordingId(slug)).toBe(`demo-${slug}`);
+
+    expect(core.parseReviewTargetInput({ demo: slug })).toEqual({ kind: "demo", slug });
+    expect(core.parseReviewTargetInput({ url: "https://github.com/o/r/pull/1" })).toEqual({
+      kind: "github_pr",
+      owner: "o",
+      repo: "r",
+      number: 1,
+    });
+    expect(() => core.parseReviewTargetInput({ demo: "nope" })).toThrow(core.InputError);
+
+    const source = core.createDemoSource(slug);
+    expect(source.kind).toBe("demo");
+    expect(await source.info()).toMatchObject({
+      kind: "demo",
+      ref: core.DEMO_HEAD_REF,
+      baseRef: core.DEMO_BASE_REF,
+    });
+  });
+
+  it("reviews a demo example with zero secrets through the barrel", async () => {
+    const provider = core.createProvider({ config: core.getConfig({}) });
+    const events: core.RunEvent[] = [];
+
+    const outcome = await core.reviewTarget(
+      { demo: "ts-sql-injection" },
+      { provider, config: core.getConfig({}), emit: (event) => events.push(event) },
+    );
+
+    expect(outcome).toMatchObject({ provider: "mock", simulated: true, label: "demo/ts-sql-injection" });
+    expect(outcome.target).toEqual({ kind: "demo", slug: "ts-sql-injection" });
+    expect(events.filter(core.isTerminalEvent)).toEqual([events.at(-1)]);
+    expect(events.at(-1)).toMatchObject({ type: "done", simulated: true });
+  });
+
   it("reviews a snippet with zero secrets through the barrel", async () => {
     const provider = core.createProvider({ config: core.getConfig({}) });
     const events: core.RunEvent[] = [];

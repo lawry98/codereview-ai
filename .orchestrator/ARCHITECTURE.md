@@ -90,6 +90,8 @@ policy plays diff|list -> read x<=3 -> report (heuristics) -> finish ("Simulated
   imported, bundled: no runtime fs; drift-tested). `listDemoExamples()`, `getDemoExample(slug)`, `getBundledRecording(id)`.
 - **Demo target**: `{ demo: slug }` -> `createDemoSource(slug)` = memory source (`kind: 'demo'`, PR title/description, head
   tree, changedFiles): reviewed exactly like a PR. Answer keys never reach a model, a listing, an event or a recording.
+  The slug names the planted bug, so nothing model-facing contains it: `info.label` = the PR title, refs `demo:head` /
+  `demo:base`; only events and outcomes use the display label `demo/<slug>` (P2-T04-01).
 - **RunRecording** (`runs/recording.ts`): `{ v: 1, id, createdAt, expiresAt|null, target|null, label, provider, model,
   simulated, events: RunEvent[] 1..2000 }`; refined: one runId, seq 0..n-1, exactly one terminal event and it is last,
   `simulated/provider/model` equal `done`'s; <= 512 KiB; `createRunRecorder()`. `npm run record [--slug s] [--live]` writes

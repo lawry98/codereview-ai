@@ -1,6 +1,6 @@
 /**
  * Public API of the review engine. Surfaces (web app, GitHub App, MCP server, CLI) import from here only:
- * `reviewCode` for a snippet, `reviewTarget` for a GitHub pull request or repository URL.
+ * `reviewCode` for a snippet, `reviewTarget` for a GitHub pull request or repository URL or a bundled demo example.
  *
  * Importing this module has no side effects (no config is read and no SDK client is built until used), but it
  * pulls in the provider SDKs and Octokit: server code only. Client components that need schemas or constants (e.g.
@@ -40,8 +40,9 @@ export {
   type Severity,
 } from "./review/schema";
 
-// Agent review of a GitHub pull request or repository (P1)
+// Agent review of a GitHub pull request or repository (P1) or a demo example (P2)
 export {
+  parseReviewTargetInput,
   reviewTarget,
   ReviewTargetInputSchema,
   type ReviewTargetInput,
@@ -87,6 +88,13 @@ export {
 
 // Code sources (P1; demo target P2)
 export { createSourceForTarget, type CreateSourceOptions } from "./source/resolve";
+export {
+  createDemoSource,
+  DEMO_BASE_REF,
+  DEMO_HEAD_REF,
+  UNKNOWN_DEMO_MESSAGE,
+  type CreateDemoSourceOptions,
+} from "./demo/source";
 export { createMemorySource, type MemorySourceOptions } from "./source/memory";
 export { cachedSource } from "./source/cache";
 export {
@@ -237,6 +245,18 @@ export {
   type SecretList,
   type SecretPattern,
 } from "./runs/sanitize";
+
+// Demo examples (P2): the bundled catalog (server-only). The builder and fs reader are for scripts and tests only.
+export { getBundledRecording, getDemoExample, isDemoSlug, listDemoExamples } from "./demo/catalog";
+export {
+  demoRecordingId,
+  type AnswerKey,
+  type DemoCatalog,
+  type DemoExample,
+  type DemoExampleMeta,
+  type DemoExampleSummary,
+  type PlantedBug,
+} from "./demo/schema";
 
 // Run events
 export {

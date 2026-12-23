@@ -4,6 +4,8 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { getDemoCatalog, getDemoExample } from "../demo/catalog";
+import { DEMO_HEAD_REF, UNKNOWN_DEMO_MESSAGE } from "../demo/source";
 import { InputError, SourceError } from "../errors";
 import { RunEventSchema, type RunEvent, type RunEventOf } from "../events";
 import notFoundJson from "../github/__fixtures__/not-found.json";
@@ -13,9 +15,11 @@ import { createFixtureFetch, type GitHubFixture } from "../github/fixtures";
 import { GITHUB_URL_ERROR_MESSAGE, MAX_GITHUB_URL_LENGTH } from "../github/url";
 import { createMockProvider, MOCK_MODEL } from "../llm/mock";
 import { MOCK_SUMMARY_PREFIX } from "../llm/mock-agent";
+import type { LLMProvider } from "../llm/types";
 import { createSourceForTarget } from "../source/resolve";
 import type { ReviewTarget } from "../source/types";
 import {
+  parseReviewTargetInput,
   reviewTarget,
   ReviewTargetInputSchema,
   type ReviewTargetOptions,
@@ -34,6 +38,8 @@ const PR_URL = `https://github.com/${OWNER}/${REPO}/pull/1`;
 const REPO_URL = `https://github.com/${OWNER}/${REPO}/tree/${HEAD_SHA}`;
 const MISSING_PR_URL = `https://github.com/${OWNER}/${REPO}/pull/999999`;
 const TOKEN = "ghp_TEST_TOKEN_never_leak_7c1e2d";
+const DEMO_SLUG = "ts-sql-injection";
+const BOTH_MESSAGE = "Send either a GitHub URL or a demo example, not both.";
 const NO_TOKEN = { github: { token: null } };
 
 const PR_FILES = (
@@ -87,6 +93,27 @@ function ofType<T extends RunEvent["type"]>(events: readonly RunEvent[], type: T
   return events.filter((event): event is RunEventOf<T> => event.type === type);
 }
 
+/** Wraps `provider`, keeping a JSON copy of every request taken when it is sent (histories grow in place later). */
+function capturingProvider(provider: LLMProvider): { provider: LLMProvider; requests: string[] } {
+  const requests: string[] = [];
+  return {
+    requests,
+    provider: {
+      id: provider.id,
+      model: provider.model,
+      simulated: provider.simulated,
+      chat: (req, opts) => {
+        requests.push(JSON.stringify(req));
+        return provider.chat(req, opts);
+      },
+      stream: (req, opts) => {
+        requests.push(JSON.stringify(req));
+        return provider.stream(req, opts);
+      },
+    },
+  };
+}
+
 /** The stream without fields that differ between identical runs: timestamps, run id and wall-clock duration. */
 function comparable(events: readonly RunEvent[]): unknown[] {
   return events.map((event) => {
@@ -123,6 +150,55 @@ describe("ReviewTargetInputSchema", () => {
     for (const bad of [null, "x", {}, { url: 1 }, { url: "   " }, { url: "a".repeat(MAX_GITHUB_URL_LENGTH + 1) }]) {
       expect(ReviewTargetInputSchema.safeParse(bad).success).toBe(false);
     }
+  });
+
+  it("accepts a trimmed demo slug, strips other keys and rejects both fields or a blank demo", () => {
+    expect(ReviewTargetInputSchema.parse({ demo: ` ${DEMO_SLUG} `, extra: 1 })).toEqual({ demo: DEMO_SLUG });
+    expect(ReviewTargetInputSchema.parse({ url: PR_URL, extra: 1 })).toEqual({ url: PR_URL });
+
+    const both = ReviewTargetInputSchema.safeParse({ url: PR_URL, demo: DEMO_SLUG });
+    expect(both.success).toBe(false);
+    expect(both.error?.issues[0]?.message).toBe(BOTH_MESSAGE);
+    for (const bad of [{ demo: "" }, { demo: "   " }, { demo: 1 }, { demo: null }, { url: undefined }]) {
+      expect(ReviewTargetInputSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+});
+
+describe("parseReviewTargetInput", () => {
+  it("parses GitHub URLs exactly like parseGitHubUrl and demo slugs into demo targets", () => {
+    expect(parseReviewTargetInput({ url: PR_URL })).toEqual({ kind: "github_pr", owner: OWNER, repo: REPO, number: 1 });
+    expect(parseReviewTargetInput({ url: REPO_URL })).toEqual({
+      kind: "github_repo",
+      owner: OWNER,
+      repo: REPO,
+      ref: HEAD_SHA,
+    });
+    expect(parseReviewTargetInput({ demo: DEMO_SLUG })).toEqual({ kind: "demo", slug: DEMO_SLUG });
+  });
+
+  it.each([
+    ["an unknown slug", { demo: "no-such-example" }, UNKNOWN_DEMO_MESSAGE],
+    ["a traversal slug", { demo: "../x" }, "Invalid demo slug"],
+    ["an uppercase slug", { demo: "TS-SQL-INJECTION" }, "Invalid demo slug"],
+    ["a double hyphen", { demo: "ts--sql" }, "Invalid demo slug"],
+    ["an overlong slug", { demo: "a".repeat(65) }, "Demo slug must be at most 64 characters"],
+    ["both fields", { url: PR_URL, demo: DEMO_SLUG }, BOTH_MESSAGE],
+    ["neither field", {}, "Enter a GitHub pull request or repository URL."],
+    ["a blank demo", { demo: "  " }, "Choose a demo example."],
+  ])("rejects %s with InputError and never echoes the input", (_name, input, message) => {
+    let error: unknown = null;
+    try {
+      parseReviewTargetInput(input);
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(InputError);
+    const inputError = error as InputError;
+    expect(inputError.message).toBe(message);
+    expect(inputError.issues.length).toBeGreaterThan(0);
+    const slug = (input as { demo?: string }).demo?.trim();
+    if (slug) expect(JSON.stringify([inputError.message, inputError.issues])).not.toContain(slug);
   });
 });
 
@@ -185,6 +261,104 @@ describe("reviewTarget with the default Mock provider (recorded GitHub fixtures)
     expect(readResults.length).toBeGreaterThan(0);
     expect(readResults.every((result) => !result.ok)).toBe(true);
     expect(small.outcome.stopReason).toBe("finished");
+  });
+});
+
+describe("reviewTarget with a demo example (bundled catalog, Mock provider)", () => {
+  const example = getDemoExample(DEMO_SLUG);
+  if (example === null) throw new Error(`missing example ${DEMO_SLUG}`);
+  const headFiles = Object.keys(example.files);
+
+  it("reviews the demo like a PR: valid events, get_pr_diff, findings on head files, simulated", async () => {
+    const fetchSpy = vi.fn(createFixtureFetch(ALL_FIXTURES));
+    const result = await run({ demo: DEMO_SLUG }, { fetch: fetchSpy });
+    const { outcome, events } = result;
+    const done = expectWellFormedSimulatedRun(result, `demo/${DEMO_SLUG}`);
+
+    expect(done.simulated).toBe(true);
+    expect(outcome.target).toEqual({ kind: "demo", slug: DEMO_SLUG });
+    const calls = ofType(events, "tool_call");
+    expect(calls[0]?.name).toBe("get_pr_diff");
+    expect(calls.at(-1)?.name).toBe("finish");
+    expect(outcome.result.findings.length).toBeGreaterThan(0);
+    for (const finding of outcome.result.findings) expect(headFiles).toContain(finding.file);
+    for (const call of calls.filter((c) => c.name === "read_file")) {
+      expect(headFiles).toContain((call.input as { path: string }).path);
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("needs only a provider: no config, token, fetch or network", async () => {
+    const events: RunEvent[] = [];
+    const outcome = await reviewTarget({ demo: DEMO_SLUG }, {
+      provider: createMockProvider(),
+      emit: (event) => events.push(event),
+    });
+    for (const event of events) expect(RunEventSchema.safeParse(event).success).toBe(true);
+    expect(events.at(-1)).toMatchObject({ type: "done", simulated: true, stopReason: "finished" });
+    expect(outcome.label).toBe(`demo/${DEMO_SLUG}`);
+  });
+
+  it("is deterministic for the same example apart from runId, ts and durationMs", async () => {
+    const first = await run({ demo: DEMO_SLUG });
+    const second = await run({ demo: DEMO_SLUG });
+    expect(comparable(second.events)).toEqual(comparable(first.events));
+  });
+
+  it("ends every catalog example with done; no request, event or outcome carries its answer key or slug", async () => {
+    const examples = getDemoCatalog().examples;
+    expect(examples.length).toBeGreaterThan(0);
+    for (const { slug, answerKey } of examples) {
+      const captured = capturingProvider(createMockProvider());
+      const { outcome, events } = await run({ demo: slug }, { provider: captured.provider });
+
+      expect(events.at(-1)?.type, slug).toBe("done");
+      expect(events.filter((event) => event.type === "error"), slug).toEqual([]);
+      expect(captured.requests.length, slug).toBeGreaterThan(0);
+      // The opening turn is the example's PR, offered with its diff (get_pr_diff), not the display label.
+      expect(captured.requests[0], slug).toContain("get_pr_diff");
+      for (const request of captured.requests) {
+        // Eval bias: the slug names the planted bug, so nothing sent to a model may contain it.
+        expect(request.includes(slug), `${slug}: slug in a provider request`).toBe(false);
+        expect(request.includes(DEMO_HEAD_REF), `${slug}: ref in a provider request`).toBe(false);
+        for (const bug of answerKey.bugs) {
+          expect(request.includes(bug.explanation), `${slug}/${bug.id}: explanation in a request`).toBe(false);
+        }
+      }
+      const surfaced = JSON.stringify([events, { ...outcome, target: null, label: null }]);
+      for (const bug of answerKey.bugs) {
+        expect(surfaced.includes(bug.explanation), `${slug}/${bug.id}: explanation in events`).toBe(false);
+      }
+    }
+  });
+
+  it.each([
+    ["an unknown slug", { demo: "no-such-example" }, UNKNOWN_DEMO_MESSAGE],
+    ["a bad slug", { demo: "../etc/passwd" }, "Invalid demo slug"],
+    ["both fields", { url: PR_URL, demo: DEMO_SLUG }, BOTH_MESSAGE],
+  ])("rejects %s with InputError and exactly one error event", async (_name, input, message) => {
+    const fetchSpy = vi.fn(createFixtureFetch(ALL_FIXTURES));
+    const captured = capturingProvider(createMockProvider());
+    const { error, events } = await runFailing(input, {
+      runId: "run-demo-bad",
+      fetch: fetchSpy,
+      provider: captured.provider,
+    });
+
+    expect(error).toBeInstanceOf(InputError);
+    expect((error as InputError).message).toBe(message);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: "error",
+      code: "input_error",
+      message,
+      retryable: false,
+      runId: "run-demo-bad",
+      seq: 0,
+    });
+    expect(RunEventSchema.safeParse(events[0]).success).toBe(true);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(captured.requests).toEqual([]);
   });
 });
 
@@ -336,9 +510,33 @@ describe("createSourceForTarget", () => {
     }
   });
 
-  it("rejects demo targets until the demo catalog exists (placeholder)", () => {
-    expect(() =>
-      createSourceForTarget({ kind: "demo", slug: "ts-sql-injection" }, { config: NO_TOKEN, maxFileBytes: 1_000 }),
-    ).toThrow(new InputError("Demo examples are not available yet."));
+  it("builds the demo source for demo targets, without GitHub or a token", async () => {
+    const example = getDemoExample(DEMO_SLUG);
+    const fetchSpy = vi.fn(createFixtureFetch(ALL_FIXTURES));
+    const demo = createSourceForTarget(
+      { kind: "demo", slug: DEMO_SLUG },
+      { config: { github: { token: TOKEN } }, fetch: fetchSpy, maxFileBytes: 10 },
+    );
+    expect(demo.kind).toBe("demo");
+    expect(await demo.info()).toMatchObject({ kind: "demo", title: example?.pr.title, ref: DEMO_HEAD_REF });
+    expect(await demo.changedFiles()).toEqual(example?.changedFiles);
+    const paths = (await demo.listFiles()).map((file) => file.path);
+    expect(paths).toEqual(Object.keys(example?.files ?? {}).sort());
+    expect(paths).not.toContain("answer-key.json");
+    expect(paths).not.toContain("example.json");
+    // maxFileBytes is passed through to the demo source.
+    await expect(demo.readFile(paths[0])).rejects.toMatchObject({ kind: "too_large" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("rejects an invalid demo slug (schema) and an unknown one (catalog) with InputError", () => {
+    const invalid = () =>
+      createSourceForTarget({ kind: "demo", slug: "../x" }, { config: NO_TOKEN, maxFileBytes: 1_000 });
+    expect(invalid).toThrow(InputError);
+    expect(invalid).toThrow("Invalid review target.");
+    const unknown = () =>
+      createSourceForTarget({ kind: "demo", slug: "no-such-example" }, { config: NO_TOKEN, maxFileBytes: 1_000 });
+    expect(unknown).toThrow(InputError);
+    expect(unknown).toThrow(UNKNOWN_DEMO_MESSAGE);
   });
 });
