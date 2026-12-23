@@ -1,18 +1,22 @@
 # HANDOFF (orchestrator resume note)
-- Current phase: 2 (Recruiter-proof demo). 19 tasks P2-T01..T19.
-- Phase 2 starting sha: daa6579
-- Last pushed sha: daa6579 (Phases 0-1 complete)
-- Done: P2-T01..T19 (last commit 380615d)
-- In flight: P2 PHASE GATE round 1
-- Order: T05 → T06 (solo, catalog regen) → T09 solo → {T10,T12,T13} → T11 solo → {T14,T15,T16} → T18 solo → T17 → T19 → GATE
+- Current phase: 3 (Evals). 17 tasks P3-T01..T17 (plan 3549e2e).
+- Phase 3 starting sha: 5448871
+- Last pushed sha: 5448871 (Phases 0-2 complete, gates green, 1423 tests)
+- Done: Phases 0, 1, 2 (see STATE.md for per-task commits)
+- Order: {T01,T02} → {T03,T05,T06} → {T04,T07..T12 parallel, max 3 at once} → T13 → T14 → {T15,T16} → T17 → GATE
+- Mock eval output → gitignored evals/local/; only --live full-suite → evals/results/; /evals shows "No results yet"
+- In flight: P3-T01 + P3-T02 (parallel batch 1)
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
 - Open risks: no AI key → recordings mock "simulated"; no VERCEL_TOKEN (P0-F01); docker daemon down (P4); GitHub proxy only lawry98/codereview-ai; live GitHub from node needs NODE_USE_ENV_PROXY=1
-- Core: reviewTarget/parseReviewTargetInput ({url}|{demo}); createDemoSource (slug kept out of model prompt; label = PR title); RunRecording/createRunRecorder/sanitizeRecording/redactSecrets; credits.ts (async WebCrypto; consumeCredit only with ids from its own fns); byok.ts parseByok; share.ts saveRun (callers pass secrets [byokKey, ...secretValues(config)]) / getRun (demo-* → bundled); replay.ts replayEvents/replayDelays
-- P2-T09: barrel must export credits, byok, share, replay. /api/review already uses parseReviewTargetInput under old limiter
+- Core: reviewTarget/parseReviewTargetInput ({url}|{demo}); createDemoSource (slug kept out of model prompt; label = PR title); RunRecording/createRunRecorder/sanitizeRecording/redactSecrets; credits.ts; byok.ts; share.ts saveRun/getRun (demo-* → bundled); replay.ts
+- Store + fallback cookie secret live on globalThis (Next bundles route handlers/pages separately) — P2-gate
 - Eval bias guard: no slug in model-facing prompts (test loops all catalog examples)
 - demo/ excluded from tsc + eslint (example code imports express/pg etc.)
 - Servers: free port; kill next-server child by PID too. vitest.setup blocks unstubbed fetch
 - GATE: npm run lint && npm run typecheck && npm test && npm run build
+- P3 notes: reuse demo examples + answer keys; 40 cases incl. clean; ±3-line match; one price table (inputTokens excl. cache in both adapters); EVAL_BUDGET_USD default 10; no live provider → harness tested on Mock only, no published numbers, /evals shows "No results yet"
 - P3: injection comment in js-jwt-decode auth.js:4-9 → security finding there counts neutral, not FP (P2-T06-01)
+- P4: docker daemon down → Docker adapter tested with mocks + FOLLOWUP; watch callers wrapping source without budget (maxFileReads)
 - next start warns with output: standalone; final verifier may need node .next/standalone/server.js
+- Minor known: if saveRun fails client still shows share link (logged server-side)

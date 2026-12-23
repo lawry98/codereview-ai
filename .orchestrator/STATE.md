@@ -1,7 +1,7 @@
 live_provider: no
 live_spend_usd: 0
 deployed_url: none
-current_phase: 2
+current_phase: 3
 env: GITHUB_TOKEN yes; VERCEL_TOKEN no; UPSTASH no; docker CLI yes, daemon not running; ffmpeg 6.1.1 yes
 
 # Tasks
@@ -55,4 +55,8 @@ P2-T16 | done | 1 | 551699d | /r/[id] + RunReplay + ShareLinkButton; X-Robots-Ta
 P2-T17 | done | 1 | 6b223c2 | home page: gallery, replay, BYOK, credits, share
 P2-T18 | done | 1 | ca70f60 | recordRun + npm run record + 6 mock recordings (simulated)
 P2-T19 | done | 1 | 380615d | health demo/credits, docs, P2-F01..F03
-P2-gate | in-progress | 0 | - | round 1
+P2-gate | done | 1 | 5448871 | pushed; fixed store/secret on globalThis (per-bundle copies)
+P3-plan | done | 1 | 3549e2e | 17 tasks, 13 decisions
+P3-T01 | implemented | 1 | - | awaiting batch verify
+P3-T02 | implemented | 1 | - | awaiting batch verify
+P3-BV1 | in-progress | 0 | - | verify T01+T02
