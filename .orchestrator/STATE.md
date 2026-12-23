@@ -82,7 +82,11 @@ P3-BV6 | done | 1 | a986aeb | role=article a11y fix
 P3-T17 | done | 1 | 76167f1 | README evals (pending), evals/README, P3-F01
 P3-gate | done | 1 | ea4d7f8 | pushed; budget holds worst case of aborted calls
 P4-plan | done | 1 | dbe7a8b | 20 tasks, 7 waves, 16 decisions
-P4-T01 | implemented | 1 | - | awaiting BV
-P4-T04 | implemented | 1 | - | awaiting BV; verdict reason cap 500 must equal events MAX_VERDICT_REASON_CHARS
-P4-T07 | implemented | 1 | - | awaiting BV; needs T01 events committed first
-P4-BV1 | in-progress | 0 | - | verify T01+T04+T07
+P4-T01 | done | 1 | 25a1a3f | events + loop attribution
+P4-T04 | done | 1 | 8fb0d83 | verifier protocol + Mock verifier
+P4-T07 | done | 1 | dd2a3bb | sandbox contracts; T11: check token pool before each prover call; T11/T12: catch sandbox errors via sandboxErrorMessage
+P4-BV1 | done | 1 | 1107949 | reason cap single source; prover text cap 2000
+P4-T02 | implemented | 1 | - | awaiting BV2; T05/T06/T11: check run remaining tokens (actual usage) before each verifier/prover call
+P4-T03 | implemented | 1 | - | awaiting BV2; stale comment run-agent.ts:142 (no-op rewrap) → fix in BV2
+P4-T08 | implemented | 1 | - | awaiting BV2; P4-F01 cmds in handoff
+P4-BV2 | in-progress | 0 | - | verify T02+T03+T08
