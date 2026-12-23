@@ -1,10 +1,11 @@
 # HANDOFF (orchestrator resume note)
-- Current phase: 0 (Foundation). Planned; 9 tasks P0-T01..T09.
+- Current phase: 0 (Foundation). 9 tasks P0-T01..T09.
 - Phase 0 starting sha: b397ca1 (plan commit; pre-plan HEAD was 0b9fd0b)
 - Last pushed sha: none
-- Done: P0-plan
-- Next: P0-T01 (solo) → P0-T02 (solo) → {T03,T04,T05} parallel → T06 (+T07 after T03-05) → {T08,T09} parallel
+- Done: P0-plan, T01-T07 (last commit e069fb8)
+- In flight: T08 + T09 parallel batch → then BATCH VERIFIER → PHASE GATE (template E) → push
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
-- Open risks: no AI key → adapters tested with fake SDK clients only; no VERCEL_TOKEN → deploy is a FOLLOWUP; docker daemon down → sandbox (P4) via mocks
-- GATE: npm run lint && npm run typecheck && npm test && npm run build (npm test from P0-T01)
+- Open risks: no AI key → adapters tested with fakes only; no VERCEL_TOKEN → deploy FOLLOWUP; docker daemon down → P4 sandbox via mocks
+- Notes for later phases: client components import from @/core/review/schema (barrel pulls SDKs); getStore() can throw ConfigError on bad env; token usage inputTokens excludes cache in both adapters (one cost formula, per-model rates)
+- GATE: npm run lint && npm run typecheck && npm test && npm run build

@@ -12,7 +12,7 @@ P0-T02 | done | 1 | 2a4eec5 | core contracts; PROVIDER_IDS in config.ts
 P0-T03 | done | 1 | c5cb61f | mock provider + structured helper
 P0-T04 | done | 1 | 1f74932 | anthropic adapter
 P0-T05 | done | 1 | 3a2304c | openai adapter
-P0-T06 | in-progress | 0 | - | stores + rate limit
-P0-T07 | in-progress | 0 | - | provider factory + reviewCode
-P0-T08 | todo | 0 | - | wire analyze route/UI, delete regex
-P0-T09 | todo | 0 | - | health, deploy workflow, docs
+P0-T06 | done | 1 | 8616f1a | stores + rate limit
+P0-T07 | done | 1 | 4ea9a8d | provider factory + reviewCode
+P0-T08 | in-progress | 0 | - | wire analyze route/UI, delete regex
+P0-T09 | in-progress | 0 | - | health, deploy workflow, docs
