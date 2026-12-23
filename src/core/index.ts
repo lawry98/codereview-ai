@@ -4,11 +4,15 @@
  * (single-agent by default, `mode: "multi-agent"` opt-in, with an injected sandbox from `resolveSandbox`),
  * `reviewSource` for a source the surface built itself, and `buildRunReport` / `formatRunReportText` to report a run.
  *
+ * The GitHub App (P5) defers each verified `pull_request` webhook to `handleAppReview`, which reviews through
+ * `reviewSource` and posts one `COMMENT` review.
+ *
  * Importing this module has no side effects (no config is read, no SDK client is built and no sandbox is detected
- * until used), but it pulls in the provider SDKs, Octokit and the Node-only sandbox adapters (`node:child_process`
- * for Docker; the Vercel Sandbox SDK is only ever loaded lazily, when that adapter is used): server code (Node
- * runtime) only. Client components that need schemas or constants (e.g. `LANGUAGE_IDS`, `MAX_CODE_LENGTH`,
- * `RUN_STOP_REASONS`) should import the SDK-free modules directly (`@/core/review/schema`, `@/core/events`,
+ * until used), but it pulls in the provider SDKs, Octokit, the GitHub App's `node:crypto` signing and the Node-only
+ * sandbox adapters (`node:child_process` for Docker; the Vercel Sandbox SDK is only ever loaded lazily, when that
+ * adapter is used): server code (Node runtime) only. Client components that need schemas or constants (e.g.
+ * `LANGUAGE_IDS`, `MAX_CODE_LENGTH`, `RUN_STOP_REASONS`) should import the SDK-free modules directly
+ * (`@/core/review/schema`, `@/core/events`,
  * `@/core/source/types`, `@/core/agent/types`, `@/core/agent/specialists`, `@/core/agent/report`,
  * `@/core/sandbox/types`, `@/core/runs/recording`, `@/core/byok`, `@/core/runs/replay`,
  * `@/core/evals/{published,schema,rules}`, `@/core/llm/pricing`), and use `import type` for types.
@@ -230,6 +234,93 @@ export {
 export { createGitHubClient, type GitHubClient, type GitHubClientOptions } from "./github/client";
 export { createGitHubSource, type GitHubSourceOptions } from "./github/source";
 
+// GitHub App (P5): webhook verification and parsing, installation tokens, the review builder and poster, and the
+// orchestrator the webhook route defers to (`handleAppReview`, never throws). Only the App writes to GitHub.
+export {
+  MAX_WEBHOOK_BODY_BYTES,
+  parseWebhookEvent,
+  pullRequestLabel,
+  pullRequestTarget,
+  verifyWebhookSignature,
+  WEBHOOK_REVIEW_ACTIONS,
+  type PullRequestWebhookEvent,
+  type WebhookEvent,
+  type WebhookIgnoreReason,
+  type WebhookReviewAction,
+} from "./github/webhook";
+export {
+  APP_CREDENTIALS_REJECTED_MESSAGE,
+  APP_ID_INVALID_MESSAGE,
+  APP_JWT_BACKDATE_SECONDS,
+  APP_JWT_LIFETIME_SECONDS,
+  APP_NOT_INSTALLED_MESSAGE,
+  APP_PRIVATE_KEY_INVALID_MESSAGE,
+  APP_RATE_LIMIT_MESSAGE,
+  APP_TOKEN_REQUEST_INVALID_MESSAGE,
+  APP_TOKEN_RESPONSE_INVALID_MESSAGE,
+  APP_TOKEN_TIMEOUT_MESSAGE,
+  createAppJwt,
+  createInstallationTokenProvider,
+  INSTALLATION_TOKEN_PERMISSIONS,
+  INSTALLATION_TOKEN_REFRESH_MARGIN_MS,
+  INSTALLATION_TOKEN_TIMEOUT_MS,
+  normalisePrivateKey,
+  type AppJwtOptions,
+  type InstallationTokenProvider,
+  type InstallationTokenProviderOptions,
+  type InstallationTokenRequestOptions,
+} from "./github/app-auth";
+export {
+  buildPullRequestReview,
+  commentableLines,
+  FOLDED_HEADING,
+  foldCommentsIntoBody,
+  hasReviewMarker,
+  INVALID_COMMIT_ID_MESSAGE,
+  MAX_INLINE_COMMENTS,
+  MAX_REVIEW_BODY_CHARS,
+  OUTSIDE_DIFF_HEADING,
+  OVERFLOW_HEADING,
+  REVIEW_TITLE,
+  reviewMarker,
+  sanitizeMarkdown,
+  SIMULATED_COMMENT_PREFIX,
+  SIMULATED_REVIEW_BANNER,
+  TRUNCATED_NOTE,
+  type BuildPullRequestReviewOptions,
+  type BuiltPullRequestReview,
+  type DiffHunk,
+  type PullRequestReviewComment,
+  type PullRequestReviewPayload,
+  type ReviewCommentInput,
+} from "./github/review-comments";
+export {
+  BOT_LOGIN_PATTERN,
+  MAX_REVIEW_LIST_PAGES,
+  POST_REVIEW_AUTH_MESSAGE,
+  POST_REVIEW_INVALID_MESSAGE,
+  POST_REVIEW_NOT_FOUND_MESSAGE,
+  POST_REVIEW_RATE_LIMIT_MESSAGE,
+  POST_REVIEW_REJECTED_MESSAGE,
+  POST_REVIEW_UNEXPECTED_RESPONSE_MESSAGE,
+  postPullRequestReview,
+  REVIEW_LIST_PAGE_SIZE,
+  type PostPullRequestReviewOptions,
+  type PostPullRequestReviewResult,
+} from "./github/post-review";
+export {
+  APP_REVIEW_CLAIM_TTL_SECONDS,
+  APP_REVIEW_EVENT_INVALID_MESSAGE,
+  APP_REVIEW_QUOTA_TTL_SECONDS,
+  APP_SLUG_RESPONSE_INVALID_MESSAGE,
+  appReviewClaimKey,
+  appReviewQuotaKey,
+  handleAppReview,
+  type AppReviewDeps,
+  type AppReviewResult,
+  type AppReviewSkipReason,
+} from "./github/app-review";
+
 // Untrusted-input fencing
 export {
   escapeAttr,
@@ -266,18 +357,27 @@ export type {
 export {
   DEFAULT_ANTHROPIC_MODEL,
   DEFAULT_DEMO_DAILY_LIMIT,
+  DEFAULT_GITHUB_APP_DAILY_LIMIT,
+  DEFAULT_GITHUB_APP_REVIEW_MODE,
   DEFAULT_OPENAI_MODEL,
   DEFAULT_RATE_LIMIT_PER_DAY,
   DEFAULT_SHARE_TTL_DAYS,
   getConfig,
   getSandboxConfig,
+  GITHUB_APP_REQUIRED_VARS,
+  githubAppStatus,
   MAX_SHARE_TTL_DAYS,
   MIN_DEMO_SIGNING_SECRET_LENGTH,
+  MIN_MCP_AUTH_TOKEN_LENGTH,
   PROVIDER_IDS,
   SANDBOX_PROVIDER_SETTINGS,
   secretValues,
   type CoreConfig,
   type Env,
+  type GithubAppConfig,
+  type GithubAppStatus,
+  type GithubAppVar,
+  type McpConfig,
   type SandboxConfig,
   type SandboxProviderSetting,
   type StoreConfig,

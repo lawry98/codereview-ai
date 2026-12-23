@@ -660,6 +660,98 @@ describe("core public API", () => {
     expect(() => core.buildRunReport([], reportOptions)).toThrow(core.InputError);
   });
 
+  it("exposes the GitHub App (P5): config status, webhook, App auth, review builder, poster, handler", async () => {
+    for (const name of [
+      "githubAppStatus",
+      "verifyWebhookSignature",
+      "parseWebhookEvent",
+      "pullRequestTarget",
+      "pullRequestLabel",
+      "normalisePrivateKey",
+      "createAppJwt",
+      "createInstallationTokenProvider",
+      "buildPullRequestReview",
+      "commentableLines",
+      "sanitizeMarkdown",
+      "reviewMarker",
+      "hasReviewMarker",
+      "foldCommentsIntoBody",
+      "postPullRequestReview",
+      "appReviewClaimKey",
+      "appReviewQuotaKey",
+      "handleAppReview",
+    ]) {
+      expect(typeof core[name as keyof typeof core], name).toBe("function");
+    }
+    // Still no filesystem source in the barrel (P5-plan-01).
+    for (const name of ["createLocalSource", "LOCAL_SOURCE_REF", "LOCAL_IGNORED_DIRS", "LOCAL_MAX_FILES"]) {
+      expect(name in core, name).toBe(false);
+    }
+    expect(core.GITHUB_APP_REQUIRED_VARS).toEqual([
+      "GITHUB_APP_ID",
+      "GITHUB_APP_PRIVATE_KEY",
+      "GITHUB_APP_WEBHOOK_SECRET",
+    ]);
+    expect(core.DEFAULT_GITHUB_APP_REVIEW_MODE).toBe("single-agent");
+    expect(core.DEFAULT_GITHUB_APP_DAILY_LIMIT).toBe(20);
+    expect(core.MIN_MCP_AUTH_TOKEN_LENGTH).toBe(32);
+    expect(core.MAX_WEBHOOK_BODY_BYTES).toBe(1_048_576);
+    expect(core.WEBHOOK_REVIEW_ACTIONS).toEqual(["opened", "synchronize"]);
+    expect(core.INSTALLATION_TOKEN_PERMISSIONS).toEqual({
+      contents: "read",
+      pull_requests: "write",
+      metadata: "read",
+    });
+    expect(core.MAX_REVIEW_BODY_CHARS).toBe(60_000);
+    expect(core.MAX_INLINE_COMMENTS).toBe(30);
+    expect(core.SIMULATED_REVIEW_BANNER).toContain("Simulated review");
+    expect(core.BOT_LOGIN_PATTERN.test("codereview-ai[bot]")).toBe(true);
+    expect(core.REVIEW_LIST_PAGE_SIZE).toBe(100);
+    expect(core.APP_REVIEW_CLAIM_TTL_SECONDS).toBe(7 * 24 * 60 * 60);
+    expect(core.APP_REVIEW_QUOTA_TTL_SECONDS).toBe(2 * 24 * 60 * 60);
+    for (const message of [
+      core.APP_CREDENTIALS_REJECTED_MESSAGE,
+      core.APP_NOT_INSTALLED_MESSAGE,
+      core.POST_REVIEW_REJECTED_MESSAGE,
+      core.APP_SLUG_RESPONSE_INVALID_MESSAGE,
+      core.APP_REVIEW_EVENT_INVALID_MESSAGE,
+    ]) {
+      expect(message.length).toBeGreaterThan(0);
+    }
+
+    // Zero secrets: the App reports itself unconfigured and the orchestrator skips without touching the store.
+    const config: core.CoreConfig = core.getConfig({});
+    const status: core.GithubAppStatus = core.githubAppStatus(config);
+    expect(status).toEqual({ configured: false, missing: [...core.GITHUB_APP_REQUIRED_VARS] });
+    const appConfig: core.GithubAppConfig = config.githubApp;
+    expect(appConfig).toMatchObject({ reviewMode: "single-agent", dailyLimit: 20 });
+    const mcp: core.McpConfig = config.mcp;
+    expect(mcp).toEqual({ authToken: null, authTokenInvalid: false });
+
+    const pingEvent: core.WebhookEvent = core.parseWebhookEvent("ping", {});
+    expect(pingEvent).toEqual({ type: "ping" });
+    expect(await core.verifyWebhookSignature("secret-value", "{}", null)).toBe(false);
+    const event: core.PullRequestWebhookEvent = {
+      type: "pull_request",
+      action: "opened",
+      installationId: 1,
+      owner: "octo-org",
+      repo: "hello-world",
+      number: 7,
+      headSha: "a".repeat(40),
+      private: false,
+      draft: false,
+    };
+    expect(core.pullRequestLabel(event)).toBe("octo-org/hello-world#7");
+    expect(core.appReviewClaimKey(event)).toBe(`ghapp:pr:1:octo-org/hello-world#7:${"a".repeat(40)}`);
+    const store = core.createMemoryStore();
+    const log = { info: () => {}, warn: () => {}, error: () => {} };
+    const deps: core.AppReviewDeps = { config, store, log };
+    const result: core.AppReviewResult = await core.handleAppReview(event, deps);
+    expect(result).toEqual({ status: "skipped", reason: "not_configured" });
+    expect(await store.get(core.appReviewClaimKey(event))).toBeNull();
+  });
+
   it("reviews a snippet with zero secrets through the barrel", async () => {
     const provider = core.createProvider({ config: core.getConfig({}) });
     const events: core.RunEvent[] = [];
