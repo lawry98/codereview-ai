@@ -6,8 +6,17 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { InputError } from "../errors";
 import { createRunEmitter } from "../events";
-import { createRunRecorder, type RunRecording } from "../runs/recording";
+import {
+  createRunRecorder,
+  MAX_RECORDING_BYTES,
+  parseRecording,
+  recordingByteLength,
+  type RunRecording,
+} from "../runs/recording";
+import { DEFAULT_REPLAY_PACING, replayDelays } from "../runs/replay";
 import { redactText } from "../runs/sanitize";
+import { getRun } from "../runs/share";
+import { createMemoryStore } from "../store/memory";
 import catalogJson from "./catalog.generated.json";
 import { buildDemoCatalog, buildDemoExample, serializeDemoCatalog } from "./build";
 import { getBundledRecording, getDemoCatalog, getDemoExample, isDemoSlug, listDemoExamples } from "./catalog";
@@ -20,7 +29,7 @@ import {
   readDemoRecordings,
   writeDemoArtifacts,
 } from "./fs";
-import { DemoCatalogSchema, DemoExampleSummarySchema, type DemoExample } from "./schema";
+import { demoRecordingId, DemoCatalogSchema, DemoExampleSummarySchema, type DemoExample } from "./schema";
 
 function simulatedRecording(id: string): RunRecording {
   const recorder = createRunRecorder();
@@ -94,8 +103,9 @@ describe("catalog lookups", () => {
       bugCount: 2,
     });
     const recording = getBundledRecording(`demo-ts-sql-injection`);
-    expect(summary?.recordingId).toBe(recording?.id ?? null);
-    expect(summary?.recordingSimulated).toBe(recording?.simulated ?? null);
+    expect(recording).not.toBeNull();
+    expect(summary?.recordingId).toBe("demo-ts-sql-injection");
+    expect(summary?.recordingSimulated).toBe(recording?.simulated);
   });
 
   it("returns full examples as copies, and null for unknown slugs", () => {
@@ -138,6 +148,61 @@ describe("ts-sql-injection answer key", () => {
       expect(content.toLowerCase(), path).not.toMatch(/injection|\bbug\b|vulnerab|todo|fixme/);
     }
     expect(`${example.pr.title}\n${example.pr.description}`.toLowerCase()).not.toMatch(/injection|bug|vulnerab|unbounded/);
+  });
+});
+
+describe("bundled recordings", () => {
+  it("exist for every example (and only for examples), linked from the gallery", () => {
+    const { examples, recordings } = getDemoCatalog();
+    expect(recordings.map((recording) => recording.id)).toEqual(
+      examples.map((example) => demoRecordingId(example.slug)),
+    );
+    for (const summary of listDemoExamples()) {
+      const recording = getBundledRecording(demoRecordingId(summary.slug));
+      expect(summary.recordingId, summary.slug).toBe(demoRecordingId(summary.slug));
+      expect(summary.recordingSimulated, summary.slug).toBe(recording?.simulated);
+    }
+  });
+
+  it("are complete, sanitized runs of their own example, labelled simulated when the Mock made them", async () => {
+    const store = createMemoryStore();
+    for (const example of getDemoCatalog().examples) {
+      const id = demoRecordingId(example.slug);
+      const recording = getBundledRecording(id);
+      expect(recording, id).not.toBeNull();
+      if (!recording) continue;
+
+      expect(parseRecording(recording), id).toEqual(recording);
+      expect(recording.target, id).toEqual({ kind: "demo", slug: example.slug });
+      expect(recording.expiresAt, id).toBeNull();
+      expect(recording.events.every((event) => event.runId === id), id).toBe(true);
+      const done = recording.events[recording.events.length - 1];
+      expect(done.type, id).toBe("done");
+      if (done.type !== "done") continue;
+      if (recording.provider === "mock") {
+        expect(recording.simulated, id).toBe(true);
+        expect(done.simulated, id).toBe(true);
+      }
+
+      const findings = recording.events.flatMap((event) => (event.type === "finding" ? [event.finding] : []));
+      expect(findings.length, id).toBe(done.findingCount);
+      for (const finding of findings) {
+        expect(finding.file, `${id}: finding ${finding.id}`).not.toBeNull();
+        expect(Object.keys(example.files), `${id}: finding ${finding.id}`).toContain(finding.file);
+      }
+
+      const json = JSON.stringify(recording);
+      for (const bug of example.answerKey.bugs) {
+        expect(json, `${id}: ${bug.id} explanation`).not.toContain(bug.explanation);
+      }
+      expect(redactText(json, []), `${id} holds a key-shaped string`).toBe(json);
+      expect(recordingByteLength(recording), id).toBeLessThanOrEqual(MAX_RECORDING_BYTES);
+
+      expect(await getRun(id, { store }), id).toEqual(recording);
+      const total = replayDelays(recording.events).reduce((sum, delay) => sum + delay, 0);
+      expect(total, id).toBeLessThanOrEqual(DEFAULT_REPLAY_PACING.maxTotalMs);
+      expect(DEFAULT_REPLAY_PACING.maxTotalMs).toBeLessThanOrEqual(60_000);
+    }
   });
 });
 

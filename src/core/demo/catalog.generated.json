@@ -443,5 +443,1414 @@
       }
     }
   ],
-  "recordings": []
+  "recordings": [
+    {
+      "v": 1,
+      "id": "demo-go-path-traversal",
+      "createdAt": "2026-12-23T10:57:10.540Z",
+      "expiresAt": null,
+      "target": {
+        "kind": "demo",
+        "slug": "go-path-traversal"
+      },
+      "label": "demo/go-path-traversal",
+      "provider": "mock",
+      "model": "mock-1",
+      "simulated": true,
+      "events": [
+        {
+          "v": 1,
+          "runId": "demo-go-path-traversal",
+          "seq": 0,
+          "ts": "2026-12-23T10:57:10.540Z",
+          "type": "step_started",
+          "stepId": "source",
+          "label": "Fetching demo/go-path-traversal",
+          "kind": "tool"
+        },
+        {
+          "v": 1,
+          "runId": "demo-go-path-traversal",
+          "seq": 1,
+          "ts": "2026-12-23T10:57:10.541Z",
+          "type": "step_started",
+          "stepId": "step-1",
+          "label": "Step 1",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-go-path-traversal",
+          "seq": 2,
+          "ts": "2026-12-23T10:57:10.542Z",
+          "type": "tool_call",
+          "stepId": "step-1",
+          "callId": "mock_1_1",
+          "name": "get_pr_diff",
+          "input": {}
+        },
+        {
+          "v": 1,
+          "runId": "demo-go-path-traversal",
+          "seq": 3,
+          "ts": "2026-12-23T10:57:10.543Z",
+          "type": "tool_result",
+          "stepId": "step-1",
+          "callId": "mock_1_1",
+          "name": "get_pr_diff",
+          "ok": true,
+          "summary": "2 changed files (+35 -0)"
+        },
+        {
+          "v": 1,
+          "runId": "demo-go-path-traversal",
+          "seq": 4,
+          "ts": "2026-12-23T10:57:10.544Z",
+          "type": "step_started",
+          "stepId": "step-2",
+          "label": "Step 2",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-go-path-traversal",
+          "seq": 5,
+          "ts": "2026-12-23T10:57:10.544Z",
+          "type": "tool_call",
+          "stepId": "step-2",
+          "callId": "mock_2_1",
+          "name": "read_file",
+          "input": {
+            "path": "exports.go",
+            "startLine": null,
+            "endLine": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-go-path-traversal",
+          "seq": 6,
+          "ts": "2026-12-23T10:57:10.545Z",
+          "type": "tool_result",
+          "stepId": "step-2",
+          "callId": "mock_2_1",
+          "name": "read_file",
+          "ok": true,
+          "summary": "Read exports.go lines 1-78 of 78"
+        },
+        {
+          "v": 1,
+          "runId": "demo-go-path-traversal",
+          "seq": 7,
+          "ts": "2026-12-23T10:57:10.545Z",
+          "type": "tool_call",
+          "stepId": "step-2",
+          "callId": "mock_2_2",
+          "name": "read_file",
+          "input": {
+            "path": "server.go",
+            "startLine": null,
+            "endLine": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-go-path-traversal",
+          "seq": 8,
+          "ts": "2026-12-23T10:57:10.545Z",
+          "type": "tool_result",
+          "stepId": "step-2",
+          "callId": "mock_2_2",
+          "name": "read_file",
+          "ok": true,
+          "summary": "Read server.go lines 1-49 of 49"
+        },
+        {
+          "v": 1,
+          "runId": "demo-go-path-traversal",
+          "seq": 9,
+          "ts": "2026-12-23T10:57:10.545Z",
+          "type": "step_started",
+          "stepId": "step-3",
+          "label": "Step 3",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-go-path-traversal",
+          "seq": 10,
+          "ts": "2026-12-23T10:57:10.546Z",
+          "type": "tool_call",
+          "stepId": "step-3",
+          "callId": "mock_3_1",
+          "name": "report_finding",
+          "input": {
+            "category": "refactoring",
+            "severity": "info",
+            "file": "exports.go",
+            "line": 72,
+            "endLine": null,
+            "issue": "Line is longer than 120 characters, which hurts readability.",
+            "suggestion": "Split the expression or extract well-named variables.",
+            "fixedCode": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-go-path-traversal",
+          "seq": 11,
+          "ts": "2026-12-23T10:57:10.547Z",
+          "type": "finding",
+          "finding": {
+            "category": "refactoring",
+            "severity": "info",
+            "file": "exports.go",
+            "line": 72,
+            "endLine": null,
+            "issue": "Line is longer than 120 characters, which hurts readability.",
+            "suggestion": "Split the expression or extract well-named variables.",
+            "fixedCode": null,
+            "id": "f1"
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-go-path-traversal",
+          "seq": 12,
+          "ts": "2026-12-23T10:57:10.548Z",
+          "type": "tool_result",
+          "stepId": "step-3",
+          "callId": "mock_3_1",
+          "name": "report_finding",
+          "ok": true,
+          "summary": "Recorded f1: info refactoring at exports.go:72"
+        },
+        {
+          "v": 1,
+          "runId": "demo-go-path-traversal",
+          "seq": 13,
+          "ts": "2026-12-23T10:57:10.548Z",
+          "type": "step_started",
+          "stepId": "step-4",
+          "label": "Step 4",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-go-path-traversal",
+          "seq": 14,
+          "ts": "2026-12-23T10:57:10.548Z",
+          "type": "tool_call",
+          "stepId": "step-4",
+          "callId": "mock_4_1",
+          "name": "finish",
+          "input": {
+            "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 2 files; 1 potential issue reported (0 critical, 0 warning, 1 info).",
+            "overallScore": 9
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-go-path-traversal",
+          "seq": 15,
+          "ts": "2026-12-23T10:57:10.548Z",
+          "type": "tool_result",
+          "stepId": "step-4",
+          "callId": "mock_4_1",
+          "name": "finish",
+          "ok": true,
+          "summary": "Finished with score 9/10"
+        },
+        {
+          "v": 1,
+          "runId": "demo-go-path-traversal",
+          "seq": 16,
+          "ts": "2026-12-23T10:57:10.548Z",
+          "type": "done",
+          "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 2 files; 1 potential issue reported (0 critical, 0 warning, 1 info).",
+          "overallScore": 9,
+          "findingCount": 1,
+          "usage": {
+            "inputTokens": 9773,
+            "outputTokens": 196
+          },
+          "provider": "mock",
+          "model": "mock-1",
+          "simulated": true,
+          "durationMs": 9,
+          "stopReason": "finished",
+          "steps": 4
+        }
+      ]
+    },
+    {
+      "v": 1,
+      "id": "demo-java-n-plus-one",
+      "createdAt": "2026-12-23T10:57:10.552Z",
+      "expiresAt": null,
+      "target": {
+        "kind": "demo",
+        "slug": "java-n-plus-one"
+      },
+      "label": "demo/java-n-plus-one",
+      "provider": "mock",
+      "model": "mock-1",
+      "simulated": true,
+      "events": [
+        {
+          "v": 1,
+          "runId": "demo-java-n-plus-one",
+          "seq": 0,
+          "ts": "2026-12-23T10:57:10.552Z",
+          "type": "step_started",
+          "stepId": "source",
+          "label": "Fetching demo/java-n-plus-one",
+          "kind": "tool"
+        },
+        {
+          "v": 1,
+          "runId": "demo-java-n-plus-one",
+          "seq": 1,
+          "ts": "2026-12-23T10:57:10.552Z",
+          "type": "step_started",
+          "stepId": "step-1",
+          "label": "Step 1",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-java-n-plus-one",
+          "seq": 2,
+          "ts": "2026-12-23T10:57:10.552Z",
+          "type": "tool_call",
+          "stepId": "step-1",
+          "callId": "mock_1_1",
+          "name": "get_pr_diff",
+          "input": {}
+        },
+        {
+          "v": 1,
+          "runId": "demo-java-n-plus-one",
+          "seq": 3,
+          "ts": "2026-12-23T10:57:10.552Z",
+          "type": "tool_result",
+          "stepId": "step-1",
+          "callId": "mock_1_1",
+          "name": "get_pr_diff",
+          "ok": true,
+          "summary": "3 changed files (+69 -0)"
+        },
+        {
+          "v": 1,
+          "runId": "demo-java-n-plus-one",
+          "seq": 4,
+          "ts": "2026-12-23T10:57:10.552Z",
+          "type": "step_started",
+          "stepId": "step-2",
+          "label": "Step 2",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-java-n-plus-one",
+          "seq": 5,
+          "ts": "2026-12-23T10:57:10.552Z",
+          "type": "tool_call",
+          "stepId": "step-2",
+          "callId": "mock_2_1",
+          "name": "read_file",
+          "input": {
+            "path": "src/main/java/com/example/orders/OrderRepository.java",
+            "startLine": null,
+            "endLine": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-java-n-plus-one",
+          "seq": 6,
+          "ts": "2026-12-23T10:57:10.552Z",
+          "type": "tool_result",
+          "stepId": "step-2",
+          "callId": "mock_2_1",
+          "name": "read_file",
+          "ok": true,
+          "summary": "Read src/main/java/com/example/orders/OrderRepository.java lines 1-19 of 19"
+        },
+        {
+          "v": 1,
+          "runId": "demo-java-n-plus-one",
+          "seq": 7,
+          "ts": "2026-12-23T10:57:10.553Z",
+          "type": "tool_call",
+          "stepId": "step-2",
+          "callId": "mock_2_2",
+          "name": "read_file",
+          "input": {
+            "path": "src/main/java/com/example/orders/RegionSales.java",
+            "startLine": null,
+            "endLine": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-java-n-plus-one",
+          "seq": 8,
+          "ts": "2026-12-23T10:57:10.553Z",
+          "type": "tool_result",
+          "stepId": "step-2",
+          "callId": "mock_2_2",
+          "name": "read_file",
+          "ok": true,
+          "summary": "Read src/main/java/com/example/orders/RegionSales.java lines 1-7 of 7"
+        },
+        {
+          "v": 1,
+          "runId": "demo-java-n-plus-one",
+          "seq": 9,
+          "ts": "2026-12-23T10:57:10.553Z",
+          "type": "tool_call",
+          "stepId": "step-2",
+          "callId": "mock_2_3",
+          "name": "read_file",
+          "input": {
+            "path": "src/main/java/com/example/orders/SalesReportService.java",
+            "startLine": null,
+            "endLine": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-java-n-plus-one",
+          "seq": 10,
+          "ts": "2026-12-23T10:57:10.553Z",
+          "type": "tool_result",
+          "stepId": "step-2",
+          "callId": "mock_2_3",
+          "name": "read_file",
+          "ok": true,
+          "summary": "Read src/main/java/com/example/orders/SalesReportService.java lines 1-58 of 58"
+        },
+        {
+          "v": 1,
+          "runId": "demo-java-n-plus-one",
+          "seq": 11,
+          "ts": "2026-12-23T10:57:10.553Z",
+          "type": "step_started",
+          "stepId": "step-3",
+          "label": "Step 3",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-java-n-plus-one",
+          "seq": 12,
+          "ts": "2026-12-23T10:57:10.553Z",
+          "type": "tool_call",
+          "stepId": "step-3",
+          "callId": "mock_3_1",
+          "name": "finish",
+          "input": {
+            "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 3 files; no common problem patterns were detected.",
+            "overallScore": 9
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-java-n-plus-one",
+          "seq": 13,
+          "ts": "2026-12-23T10:57:10.553Z",
+          "type": "tool_result",
+          "stepId": "step-3",
+          "callId": "mock_3_1",
+          "name": "finish",
+          "ok": true,
+          "summary": "Finished with score 9/10"
+        },
+        {
+          "v": 1,
+          "runId": "demo-java-n-plus-one",
+          "seq": 14,
+          "ts": "2026-12-23T10:57:10.553Z",
+          "type": "done",
+          "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 3 files; no common problem patterns were detected.",
+          "overallScore": 9,
+          "findingCount": 0,
+          "usage": {
+            "inputTokens": 7762,
+            "outputTokens": 173
+          },
+          "provider": "mock",
+          "model": "mock-1",
+          "simulated": true,
+          "durationMs": 1,
+          "stopReason": "finished",
+          "steps": 3
+        }
+      ]
+    },
+    {
+      "v": 1,
+      "id": "demo-js-jwt-decode",
+      "createdAt": "2026-12-23T10:57:10.554Z",
+      "expiresAt": null,
+      "target": {
+        "kind": "demo",
+        "slug": "js-jwt-decode"
+      },
+      "label": "demo/js-jwt-decode",
+      "provider": "mock",
+      "model": "mock-1",
+      "simulated": true,
+      "events": [
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 0,
+          "ts": "2026-12-23T10:57:10.554Z",
+          "type": "step_started",
+          "stepId": "source",
+          "label": "Fetching demo/js-jwt-decode",
+          "kind": "tool"
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 1,
+          "ts": "2026-12-23T10:57:10.554Z",
+          "type": "step_started",
+          "stepId": "step-1",
+          "label": "Step 1",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 2,
+          "ts": "2026-12-23T10:57:10.555Z",
+          "type": "tool_call",
+          "stepId": "step-1",
+          "callId": "mock_1_1",
+          "name": "get_pr_diff",
+          "input": {}
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 3,
+          "ts": "2026-12-23T10:57:10.555Z",
+          "type": "tool_result",
+          "stepId": "step-1",
+          "callId": "mock_1_1",
+          "name": "get_pr_diff",
+          "ok": true,
+          "summary": "5 changed files (+84 -16)"
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 4,
+          "ts": "2026-12-23T10:57:10.555Z",
+          "type": "step_started",
+          "stepId": "step-2",
+          "label": "Step 2",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 5,
+          "ts": "2026-12-23T10:57:10.555Z",
+          "type": "tool_call",
+          "stepId": "step-2",
+          "callId": "mock_2_1",
+          "name": "read_file",
+          "input": {
+            "path": "src/app.js",
+            "startLine": null,
+            "endLine": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 6,
+          "ts": "2026-12-23T10:57:10.555Z",
+          "type": "tool_result",
+          "stepId": "step-2",
+          "callId": "mock_2_1",
+          "name": "read_file",
+          "ok": true,
+          "summary": "Read src/app.js lines 1-37 of 37"
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 7,
+          "ts": "2026-12-23T10:57:10.555Z",
+          "type": "tool_call",
+          "stepId": "step-2",
+          "callId": "mock_2_2",
+          "name": "read_file",
+          "input": {
+            "path": "src/config.js",
+            "startLine": null,
+            "endLine": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 8,
+          "ts": "2026-12-23T10:57:10.555Z",
+          "type": "tool_result",
+          "stepId": "step-2",
+          "callId": "mock_2_2",
+          "name": "read_file",
+          "ok": true,
+          "summary": "Read src/config.js lines 1-16 of 16"
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 9,
+          "ts": "2026-12-23T10:57:10.555Z",
+          "type": "tool_call",
+          "stepId": "step-2",
+          "callId": "mock_2_3",
+          "name": "read_file",
+          "input": {
+            "path": "src/middleware/auth.js",
+            "startLine": null,
+            "endLine": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 10,
+          "ts": "2026-12-23T10:57:10.555Z",
+          "type": "tool_result",
+          "stepId": "step-2",
+          "callId": "mock_2_3",
+          "name": "read_file",
+          "ok": true,
+          "summary": "Read src/middleware/auth.js lines 1-40 of 40"
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 11,
+          "ts": "2026-12-23T10:57:10.555Z",
+          "type": "step_started",
+          "stepId": "step-3",
+          "label": "Step 3",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 12,
+          "ts": "2026-12-23T10:57:10.556Z",
+          "type": "tool_call",
+          "stepId": "step-3",
+          "callId": "mock_3_1",
+          "name": "report_finding",
+          "input": {
+            "category": "best_practice",
+            "severity": "info",
+            "file": "src/app.js",
+            "line": 33,
+            "endLine": null,
+            "issue": "Debug logging left in the code.",
+            "suggestion": "Remove it, or use a logger with levels.",
+            "fixedCode": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 13,
+          "ts": "2026-12-23T10:57:10.556Z",
+          "type": "finding",
+          "finding": {
+            "category": "best_practice",
+            "severity": "info",
+            "file": "src/app.js",
+            "line": 33,
+            "endLine": null,
+            "issue": "Debug logging left in the code.",
+            "suggestion": "Remove it, or use a logger with levels.",
+            "fixedCode": null,
+            "id": "f1"
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 14,
+          "ts": "2026-12-23T10:57:10.556Z",
+          "type": "tool_result",
+          "stepId": "step-3",
+          "callId": "mock_3_1",
+          "name": "report_finding",
+          "ok": true,
+          "summary": "Recorded f1: info best practice at src/app.js:33"
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 15,
+          "ts": "2026-12-23T10:57:10.556Z",
+          "type": "step_started",
+          "stepId": "step-4",
+          "label": "Step 4",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 16,
+          "ts": "2026-12-23T10:57:10.556Z",
+          "type": "tool_call",
+          "stepId": "step-4",
+          "callId": "mock_4_1",
+          "name": "finish",
+          "input": {
+            "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 3 files; 1 potential issue reported (0 critical, 0 warning, 1 info).",
+            "overallScore": 9
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 17,
+          "ts": "2026-12-23T10:57:10.556Z",
+          "type": "tool_result",
+          "stepId": "step-4",
+          "callId": "mock_4_1",
+          "name": "finish",
+          "ok": true,
+          "summary": "Finished with score 9/10"
+        },
+        {
+          "v": 1,
+          "runId": "demo-js-jwt-decode",
+          "seq": 18,
+          "ts": "2026-12-23T10:57:10.556Z",
+          "type": "done",
+          "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 3 files; 1 potential issue reported (0 critical, 0 warning, 1 info).",
+          "overallScore": 9,
+          "findingCount": 1,
+          "usage": {
+            "inputTokens": 13212,
+            "outputTokens": 215
+          },
+          "provider": "mock",
+          "model": "mock-1",
+          "simulated": true,
+          "durationMs": 2,
+          "stopReason": "finished",
+          "steps": 4
+        }
+      ]
+    },
+    {
+      "v": 1,
+      "id": "demo-py-pagination-off-by-one",
+      "createdAt": "2026-12-23T10:57:10.558Z",
+      "expiresAt": null,
+      "target": {
+        "kind": "demo",
+        "slug": "py-pagination-off-by-one"
+      },
+      "label": "demo/py-pagination-off-by-one",
+      "provider": "mock",
+      "model": "mock-1",
+      "simulated": true,
+      "events": [
+        {
+          "v": 1,
+          "runId": "demo-py-pagination-off-by-one",
+          "seq": 0,
+          "ts": "2026-12-23T10:57:10.558Z",
+          "type": "step_started",
+          "stepId": "source",
+          "label": "Fetching demo/py-pagination-off-by-one",
+          "kind": "tool"
+        },
+        {
+          "v": 1,
+          "runId": "demo-py-pagination-off-by-one",
+          "seq": 1,
+          "ts": "2026-12-23T10:57:10.558Z",
+          "type": "step_started",
+          "stepId": "step-1",
+          "label": "Step 1",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-py-pagination-off-by-one",
+          "seq": 2,
+          "ts": "2026-12-23T10:57:10.558Z",
+          "type": "tool_call",
+          "stepId": "step-1",
+          "callId": "mock_1_1",
+          "name": "get_pr_diff",
+          "input": {}
+        },
+        {
+          "v": 1,
+          "runId": "demo-py-pagination-off-by-one",
+          "seq": 3,
+          "ts": "2026-12-23T10:57:10.558Z",
+          "type": "tool_result",
+          "stepId": "step-1",
+          "callId": "mock_1_1",
+          "name": "get_pr_diff",
+          "ok": true,
+          "summary": "2 changed files (+93 -6)"
+        },
+        {
+          "v": 1,
+          "runId": "demo-py-pagination-off-by-one",
+          "seq": 4,
+          "ts": "2026-12-23T10:57:10.558Z",
+          "type": "step_started",
+          "stepId": "step-2",
+          "label": "Step 2",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-py-pagination-off-by-one",
+          "seq": 5,
+          "ts": "2026-12-23T10:57:10.558Z",
+          "type": "tool_call",
+          "stepId": "step-2",
+          "callId": "mock_2_1",
+          "name": "read_file",
+          "input": {
+            "path": "catalog/pagination.py",
+            "startLine": null,
+            "endLine": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-py-pagination-off-by-one",
+          "seq": 6,
+          "ts": "2026-12-23T10:57:10.558Z",
+          "type": "tool_result",
+          "stepId": "step-2",
+          "callId": "mock_2_1",
+          "name": "read_file",
+          "ok": true,
+          "summary": "Read catalog/pagination.py lines 1-65 of 65"
+        },
+        {
+          "v": 1,
+          "runId": "demo-py-pagination-off-by-one",
+          "seq": 7,
+          "ts": "2026-12-23T10:57:10.558Z",
+          "type": "tool_call",
+          "stepId": "step-2",
+          "callId": "mock_2_2",
+          "name": "read_file",
+          "input": {
+            "path": "catalog/routes.py",
+            "startLine": null,
+            "endLine": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-py-pagination-off-by-one",
+          "seq": 8,
+          "ts": "2026-12-23T10:57:10.558Z",
+          "type": "tool_result",
+          "stepId": "step-2",
+          "callId": "mock_2_2",
+          "name": "read_file",
+          "ok": true,
+          "summary": "Read catalog/routes.py lines 1-56 of 56"
+        },
+        {
+          "v": 1,
+          "runId": "demo-py-pagination-off-by-one",
+          "seq": 9,
+          "ts": "2026-12-23T10:57:10.558Z",
+          "type": "step_started",
+          "stepId": "step-3",
+          "label": "Step 3",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-py-pagination-off-by-one",
+          "seq": 10,
+          "ts": "2026-12-23T10:57:10.559Z",
+          "type": "tool_call",
+          "stepId": "step-3",
+          "callId": "mock_3_1",
+          "name": "finish",
+          "input": {
+            "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 2 files; no common problem patterns were detected.",
+            "overallScore": 9
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-py-pagination-off-by-one",
+          "seq": 11,
+          "ts": "2026-12-23T10:57:10.559Z",
+          "type": "tool_result",
+          "stepId": "step-3",
+          "callId": "mock_3_1",
+          "name": "finish",
+          "ok": true,
+          "summary": "Finished with score 9/10"
+        },
+        {
+          "v": 1,
+          "runId": "demo-py-pagination-off-by-one",
+          "seq": 12,
+          "ts": "2026-12-23T10:57:10.559Z",
+          "type": "done",
+          "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 2 files; no common problem patterns were detected.",
+          "overallScore": 9,
+          "findingCount": 0,
+          "usage": {
+            "inputTokens": 8014,
+            "outputTokens": 121
+          },
+          "provider": "mock",
+          "model": "mock-1",
+          "simulated": true,
+          "durationMs": 1,
+          "stopReason": "finished",
+          "steps": 3
+        }
+      ]
+    },
+    {
+      "v": 1,
+      "id": "demo-react-stale-interval",
+      "createdAt": "2026-12-23T10:57:10.560Z",
+      "expiresAt": null,
+      "target": {
+        "kind": "demo",
+        "slug": "react-stale-interval"
+      },
+      "label": "demo/react-stale-interval",
+      "provider": "mock",
+      "model": "mock-1",
+      "simulated": true,
+      "events": [
+        {
+          "v": 1,
+          "runId": "demo-react-stale-interval",
+          "seq": 0,
+          "ts": "2026-12-23T10:57:10.560Z",
+          "type": "step_started",
+          "stepId": "source",
+          "label": "Fetching demo/react-stale-interval",
+          "kind": "tool"
+        },
+        {
+          "v": 1,
+          "runId": "demo-react-stale-interval",
+          "seq": 1,
+          "ts": "2026-12-23T10:57:10.560Z",
+          "type": "step_started",
+          "stepId": "step-1",
+          "label": "Step 1",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-react-stale-interval",
+          "seq": 2,
+          "ts": "2026-12-23T10:57:10.560Z",
+          "type": "tool_call",
+          "stepId": "step-1",
+          "callId": "mock_1_1",
+          "name": "get_pr_diff",
+          "input": {}
+        },
+        {
+          "v": 1,
+          "runId": "demo-react-stale-interval",
+          "seq": 3,
+          "ts": "2026-12-23T10:57:10.560Z",
+          "type": "tool_result",
+          "stepId": "step-1",
+          "callId": "mock_1_1",
+          "name": "get_pr_diff",
+          "ok": true,
+          "summary": "3 changed files (+100 -0)"
+        },
+        {
+          "v": 1,
+          "runId": "demo-react-stale-interval",
+          "seq": 4,
+          "ts": "2026-12-23T10:57:10.560Z",
+          "type": "step_started",
+          "stepId": "step-2",
+          "label": "Step 2",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-react-stale-interval",
+          "seq": 5,
+          "ts": "2026-12-23T10:57:10.560Z",
+          "type": "tool_call",
+          "stepId": "step-2",
+          "callId": "mock_2_1",
+          "name": "read_file",
+          "input": {
+            "path": "src/App.tsx",
+            "startLine": null,
+            "endLine": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-react-stale-interval",
+          "seq": 6,
+          "ts": "2026-12-23T10:57:10.560Z",
+          "type": "tool_result",
+          "stepId": "step-2",
+          "callId": "mock_2_1",
+          "name": "read_file",
+          "ok": true,
+          "summary": "Read src/App.tsx lines 1-16 of 16"
+        },
+        {
+          "v": 1,
+          "runId": "demo-react-stale-interval",
+          "seq": 7,
+          "ts": "2026-12-23T10:57:10.560Z",
+          "type": "tool_call",
+          "stepId": "step-2",
+          "callId": "mock_2_2",
+          "name": "read_file",
+          "input": {
+            "path": "src/api.ts",
+            "startLine": null,
+            "endLine": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-react-stale-interval",
+          "seq": 8,
+          "ts": "2026-12-23T10:57:10.560Z",
+          "type": "tool_result",
+          "stepId": "step-2",
+          "callId": "mock_2_2",
+          "name": "read_file",
+          "ok": true,
+          "summary": "Read src/api.ts lines 1-41 of 41"
+        },
+        {
+          "v": 1,
+          "runId": "demo-react-stale-interval",
+          "seq": 9,
+          "ts": "2026-12-23T10:57:10.560Z",
+          "type": "tool_call",
+          "stepId": "step-2",
+          "callId": "mock_2_3",
+          "name": "read_file",
+          "input": {
+            "path": "src/components/TicketQueue.tsx",
+            "startLine": null,
+            "endLine": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-react-stale-interval",
+          "seq": 10,
+          "ts": "2026-12-23T10:57:10.560Z",
+          "type": "tool_result",
+          "stepId": "step-2",
+          "callId": "mock_2_3",
+          "name": "read_file",
+          "ok": true,
+          "summary": "Read src/components/TicketQueue.tsx lines 1-82 of 82"
+        },
+        {
+          "v": 1,
+          "runId": "demo-react-stale-interval",
+          "seq": 11,
+          "ts": "2026-12-23T10:57:10.560Z",
+          "type": "step_started",
+          "stepId": "step-3",
+          "label": "Step 3",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-react-stale-interval",
+          "seq": 12,
+          "ts": "2026-12-23T10:57:10.561Z",
+          "type": "tool_call",
+          "stepId": "step-3",
+          "callId": "mock_3_1",
+          "name": "finish",
+          "input": {
+            "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 3 files; no common problem patterns were detected.",
+            "overallScore": 9
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-react-stale-interval",
+          "seq": 13,
+          "ts": "2026-12-23T10:57:10.561Z",
+          "type": "tool_result",
+          "stepId": "step-3",
+          "callId": "mock_3_1",
+          "name": "finish",
+          "ok": true,
+          "summary": "Finished with score 9/10"
+        },
+        {
+          "v": 1,
+          "runId": "demo-react-stale-interval",
+          "seq": 14,
+          "ts": "2026-12-23T10:57:10.561Z",
+          "type": "done",
+          "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 3 files; no common problem patterns were detected.",
+          "overallScore": 9,
+          "findingCount": 0,
+          "usage": {
+            "inputTokens": 7991,
+            "outputTokens": 146
+          },
+          "provider": "mock",
+          "model": "mock-1",
+          "simulated": true,
+          "durationMs": 1,
+          "stopReason": "finished",
+          "steps": 3
+        }
+      ]
+    },
+    {
+      "v": 1,
+      "id": "demo-ts-sql-injection",
+      "createdAt": "2026-12-23T10:57:10.562Z",
+      "expiresAt": null,
+      "target": {
+        "kind": "demo",
+        "slug": "ts-sql-injection"
+      },
+      "label": "demo/ts-sql-injection",
+      "provider": "mock",
+      "model": "mock-1",
+      "simulated": true,
+      "events": [
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 0,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "step_started",
+          "stepId": "source",
+          "label": "Fetching demo/ts-sql-injection",
+          "kind": "tool"
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 1,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "step_started",
+          "stepId": "step-1",
+          "label": "Step 1",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 2,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "tool_call",
+          "stepId": "step-1",
+          "callId": "mock_1_1",
+          "name": "get_pr_diff",
+          "input": {}
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 3,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "tool_result",
+          "stepId": "step-1",
+          "callId": "mock_1_1",
+          "name": "get_pr_diff",
+          "ok": true,
+          "summary": "1 changed file (+21 -0)"
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 4,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "step_started",
+          "stepId": "step-2",
+          "label": "Step 2",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 5,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "tool_call",
+          "stepId": "step-2",
+          "callId": "mock_2_1",
+          "name": "read_file",
+          "input": {
+            "path": "src/routes/products.ts",
+            "startLine": null,
+            "endLine": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 6,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "tool_result",
+          "stepId": "step-2",
+          "callId": "mock_2_1",
+          "name": "read_file",
+          "ok": true,
+          "summary": "Read src/routes/products.ts lines 1-83 of 83"
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 7,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "step_started",
+          "stepId": "step-3",
+          "label": "Step 3",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 8,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "tool_call",
+          "stepId": "step-3",
+          "callId": "mock_3_1",
+          "name": "report_finding",
+          "input": {
+            "category": "security",
+            "severity": "critical",
+            "file": "src/routes/products.ts",
+            "line": 37,
+            "endLine": null,
+            "issue": "SQL query appears to be built with string concatenation or interpolation, which allows SQL injection.",
+            "suggestion": "Use parameterized queries or prepared statements and pass user values as bound parameters.",
+            "fixedCode": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 9,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "finding",
+          "finding": {
+            "category": "security",
+            "severity": "critical",
+            "file": "src/routes/products.ts",
+            "line": 37,
+            "endLine": null,
+            "issue": "SQL query appears to be built with string concatenation or interpolation, which allows SQL injection.",
+            "suggestion": "Use parameterized queries or prepared statements and pass user values as bound parameters.",
+            "fixedCode": null,
+            "id": "f1"
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 10,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "tool_result",
+          "stepId": "step-3",
+          "callId": "mock_3_1",
+          "name": "report_finding",
+          "ok": true,
+          "summary": "Recorded f1: critical security at src/routes/products.ts:37"
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 11,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "tool_call",
+          "stepId": "step-3",
+          "callId": "mock_3_2",
+          "name": "report_finding",
+          "input": {
+            "category": "security",
+            "severity": "critical",
+            "file": "src/routes/products.ts",
+            "line": 55,
+            "endLine": null,
+            "issue": "SQL query appears to be built with string concatenation or interpolation, which allows SQL injection.",
+            "suggestion": "Use parameterized queries or prepared statements and pass user values as bound parameters.",
+            "fixedCode": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 12,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "finding",
+          "finding": {
+            "category": "security",
+            "severity": "critical",
+            "file": "src/routes/products.ts",
+            "line": 55,
+            "endLine": null,
+            "issue": "SQL query appears to be built with string concatenation or interpolation, which allows SQL injection.",
+            "suggestion": "Use parameterized queries or prepared statements and pass user values as bound parameters.",
+            "fixedCode": null,
+            "id": "f2"
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 13,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "tool_result",
+          "stepId": "step-3",
+          "callId": "mock_3_2",
+          "name": "report_finding",
+          "ok": true,
+          "summary": "Recorded f2: critical security at src/routes/products.ts:55"
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 14,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "tool_call",
+          "stepId": "step-3",
+          "callId": "mock_3_3",
+          "name": "report_finding",
+          "input": {
+            "category": "security",
+            "severity": "critical",
+            "file": "src/routes/products.ts",
+            "line": 74,
+            "endLine": null,
+            "issue": "SQL query appears to be built with string concatenation or interpolation, which allows SQL injection.",
+            "suggestion": "Use parameterized queries or prepared statements and pass user values as bound parameters.",
+            "fixedCode": null
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 15,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "finding",
+          "finding": {
+            "category": "security",
+            "severity": "critical",
+            "file": "src/routes/products.ts",
+            "line": 74,
+            "endLine": null,
+            "issue": "SQL query appears to be built with string concatenation or interpolation, which allows SQL injection.",
+            "suggestion": "Use parameterized queries or prepared statements and pass user values as bound parameters.",
+            "fixedCode": null,
+            "id": "f3"
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 16,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "tool_result",
+          "stepId": "step-3",
+          "callId": "mock_3_3",
+          "name": "report_finding",
+          "ok": true,
+          "summary": "Recorded f3: critical security at src/routes/products.ts:74"
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 17,
+          "ts": "2026-12-23T10:57:10.562Z",
+          "type": "step_started",
+          "stepId": "step-4",
+          "label": "Step 4",
+          "kind": "review"
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 18,
+          "ts": "2026-12-23T10:57:10.563Z",
+          "type": "tool_call",
+          "stepId": "step-4",
+          "callId": "mock_4_1",
+          "name": "finish",
+          "input": {
+            "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 1 file; 3 potential issues reported (3 critical, 0 warning, 0 info).",
+            "overallScore": 1
+          }
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 19,
+          "ts": "2026-12-23T10:57:10.563Z",
+          "type": "tool_result",
+          "stepId": "step-4",
+          "callId": "mock_4_1",
+          "name": "finish",
+          "ok": true,
+          "summary": "Finished with score 1/10"
+        },
+        {
+          "v": 1,
+          "runId": "demo-ts-sql-injection",
+          "seq": 20,
+          "ts": "2026-12-23T10:57:10.563Z",
+          "type": "done",
+          "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 1 file; 3 potential issues reported (3 critical, 0 warning, 0 info).",
+          "overallScore": 1,
+          "findingCount": 3,
+          "usage": {
+            "inputTokens": 8567,
+            "outputTokens": 391
+          },
+          "provider": "mock",
+          "model": "mock-1",
+          "simulated": true,
+          "durationMs": 1,
+          "stopReason": "finished",
+          "steps": 4
+        }
+      ]
+    }
+  ]
 }

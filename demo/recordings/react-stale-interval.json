@@ -1,0 +1,206 @@
+{
+  "v": 1,
+  "id": "demo-react-stale-interval",
+  "createdAt": "2026-12-23T10:57:10.560Z",
+  "expiresAt": null,
+  "target": {
+    "kind": "demo",
+    "slug": "react-stale-interval"
+  },
+  "label": "demo/react-stale-interval",
+  "provider": "mock",
+  "model": "mock-1",
+  "simulated": true,
+  "events": [
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 0,
+      "ts": "2026-12-23T10:57:10.560Z",
+      "type": "step_started",
+      "stepId": "source",
+      "label": "Fetching demo/react-stale-interval",
+      "kind": "tool"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 1,
+      "ts": "2026-12-23T10:57:10.560Z",
+      "type": "step_started",
+      "stepId": "step-1",
+      "label": "Step 1",
+      "kind": "review"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 2,
+      "ts": "2026-12-23T10:57:10.560Z",
+      "type": "tool_call",
+      "stepId": "step-1",
+      "callId": "mock_1_1",
+      "name": "get_pr_diff",
+      "input": {}
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 3,
+      "ts": "2026-12-23T10:57:10.560Z",
+      "type": "tool_result",
+      "stepId": "step-1",
+      "callId": "mock_1_1",
+      "name": "get_pr_diff",
+      "ok": true,
+      "summary": "3 changed files (+100 -0)"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 4,
+      "ts": "2026-12-23T10:57:10.560Z",
+      "type": "step_started",
+      "stepId": "step-2",
+      "label": "Step 2",
+      "kind": "review"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 5,
+      "ts": "2026-12-23T10:57:10.560Z",
+      "type": "tool_call",
+      "stepId": "step-2",
+      "callId": "mock_2_1",
+      "name": "read_file",
+      "input": {
+        "path": "src/App.tsx",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 6,
+      "ts": "2026-12-23T10:57:10.560Z",
+      "type": "tool_result",
+      "stepId": "step-2",
+      "callId": "mock_2_1",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/App.tsx lines 1-16 of 16"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 7,
+      "ts": "2026-12-23T10:57:10.560Z",
+      "type": "tool_call",
+      "stepId": "step-2",
+      "callId": "mock_2_2",
+      "name": "read_file",
+      "input": {
+        "path": "src/api.ts",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 8,
+      "ts": "2026-12-23T10:57:10.560Z",
+      "type": "tool_result",
+      "stepId": "step-2",
+      "callId": "mock_2_2",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/api.ts lines 1-41 of 41"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 9,
+      "ts": "2026-12-23T10:57:10.560Z",
+      "type": "tool_call",
+      "stepId": "step-2",
+      "callId": "mock_2_3",
+      "name": "read_file",
+      "input": {
+        "path": "src/components/TicketQueue.tsx",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 10,
+      "ts": "2026-12-23T10:57:10.560Z",
+      "type": "tool_result",
+      "stepId": "step-2",
+      "callId": "mock_2_3",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/components/TicketQueue.tsx lines 1-82 of 82"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 11,
+      "ts": "2026-12-23T10:57:10.560Z",
+      "type": "step_started",
+      "stepId": "step-3",
+      "label": "Step 3",
+      "kind": "review"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 12,
+      "ts": "2026-12-23T10:57:10.561Z",
+      "type": "tool_call",
+      "stepId": "step-3",
+      "callId": "mock_3_1",
+      "name": "finish",
+      "input": {
+        "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 3 files; no common problem patterns were detected.",
+        "overallScore": 9
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 13,
+      "ts": "2026-12-23T10:57:10.561Z",
+      "type": "tool_result",
+      "stepId": "step-3",
+      "callId": "mock_3_1",
+      "name": "finish",
+      "ok": true,
+      "summary": "Finished with score 9/10"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 14,
+      "ts": "2026-12-23T10:57:10.561Z",
+      "type": "done",
+      "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 3 files; no common problem patterns were detected.",
+      "overallScore": 9,
+      "findingCount": 0,
+      "usage": {
+        "inputTokens": 7991,
+        "outputTokens": 146
+      },
+      "provider": "mock",
+      "model": "mock-1",
+      "simulated": true,
+      "durationMs": 1,
+      "stopReason": "finished",
+      "steps": 3
+    }
+  ]
+}

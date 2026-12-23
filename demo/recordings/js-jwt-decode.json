@@ -1,0 +1,266 @@
+{
+  "v": 1,
+  "id": "demo-js-jwt-decode",
+  "createdAt": "2026-12-23T10:57:10.554Z",
+  "expiresAt": null,
+  "target": {
+    "kind": "demo",
+    "slug": "js-jwt-decode"
+  },
+  "label": "demo/js-jwt-decode",
+  "provider": "mock",
+  "model": "mock-1",
+  "simulated": true,
+  "events": [
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 0,
+      "ts": "2026-12-23T10:57:10.554Z",
+      "type": "step_started",
+      "stepId": "source",
+      "label": "Fetching demo/js-jwt-decode",
+      "kind": "tool"
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 1,
+      "ts": "2026-12-23T10:57:10.554Z",
+      "type": "step_started",
+      "stepId": "step-1",
+      "label": "Step 1",
+      "kind": "review"
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 2,
+      "ts": "2026-12-23T10:57:10.555Z",
+      "type": "tool_call",
+      "stepId": "step-1",
+      "callId": "mock_1_1",
+      "name": "get_pr_diff",
+      "input": {}
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 3,
+      "ts": "2026-12-23T10:57:10.555Z",
+      "type": "tool_result",
+      "stepId": "step-1",
+      "callId": "mock_1_1",
+      "name": "get_pr_diff",
+      "ok": true,
+      "summary": "5 changed files (+84 -16)"
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 4,
+      "ts": "2026-12-23T10:57:10.555Z",
+      "type": "step_started",
+      "stepId": "step-2",
+      "label": "Step 2",
+      "kind": "review"
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 5,
+      "ts": "2026-12-23T10:57:10.555Z",
+      "type": "tool_call",
+      "stepId": "step-2",
+      "callId": "mock_2_1",
+      "name": "read_file",
+      "input": {
+        "path": "src/app.js",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 6,
+      "ts": "2026-12-23T10:57:10.555Z",
+      "type": "tool_result",
+      "stepId": "step-2",
+      "callId": "mock_2_1",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/app.js lines 1-37 of 37"
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 7,
+      "ts": "2026-12-23T10:57:10.555Z",
+      "type": "tool_call",
+      "stepId": "step-2",
+      "callId": "mock_2_2",
+      "name": "read_file",
+      "input": {
+        "path": "src/config.js",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 8,
+      "ts": "2026-12-23T10:57:10.555Z",
+      "type": "tool_result",
+      "stepId": "step-2",
+      "callId": "mock_2_2",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/config.js lines 1-16 of 16"
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 9,
+      "ts": "2026-12-23T10:57:10.555Z",
+      "type": "tool_call",
+      "stepId": "step-2",
+      "callId": "mock_2_3",
+      "name": "read_file",
+      "input": {
+        "path": "src/middleware/auth.js",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 10,
+      "ts": "2026-12-23T10:57:10.555Z",
+      "type": "tool_result",
+      "stepId": "step-2",
+      "callId": "mock_2_3",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/middleware/auth.js lines 1-40 of 40"
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 11,
+      "ts": "2026-12-23T10:57:10.555Z",
+      "type": "step_started",
+      "stepId": "step-3",
+      "label": "Step 3",
+      "kind": "review"
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 12,
+      "ts": "2026-12-23T10:57:10.556Z",
+      "type": "tool_call",
+      "stepId": "step-3",
+      "callId": "mock_3_1",
+      "name": "report_finding",
+      "input": {
+        "category": "best_practice",
+        "severity": "info",
+        "file": "src/app.js",
+        "line": 33,
+        "endLine": null,
+        "issue": "Debug logging left in the code.",
+        "suggestion": "Remove it, or use a logger with levels.",
+        "fixedCode": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 13,
+      "ts": "2026-12-23T10:57:10.556Z",
+      "type": "finding",
+      "finding": {
+        "category": "best_practice",
+        "severity": "info",
+        "file": "src/app.js",
+        "line": 33,
+        "endLine": null,
+        "issue": "Debug logging left in the code.",
+        "suggestion": "Remove it, or use a logger with levels.",
+        "fixedCode": null,
+        "id": "f1"
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 14,
+      "ts": "2026-12-23T10:57:10.556Z",
+      "type": "tool_result",
+      "stepId": "step-3",
+      "callId": "mock_3_1",
+      "name": "report_finding",
+      "ok": true,
+      "summary": "Recorded f1: info best practice at src/app.js:33"
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 15,
+      "ts": "2026-12-23T10:57:10.556Z",
+      "type": "step_started",
+      "stepId": "step-4",
+      "label": "Step 4",
+      "kind": "review"
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 16,
+      "ts": "2026-12-23T10:57:10.556Z",
+      "type": "tool_call",
+      "stepId": "step-4",
+      "callId": "mock_4_1",
+      "name": "finish",
+      "input": {
+        "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 3 files; 1 potential issue reported (0 critical, 0 warning, 1 info).",
+        "overallScore": 9
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 17,
+      "ts": "2026-12-23T10:57:10.556Z",
+      "type": "tool_result",
+      "stepId": "step-4",
+      "callId": "mock_4_1",
+      "name": "finish",
+      "ok": true,
+      "summary": "Finished with score 9/10"
+    },
+    {
+      "v": 1,
+      "runId": "demo-js-jwt-decode",
+      "seq": 18,
+      "ts": "2026-12-23T10:57:10.556Z",
+      "type": "done",
+      "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 3 files; 1 potential issue reported (0 critical, 0 warning, 1 info).",
+      "overallScore": 9,
+      "findingCount": 1,
+      "usage": {
+        "inputTokens": 13212,
+        "outputTokens": 215
+      },
+      "provider": "mock",
+      "model": "mock-1",
+      "simulated": true,
+      "durationMs": 2,
+      "stopReason": "finished",
+      "steps": 4
+    }
+  ]
+}

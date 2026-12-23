@@ -49,9 +49,9 @@ P2-T10 | done | 1 | 740c313 | review route: credits, BYOK, share save
 P2-T11 | done | 1 | 6b49685 | analyze on credits+BYOK; old limiter removed
 P2-T12 | done | 1 | 5354627 | /api/demo/examples + /api/runs/[id]
 P2-T13 | done | 1 | 9f5c688 | useReviewRun demo/BYOK/credits/share/replay
-P2-T14 | in-progress | 0 | - |
-P2-T15 | in-progress | 0 | - |
-P2-T16 | in-progress | 0 | - |
+P2-T14 | done | 1 | e453186 | DemoExamples gallery
+P2-T15 | done | 1 | fd149ef | ByokPanel + CreditsNotice
+P2-T16 | done | 1 | 551699d | /r/[id] + RunReplay + ShareLinkButton; X-Robots-Tag
 P2-T17 | todo | 0 | - |
-P2-T18 | todo | 0 | - |
+P2-T18 | in-progress | 0 | - |
 P2-T19 | todo | 0 | - |

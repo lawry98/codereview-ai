@@ -344,6 +344,21 @@ describe("core public API", () => {
     expect(events.at(-1)).toMatchObject({ type: "done", simulated: true });
   });
 
+  it("records a demo run and serves the bundled recordings through the barrel (P2)", async () => {
+    expect(typeof core.recordRun).toBe("function");
+    const config = core.getConfig({});
+    const provider = core.createProvider({ config });
+    const options: core.RecordRunOptions = { provider, id: "demo-ts-sql-injection", config };
+    const recording = await core.recordRun({ demo: "ts-sql-injection" }, options);
+    expect(core.parseRecording(recording)).toEqual(recording);
+    expect(recording).toMatchObject({ id: "demo-ts-sql-injection", provider: "mock", simulated: true });
+    expect(recording.expiresAt).toBeNull();
+
+    const bundled = await core.getRun("demo-ts-sql-injection", { store: core.createMemoryStore() });
+    expect(bundled).toMatchObject({ id: "demo-ts-sql-injection", target: { kind: "demo", slug: "ts-sql-injection" } });
+    expect(bundled?.simulated).toBe(bundled?.provider === "mock");
+  });
+
   it("reviews a snippet with zero secrets through the barrel", async () => {
     const provider = core.createProvider({ config: core.getConfig({}) });
     const events: core.RunEvent[] = [];

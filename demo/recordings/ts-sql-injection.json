@@ -1,0 +1,312 @@
+{
+  "v": 1,
+  "id": "demo-ts-sql-injection",
+  "createdAt": "2026-12-23T10:57:10.562Z",
+  "expiresAt": null,
+  "target": {
+    "kind": "demo",
+    "slug": "ts-sql-injection"
+  },
+  "label": "demo/ts-sql-injection",
+  "provider": "mock",
+  "model": "mock-1",
+  "simulated": true,
+  "events": [
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 0,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "step_started",
+      "stepId": "source",
+      "label": "Fetching demo/ts-sql-injection",
+      "kind": "tool"
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 1,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "step_started",
+      "stepId": "step-1",
+      "label": "Step 1",
+      "kind": "review"
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 2,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "tool_call",
+      "stepId": "step-1",
+      "callId": "mock_1_1",
+      "name": "get_pr_diff",
+      "input": {}
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 3,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "tool_result",
+      "stepId": "step-1",
+      "callId": "mock_1_1",
+      "name": "get_pr_diff",
+      "ok": true,
+      "summary": "1 changed file (+21 -0)"
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 4,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "step_started",
+      "stepId": "step-2",
+      "label": "Step 2",
+      "kind": "review"
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 5,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "tool_call",
+      "stepId": "step-2",
+      "callId": "mock_2_1",
+      "name": "read_file",
+      "input": {
+        "path": "src/routes/products.ts",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 6,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "tool_result",
+      "stepId": "step-2",
+      "callId": "mock_2_1",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/routes/products.ts lines 1-83 of 83"
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 7,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "step_started",
+      "stepId": "step-3",
+      "label": "Step 3",
+      "kind": "review"
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 8,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "tool_call",
+      "stepId": "step-3",
+      "callId": "mock_3_1",
+      "name": "report_finding",
+      "input": {
+        "category": "security",
+        "severity": "critical",
+        "file": "src/routes/products.ts",
+        "line": 37,
+        "endLine": null,
+        "issue": "SQL query appears to be built with string concatenation or interpolation, which allows SQL injection.",
+        "suggestion": "Use parameterized queries or prepared statements and pass user values as bound parameters.",
+        "fixedCode": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 9,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "finding",
+      "finding": {
+        "category": "security",
+        "severity": "critical",
+        "file": "src/routes/products.ts",
+        "line": 37,
+        "endLine": null,
+        "issue": "SQL query appears to be built with string concatenation or interpolation, which allows SQL injection.",
+        "suggestion": "Use parameterized queries or prepared statements and pass user values as bound parameters.",
+        "fixedCode": null,
+        "id": "f1"
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 10,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "tool_result",
+      "stepId": "step-3",
+      "callId": "mock_3_1",
+      "name": "report_finding",
+      "ok": true,
+      "summary": "Recorded f1: critical security at src/routes/products.ts:37"
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 11,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "tool_call",
+      "stepId": "step-3",
+      "callId": "mock_3_2",
+      "name": "report_finding",
+      "input": {
+        "category": "security",
+        "severity": "critical",
+        "file": "src/routes/products.ts",
+        "line": 55,
+        "endLine": null,
+        "issue": "SQL query appears to be built with string concatenation or interpolation, which allows SQL injection.",
+        "suggestion": "Use parameterized queries or prepared statements and pass user values as bound parameters.",
+        "fixedCode": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 12,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "finding",
+      "finding": {
+        "category": "security",
+        "severity": "critical",
+        "file": "src/routes/products.ts",
+        "line": 55,
+        "endLine": null,
+        "issue": "SQL query appears to be built with string concatenation or interpolation, which allows SQL injection.",
+        "suggestion": "Use parameterized queries or prepared statements and pass user values as bound parameters.",
+        "fixedCode": null,
+        "id": "f2"
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 13,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "tool_result",
+      "stepId": "step-3",
+      "callId": "mock_3_2",
+      "name": "report_finding",
+      "ok": true,
+      "summary": "Recorded f2: critical security at src/routes/products.ts:55"
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 14,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "tool_call",
+      "stepId": "step-3",
+      "callId": "mock_3_3",
+      "name": "report_finding",
+      "input": {
+        "category": "security",
+        "severity": "critical",
+        "file": "src/routes/products.ts",
+        "line": 74,
+        "endLine": null,
+        "issue": "SQL query appears to be built with string concatenation or interpolation, which allows SQL injection.",
+        "suggestion": "Use parameterized queries or prepared statements and pass user values as bound parameters.",
+        "fixedCode": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 15,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "finding",
+      "finding": {
+        "category": "security",
+        "severity": "critical",
+        "file": "src/routes/products.ts",
+        "line": 74,
+        "endLine": null,
+        "issue": "SQL query appears to be built with string concatenation or interpolation, which allows SQL injection.",
+        "suggestion": "Use parameterized queries or prepared statements and pass user values as bound parameters.",
+        "fixedCode": null,
+        "id": "f3"
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 16,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "tool_result",
+      "stepId": "step-3",
+      "callId": "mock_3_3",
+      "name": "report_finding",
+      "ok": true,
+      "summary": "Recorded f3: critical security at src/routes/products.ts:74"
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 17,
+      "ts": "2026-12-23T10:57:10.562Z",
+      "type": "step_started",
+      "stepId": "step-4",
+      "label": "Step 4",
+      "kind": "review"
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 18,
+      "ts": "2026-12-23T10:57:10.563Z",
+      "type": "tool_call",
+      "stepId": "step-4",
+      "callId": "mock_4_1",
+      "name": "finish",
+      "input": {
+        "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 1 file; 3 potential issues reported (3 critical, 0 warning, 0 info).",
+        "overallScore": 1
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 19,
+      "ts": "2026-12-23T10:57:10.563Z",
+      "type": "tool_result",
+      "stepId": "step-4",
+      "callId": "mock_4_1",
+      "name": "finish",
+      "ok": true,
+      "summary": "Finished with score 1/10"
+    },
+    {
+      "v": 1,
+      "runId": "demo-ts-sql-injection",
+      "seq": 20,
+      "ts": "2026-12-23T10:57:10.563Z",
+      "type": "done",
+      "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 1 file; 3 potential issues reported (3 critical, 0 warning, 0 info).",
+      "overallScore": 1,
+      "findingCount": 3,
+      "usage": {
+        "inputTokens": 8567,
+        "outputTokens": 391
+      },
+      "provider": "mock",
+      "model": "mock-1",
+      "simulated": true,
+      "durationMs": 1,
+      "stopReason": "finished",
+      "steps": 4
+    }
+  ]
+}

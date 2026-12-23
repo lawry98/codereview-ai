@@ -95,7 +95,8 @@ policy plays diff|list -> read x<=3 -> report (heuristics) -> finish ("Simulated
 - **RunRecording** (`runs/recording.ts`): `{ v: 1, id, createdAt, expiresAt|null, target|null, label, provider, model,
   simulated, events: RunEvent[] 1..2000 }`; refined: one runId, seq 0..n-1, exactly one terminal event and it is last,
   `simulated/provider/model` equal `done`'s; <= 512 KiB; `createRunRecorder()`. `npm run record [--slug s] [--live]` writes
-  `demo/recordings/<slug>.json` (id `demo-<slug>`); without `--live` the Mock records (`simulated: true`, shown "Simulated").
+  `demo/recordings/<slug>.json` (id `demo-<slug>`) via `recordRun` (`runs/record.ts`); without `--live` the Mock records
+  (`simulated: true`, shown "Simulated"); `--live` is capped by `--max-tokens` (default 600k, all runs).
 - **Sanitize**: `redactSecrets(value, secrets)` deep-replaces exact secrets (>= 8 chars: BYOK key + `secretValues(config)`)
   and key-shaped patterns (sk-ant-, sk-, gh?_, github_pat_, AKIA, xox?-, Bearer, PEM) with `[REDACTED]`; `createRedactingSink`,
   `sanitizeRecording`: every stored or shared run passes through it.

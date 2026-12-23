@@ -237,6 +237,7 @@ export {
   type SecretList,
   type SecretPattern,
 } from "./runs/sanitize";
+export { recordRun, type RecordRunOptions } from "./runs/record";
 
 // Share links and replay pacing (P2)
 export {

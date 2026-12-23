@@ -1,0 +1,239 @@
+{
+  "v": 1,
+  "id": "demo-go-path-traversal",
+  "createdAt": "2026-12-23T10:57:10.540Z",
+  "expiresAt": null,
+  "target": {
+    "kind": "demo",
+    "slug": "go-path-traversal"
+  },
+  "label": "demo/go-path-traversal",
+  "provider": "mock",
+  "model": "mock-1",
+  "simulated": true,
+  "events": [
+    {
+      "v": 1,
+      "runId": "demo-go-path-traversal",
+      "seq": 0,
+      "ts": "2026-12-23T10:57:10.540Z",
+      "type": "step_started",
+      "stepId": "source",
+      "label": "Fetching demo/go-path-traversal",
+      "kind": "tool"
+    },
+    {
+      "v": 1,
+      "runId": "demo-go-path-traversal",
+      "seq": 1,
+      "ts": "2026-12-23T10:57:10.541Z",
+      "type": "step_started",
+      "stepId": "step-1",
+      "label": "Step 1",
+      "kind": "review"
+    },
+    {
+      "v": 1,
+      "runId": "demo-go-path-traversal",
+      "seq": 2,
+      "ts": "2026-12-23T10:57:10.542Z",
+      "type": "tool_call",
+      "stepId": "step-1",
+      "callId": "mock_1_1",
+      "name": "get_pr_diff",
+      "input": {}
+    },
+    {
+      "v": 1,
+      "runId": "demo-go-path-traversal",
+      "seq": 3,
+      "ts": "2026-12-23T10:57:10.543Z",
+      "type": "tool_result",
+      "stepId": "step-1",
+      "callId": "mock_1_1",
+      "name": "get_pr_diff",
+      "ok": true,
+      "summary": "2 changed files (+35 -0)"
+    },
+    {
+      "v": 1,
+      "runId": "demo-go-path-traversal",
+      "seq": 4,
+      "ts": "2026-12-23T10:57:10.544Z",
+      "type": "step_started",
+      "stepId": "step-2",
+      "label": "Step 2",
+      "kind": "review"
+    },
+    {
+      "v": 1,
+      "runId": "demo-go-path-traversal",
+      "seq": 5,
+      "ts": "2026-12-23T10:57:10.544Z",
+      "type": "tool_call",
+      "stepId": "step-2",
+      "callId": "mock_2_1",
+      "name": "read_file",
+      "input": {
+        "path": "exports.go",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-go-path-traversal",
+      "seq": 6,
+      "ts": "2026-12-23T10:57:10.545Z",
+      "type": "tool_result",
+      "stepId": "step-2",
+      "callId": "mock_2_1",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read exports.go lines 1-78 of 78"
+    },
+    {
+      "v": 1,
+      "runId": "demo-go-path-traversal",
+      "seq": 7,
+      "ts": "2026-12-23T10:57:10.545Z",
+      "type": "tool_call",
+      "stepId": "step-2",
+      "callId": "mock_2_2",
+      "name": "read_file",
+      "input": {
+        "path": "server.go",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-go-path-traversal",
+      "seq": 8,
+      "ts": "2026-12-23T10:57:10.545Z",
+      "type": "tool_result",
+      "stepId": "step-2",
+      "callId": "mock_2_2",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read server.go lines 1-49 of 49"
+    },
+    {
+      "v": 1,
+      "runId": "demo-go-path-traversal",
+      "seq": 9,
+      "ts": "2026-12-23T10:57:10.545Z",
+      "type": "step_started",
+      "stepId": "step-3",
+      "label": "Step 3",
+      "kind": "review"
+    },
+    {
+      "v": 1,
+      "runId": "demo-go-path-traversal",
+      "seq": 10,
+      "ts": "2026-12-23T10:57:10.546Z",
+      "type": "tool_call",
+      "stepId": "step-3",
+      "callId": "mock_3_1",
+      "name": "report_finding",
+      "input": {
+        "category": "refactoring",
+        "severity": "info",
+        "file": "exports.go",
+        "line": 72,
+        "endLine": null,
+        "issue": "Line is longer than 120 characters, which hurts readability.",
+        "suggestion": "Split the expression or extract well-named variables.",
+        "fixedCode": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-go-path-traversal",
+      "seq": 11,
+      "ts": "2026-12-23T10:57:10.547Z",
+      "type": "finding",
+      "finding": {
+        "category": "refactoring",
+        "severity": "info",
+        "file": "exports.go",
+        "line": 72,
+        "endLine": null,
+        "issue": "Line is longer than 120 characters, which hurts readability.",
+        "suggestion": "Split the expression or extract well-named variables.",
+        "fixedCode": null,
+        "id": "f1"
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-go-path-traversal",
+      "seq": 12,
+      "ts": "2026-12-23T10:57:10.548Z",
+      "type": "tool_result",
+      "stepId": "step-3",
+      "callId": "mock_3_1",
+      "name": "report_finding",
+      "ok": true,
+      "summary": "Recorded f1: info refactoring at exports.go:72"
+    },
+    {
+      "v": 1,
+      "runId": "demo-go-path-traversal",
+      "seq": 13,
+      "ts": "2026-12-23T10:57:10.548Z",
+      "type": "step_started",
+      "stepId": "step-4",
+      "label": "Step 4",
+      "kind": "review"
+    },
+    {
+      "v": 1,
+      "runId": "demo-go-path-traversal",
+      "seq": 14,
+      "ts": "2026-12-23T10:57:10.548Z",
+      "type": "tool_call",
+      "stepId": "step-4",
+      "callId": "mock_4_1",
+      "name": "finish",
+      "input": {
+        "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 2 files; 1 potential issue reported (0 critical, 0 warning, 1 info).",
+        "overallScore": 9
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-go-path-traversal",
+      "seq": 15,
+      "ts": "2026-12-23T10:57:10.548Z",
+      "type": "tool_result",
+      "stepId": "step-4",
+      "callId": "mock_4_1",
+      "name": "finish",
+      "ok": true,
+      "summary": "Finished with score 9/10"
+    },
+    {
+      "v": 1,
+      "runId": "demo-go-path-traversal",
+      "seq": 16,
+      "ts": "2026-12-23T10:57:10.548Z",
+      "type": "done",
+      "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): read 2 files; 1 potential issue reported (0 critical, 0 warning, 1 info).",
+      "overallScore": 9,
+      "findingCount": 1,
+      "usage": {
+        "inputTokens": 9773,
+        "outputTokens": 196
+      },
+      "provider": "mock",
+      "model": "mock-1",
+      "simulated": true,
+      "durationMs": 9,
+      "stopReason": "finished",
+      "steps": 4
+    }
+  ]
+}
