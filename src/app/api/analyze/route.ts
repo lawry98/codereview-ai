@@ -33,12 +33,14 @@ const MAX_BODY_BYTES = 128 * 1024;
 export async function POST(request: NextRequest) {
   // Headers decided by the credit check (credit counts, Set-Cookie for a new visitor); empty before it and for BYOK.
   let headers: Record<string, string> = {};
+  let usesByok = false;
   try {
     const read = await readJsonBody(request, MAX_BODY_BYTES);
     if (!read.ok) return read.response;
 
     // An invalid `byok` throws an InputError (-> 400) whose message never contains the key.
     const { input, byok } = splitByok(read.body);
+    usesByok = byok !== null;
 
     const parsed = ReviewInputSchema.safeParse(input);
     if (!parsed.success) {
@@ -72,16 +74,16 @@ export async function POST(request: NextRequest) {
     const body = byok ? redactSecrets(response, [byok.apiKey]) : response;
     return Response.json(body, { status: 200, headers });
   } catch (error) {
-    return withHeaders(mapError(error), headers);
+    return withHeaders(mapError(error, usesByok), headers);
   }
 }
 
 /**
  * Maps engine errors onto the endpoint's HTTP contract. Messages are fixed strings and logs carry only error kinds or
  * names: nothing from env, SDKs or a provider message (which could quote a BYOK key) leaks. Input, configuration and
- * unexpected errors share the run guard's mapping.
+ * unexpected errors share the run guard's mapping. With BYOK, a credentials error is about the visitor's own key.
  */
-function mapError(error: unknown): Response {
+function mapError(error: unknown, usesByok: boolean): Response {
   if (error instanceof ProviderError) {
     console.error(`AI provider error (${error.kind}${error.status ? `, HTTP ${error.status}` : ''})`);
     switch (error.kind) {
@@ -89,7 +91,9 @@ function mapError(error: unknown): Response {
       case 'overloaded':
         return jsonError('AI service is currently busy. Please try again in a moment.', 503);
       case 'auth':
-        return jsonError('API authentication failed. Please contact support.', 500);
+        return usesByok
+          ? jsonError('The AI provider rejected your API key. Check the key and the provider you picked.', 500)
+          : jsonError('API authentication failed. Please contact support.', 500);
       case 'refusal':
         return jsonError('The AI service declined to review this code.', 500);
       default:

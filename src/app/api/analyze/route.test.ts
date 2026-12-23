@@ -444,6 +444,18 @@ describe('POST /api/analyze configuration and provider errors', () => {
     expect(consoleDump()).not.toContain(SECRET);
   });
 
+  it('tells a BYOK visitor that the provider rejected their own key (not "contact support")', async () => {
+    providerOverride.current = () => failingProvider(new ProviderError('auth', 'invalid x-api-key'));
+
+    const res = await post({ ...INPUT, byok: { provider: 'anthropic', apiKey: BYOK_KEY } });
+    expect(res.status).toBe(500);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({
+      error: 'The AI provider rejected your API key. Check the key and the provider you picked.',
+    });
+    expect(text).not.toContain(BYOK_KEY);
+  });
+
   it('returns 500 when the model output stays invalid after the repair retry', async () => {
     const mock = createMockProvider({
       script: [mockTextResponse('{"summary": "missing fields"}'), mockTextResponse('not json at all')],

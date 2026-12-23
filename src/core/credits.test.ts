@@ -70,6 +70,14 @@ describe("resolveSigningSecret", () => {
     expect(first.secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(second).toEqual(first);
   });
+
+  it("shares the ephemeral secret with separately loaded copies of the module", async () => {
+    const first = resolveSigningSecret({ demo: { signingSecret: null, dailyLimit: 30 } });
+    vi.resetModules();
+    const copy = await import("./credits");
+    expect(copy.resolveSigningSecret).not.toBe(resolveSigningSecret);
+    expect(copy.resolveSigningSecret({ demo: { signingSecret: null, dailyLimit: 30 } })).toEqual(first);
+  });
 });
 
 describe("visitor ids and cookies", () => {

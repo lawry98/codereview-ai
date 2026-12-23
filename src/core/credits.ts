@@ -86,7 +86,13 @@ export function creditLimitsFromConfig(config: Pick<CoreConfig, "rateLimitPerDay
   };
 }
 
-let ephemeralSecret: string | null = null;
+/**
+ * Kept on `globalThis` (like the store singleton) so every Next.js module graph in a process (route handlers,
+ * server-rendered pages) signs and verifies with the same ephemeral secret.
+ */
+const EPHEMERAL_SECRET_KEY = Symbol.for("codereview-ai.core.credits.ephemeralSecret");
+
+type GlobalWithSecret = typeof globalThis & { [EPHEMERAL_SECRET_KEY]?: string };
 
 /**
  * HMAC key for visitor cookies and IP hashes: the configured `DEMO_SIGNING_SECRET`, else one random 32-byte secret
@@ -97,8 +103,9 @@ export function resolveSigningSecret(config: Pick<CoreConfig, "demo">): SigningS
   if (config.demo.signingSecret) {
     return { secret: config.demo.signingSecret, ephemeral: false };
   }
-  ephemeralSecret ??= base64UrlEncode(randomBytes(EPHEMERAL_SECRET_BYTES));
-  return { secret: ephemeralSecret, ephemeral: true };
+  const holder = globalThis as GlobalWithSecret;
+  holder[EPHEMERAL_SECRET_KEY] ??= base64UrlEncode(randomBytes(EPHEMERAL_SECRET_BYTES));
+  return { secret: holder[EPHEMERAL_SECRET_KEY], ephemeral: true };
 }
 
 /** A new random visitor id (16 bytes, base64url, 22 characters). */

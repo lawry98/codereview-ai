@@ -18,18 +18,26 @@ export function createStore(config: StoreConfig): KeyValueStore {
     : createMemoryStore();
 }
 
-let singleton: KeyValueStore | undefined;
+/**
+ * The singleton lives on `globalThis`, not in a module variable: Next.js bundles route handlers and server-rendered
+ * pages (e.g. `/api/review` and `/r/<id>`) into separate module graphs in one process, so a module-level variable
+ * would give each its own in-memory store and a page could never read a run a route handler saved.
+ */
+const STORE_SINGLETON_KEY = Symbol.for("codereview-ai.core.store");
+
+type GlobalWithStore = typeof globalThis & { [STORE_SINGLETON_KEY]?: KeyValueStore };
 
 /**
  * Process-wide store. The first call picks the adapter from `config` (default: `getConfig()`, which throws
  * `ConfigError` on invalid env); later calls return the same instance and ignore `config`.
  */
 export function getStore(config?: Pick<CoreConfig, "store">): KeyValueStore {
-  singleton ??= createStore((config ?? getConfig()).store);
-  return singleton;
+  const holder = globalThis as GlobalWithStore;
+  holder[STORE_SINGLETON_KEY] ??= createStore((config ?? getConfig()).store);
+  return holder[STORE_SINGLETON_KEY];
 }
 
 /** Drops the process singleton so the next `getStore()` re-reads configuration. Tests only. */
 export function resetStoreForTests(): void {
-  singleton = undefined;
+  delete (globalThis as GlobalWithStore)[STORE_SINGLETON_KEY];
 }

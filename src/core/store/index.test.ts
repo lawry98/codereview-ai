@@ -53,6 +53,17 @@ describe("getStore", () => {
     expect(second.kind).toBe("upstash");
   });
 
+  it("is shared by separately loaded copies of the module (Next.js bundles routes and pages apart)", async () => {
+    const first = getStore({ store: { kind: "memory" } });
+    await first.set("run:shared", "saved by a route handler");
+
+    vi.resetModules();
+    const copy = await import("./index");
+    expect(copy.getStore).not.toBe(getStore);
+    expect(copy.getStore()).toBe(first);
+    expect(await copy.getStore().get("run:shared")).toBe("saved by a route handler");
+  });
+
   it("surfaces ConfigError for invalid env and caches nothing", () => {
     vi.stubEnv("UPSTASH_REDIS_REST_URL", "not a url");
     vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "upstash-test-secret");
