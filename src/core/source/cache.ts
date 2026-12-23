@@ -9,7 +9,10 @@
  *
  * `maxFileReads` bounds how many file loads reach the wrapped source over the wrapper's life (cache misses; hits are
  * free), so untrusted repository content cannot steer one run into thousands of GitHub requests. Once the budget is
- * used, uncached reads reject with `FileReadBudgetError` without calling the source.
+ * used, uncached reads reject with `FileReadBudgetError` without calling the source. Re-wrapping a cached source
+ * returns the same wrapper and the strictest budget wins: a finite `maxFileReads` tightens the shared budget, while an
+ * omitted (or `Infinity`) one never loosens or disables it, so no caller can switch a run's budget off by wrapping
+ * first.
  */
 import { SourceError } from "../errors";
 import { normaliseSourcePath } from "./paths";
@@ -22,12 +25,20 @@ import type {
   SourceInfo,
 } from "./types";
 
-const cachedSources = new WeakSet<CodeSource>();
+/** The file-read budget of one wrapper: `max` only ever goes down (strictest wins); `used` counts loads made. */
+interface FileReadBudget {
+  max: number;
+  used: number;
+}
+
+/** Every wrapper returned by `cachedSource`, with its (shared, tightenable) file-read budget. */
+const cachedSources = new WeakMap<CodeSource, FileReadBudget>();
 
 export interface CachedSourceOptions {
   /**
    * Most `readFile` loads that may reach the wrapped source (cache misses, whether they then succeed or fail); cache
-   * hits are free. Floored; NaN or negative means 0. Omitted (or `Infinity`): unlimited.
+   * hits are free. Floored; NaN or negative means 0. Omitted (or `Infinity`): unlimited. On a re-wrap of a cached
+   * source it can only tighten that source's budget (to the minimum of the two), never loosen it.
    */
   maxFileReads?: number;
 }
@@ -111,20 +122,27 @@ class Memo<K, V> {
 
 /**
  * Wraps `source` so `info`, `changedFiles`, `listFiles` and `readFile` (keyed by normalised path) each hit the
- * underlying source at most once while they succeed. Keeps `kind`. Returns `source` itself when it is already a
- * cached source (its own budget, if any, still applies; `cacheOptions` are ignored). An invalid path rejects with
+ * underlying source at most once while they succeed. Keeps `kind`. An invalid path rejects with
  * `SourceError('invalid_path')` without calling the source, and does not use the file-read budget. Once
  * `maxFileReads` loads have reached the source, an uncached read rejects with `FileReadBudgetError` (not cached).
+ *
+ * Returns `source` itself when it is already a cached source; then the strictest budget wins: its budget becomes the
+ * minimum of its current one and `maxFileReads` (reads already made count), and an omitted or `Infinity`
+ * `maxFileReads` leaves it unchanged. A budget is never loosened or disabled by a later wrap.
  */
 export function cachedSource(source: CodeSource, cacheOptions: CachedSourceOptions = {}): CodeSource {
-  if (isCachedSource(source)) return source;
+  const requested = resolveFileReadBudget(cacheOptions.maxFileReads);
+  const existing = cachedSources.get(source);
+  if (existing) {
+    existing.max = Math.min(existing.max, requested);
+    return source;
+  }
 
   const info = new Memo<"info", SourceInfo>();
   const changedFiles = new Memo<"changedFiles", ChangedFile[] | null>();
   const listFiles = new Memo<"listFiles", SourceFile[]>();
   const files = new Memo<string, FileContent>();
-  const maxFileReads = resolveFileReadBudget(cacheOptions.maxFileReads);
-  let fileReads = 0;
+  const budget: FileReadBudget = { max: requested, used: 0 };
 
   const wrapper: CodeSource = {
     kind: source.kind,
@@ -145,14 +163,14 @@ export function cachedSource(source: CodeSource, cacheOptions: CachedSourceOptio
       const normalised = normaliseSourcePath(path);
       // Runs synchronously on a cache miss only, so concurrent misses cannot overshoot the budget.
       const load = () => {
-        if (fileReads >= maxFileReads) throw new FileReadBudgetError(maxFileReads);
-        fileReads++;
+        if (budget.used >= budget.max) throw new FileReadBudgetError(budget.max);
+        budget.used++;
         return source.readFile(normalised, options);
       };
       return files.get(normalised, load, options?.signal);
     },
   };
 
-  cachedSources.add(wrapper);
+  cachedSources.set(wrapper, budget);
   return wrapper;
 }

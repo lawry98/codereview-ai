@@ -246,15 +246,97 @@ describe("cachedSource file-read budget", () => {
     expect(reads).toEqual(["a.ts", "b.ts"]);
   });
 
-  it("keeps the first wrapper's budget when wrapped again", async () => {
+  it("never loosens a budget when wrapped again (looser, omitted or Infinity)", async () => {
     const { source, reads } = budgetSource();
     const cached = cachedSource(source, { maxFileReads: 1 });
     expect(cachedSource(cached, { maxFileReads: 100 })).toBe(cached);
     expect(cachedSource(cached)).toBe(cached);
+    expect(cachedSource(cached, { maxFileReads: Number.POSITIVE_INFINITY })).toBe(cached);
     await cached.readFile("a.ts");
     await expect(cachedSource(cached, { maxFileReads: 100 }).readFile("b.ts")).rejects.toMatchObject({
       message: "This review has used its budget of 1 file reads; work with the files already read.",
     });
+    expect(reads).toEqual(["a.ts"]);
+  });
+
+  it("lets a later budget tighten an earlier budget-less wrap, so wrapping first cannot disable it", async () => {
+    const { source, reads } = budgetSource();
+    const inner = cachedSource(source);
+    const cached = cachedSource(inner, { maxFileReads: 2 });
+    expect(cached).toBe(inner);
+    expect(isCachedSource(cached)).toBe(true);
+
+    await cached.readFile("a.ts");
+    await inner.readFile("b.ts");
+    const refused = await inner.readFile("c.ts").then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(refused).toBeInstanceOf(FileReadBudgetError);
+    expect(refused).toMatchObject({ maxFileReads: 2, message: BUDGET_MESSAGE });
+    expect(reads).toEqual(["a.ts", "b.ts"]);
+
+    // A budget-less or looser wrap after the tightening does not lift it.
+    await expect(cachedSource(cached).readFile("d.ts")).rejects.toBeInstanceOf(FileReadBudgetError);
+    await expect(cachedSource(cached, { maxFileReads: 10 }).readFile("d.ts")).rejects.toBeInstanceOf(
+      FileReadBudgetError,
+    );
+    expect((await cached.readFile("a.ts")).content).toBe("a");
+    expect(reads).toEqual(["a.ts", "b.ts"]);
+  });
+
+  it("tightens to the minimum of every finite budget and counts reads already made", async () => {
+    const { source, reads } = budgetSource();
+    const cached = cachedSource(source, { maxFileReads: 3 });
+    await cached.readFile("a.ts");
+    await cached.readFile("b.ts");
+
+    // Tightened below the reads already made: no new loads, cached files stay free.
+    expect(cachedSource(cached, { maxFileReads: 5 })).toBe(cached);
+    expect(cachedSource(cached, { maxFileReads: 1 })).toBe(cached);
+    expect(cachedSource(cached, { maxFileReads: 2 })).toBe(cached);
+    await expect(cached.readFile("c.ts")).rejects.toMatchObject({
+      maxFileReads: 1,
+      message: "This review has used its budget of 1 file reads; work with the files already read.",
+    });
+    expect((await cached.readFile("b.ts")).content).toBe("b");
+    expect(reads).toEqual(["a.ts", "b.ts"]);
+
+    // Reads made before any budget existed count too.
+    const late = budgetSource();
+    const free = cachedSource(late.source);
+    await free.readFile("a.ts");
+    await free.readFile("b.ts");
+    await free.readFile("c.ts");
+    cachedSource(free, { maxFileReads: 3 });
+    await expect(free.readFile("d.ts")).rejects.toBeInstanceOf(FileReadBudgetError);
+    expect(late.reads).toEqual(["a.ts", "b.ts", "c.ts"]);
+  });
+
+  it("fails closed when a re-wrap passes NaN, a negative or a fractional budget", async () => {
+    for (const maxFileReads of [0, -3, Number.NaN, Number.NEGATIVE_INFINITY]) {
+      const { source, reads } = budgetSource();
+      const cached = cachedSource(source);
+      cachedSource(cached, { maxFileReads });
+      await expect(cached.readFile("a.ts")).rejects.toBeInstanceOf(FileReadBudgetError);
+      expect(reads).toEqual([]);
+    }
+
+    const { source, reads } = budgetSource();
+    const cached = cachedSource(source, { maxFileReads: 5 });
+    cachedSource(cached, { maxFileReads: 1.9 });
+    await cached.readFile("a.ts");
+    await expect(cached.readFile("b.ts")).rejects.toBeInstanceOf(FileReadBudgetError);
+    expect(reads).toEqual(["a.ts"]);
+  });
+
+  it("applies a tightening to concurrent misses already queued after it", async () => {
+    const { source, reads } = budgetSource();
+    const cached = cachedSource(source);
+    const first = cached.readFile("a.ts");
+    cachedSource(cached, { maxFileReads: 1 });
+    const outcomes = await Promise.allSettled([first, cached.readFile("b.ts"), cached.readFile("a.ts")]);
+    expect(outcomes.map((outcome) => outcome.status)).toEqual(["fulfilled", "rejected", "fulfilled"]);
     expect(reads).toEqual(["a.ts"]);
   });
 

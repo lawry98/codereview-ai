@@ -139,7 +139,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<AgentL
   }
   const stepAgent = agent === undefined ? {} : { agent };
   const deadlineAt = now() + limits.maxWallTimeMs;
-  // A no-op when the caller (runAgentReview, a P4 orchestrator) already wrapped the source: its budget is shared.
+  // Returns the caller's wrapper if it already wrapped the source (shared budget); a smaller maxFileReads tightens it.
   const source = cachedSource(options.source, { maxFileReads: limits.maxFileReads });
 
   signal?.throwIfAborted();

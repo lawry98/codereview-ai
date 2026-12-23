@@ -151,6 +151,119 @@ describe("createFindingCollector", () => {
   });
 });
 
+describe("FindingCollector.scoped", () => {
+  it("accepts the same finding from two reporters with shared ids, and rejects it twice from one reporter", async () => {
+    const base = collector();
+    const security = base.scoped("security");
+    const correctness = base.scoped("correctness");
+
+    const first = await security.add(finding());
+    const second = await correctness.add(finding({ file: "./src/a.ts", issue: " loose EQUALITY" }));
+    expect(first).toEqual({ ok: true, finding: { ...finding(), id: "f1" } });
+    expect(second.ok && second.finding.id).toBe("f2");
+
+    const again = await security.add(finding({ suggestion: "different", severity: "critical" }));
+    expect(again).toEqual({ ok: false, reasons: [expect.stringContaining("duplicates one already recorded")] });
+    // A second view for the same reporter shares that reporter's duplicate keys.
+    expect((await base.scoped("correctness").add(finding())).ok).toBe(false);
+
+    // The base collector reports as reporter "": its own duplicates are separate from the views'.
+    expect((await base.add(finding())).ok).toBe(true);
+    expect((await base.add(finding())).ok).toBe(false);
+    expect((await base.scoped("").add(finding())).ok).toBe(false);
+
+    for (const view of [base, security, correctness]) {
+      expect(view.size).toBe(3);
+      expect(view.list().map((item) => item.id)).toEqual(["f1", "f2", "f3"]);
+    }
+  });
+
+  it("tells which reporter recorded each finding", async () => {
+    const base = collector();
+    await base.scoped("security").add(finding({ line: 1 }));
+    await base.add(finding({ line: 2 }));
+    await base.scoped("performance").add(finding({ line: 3 }));
+    const view = base.scoped("security");
+
+    for (const source of [base, view]) {
+      expect(source.reporterOf("f1")).toBe("security");
+      expect(source.reporterOf("f2")).toBe("");
+      expect(source.reporterOf("f3")).toBe("performance");
+      expect(source.reporterOf("f4")).toBeNull();
+      expect(source.reporterOf("constructor")).toBeNull();
+    }
+    // Rejected findings consume no id and have no reporter.
+    expect((await view.add(finding({ file: "missing.ts" }))).ok).toBe(false);
+    expect(base.reporterOf("f4")).toBeNull();
+  });
+
+  it("shares the cap across views and keeps every other validation rule", async () => {
+    const base = collector(2);
+    const security = base.scoped("security");
+    const performance = base.scoped("performance");
+
+    expect((await security.add(finding({ file: null }))).ok).toBe(false);
+    expect((await security.add(finding({ line: null }))).ok).toBe(false);
+    expect((await security.add(finding({ file: "../etc/passwd" }))).ok).toBe(false);
+    expect((await security.add(finding({ line: 1 }))).ok).toBe(true);
+    expect((await performance.add(finding({ line: 1 }))).ok).toBe(true);
+
+    for (const view of [security, performance, base, base.scoped("maintainability")]) {
+      const over = await view.add(finding({ line: 9 }));
+      expect(!over.ok && over.reasons).toEqual([expect.stringContaining("finding limit (2) has been reached")]);
+    }
+    expect(base.list().map((item) => item.id)).toEqual(["f1", "f2"]);
+  });
+
+  it("never exceeds the cap or repeats an id under concurrent adds from 4 views", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const base = createFindingCollector({
+      maxFindings: 5,
+      isKnownFile: async () => {
+        await gate;
+        return true;
+      },
+    });
+    const reporters = ["security", "correctness", "performance", "maintainability"];
+    const views = reporters.map((reporter) => base.scoped(reporter));
+    // Each view sends three distinct findings, the first one twice: 16 adds for a cap of 5.
+    const pending = views.flatMap((view) => [
+      view.add(finding({ line: 1 })),
+      view.add(finding({ line: 1 })),
+      view.add(finding({ line: 2 })),
+      view.add(finding({ line: 3 })),
+    ]);
+    release();
+    const results = await Promise.all(pending);
+
+    const accepted = results.filter((result) => result.ok);
+    expect(accepted).toHaveLength(5);
+    expect(base.size).toBe(5);
+    const ids = base.list().map((item) => item.id);
+    expect(ids).toEqual(["f1", "f2", "f3", "f4", "f5"]);
+    expect(new Set(accepted.map((result) => result.ok && result.finding.id))).toEqual(new Set(ids));
+    // Settled in call order: each view's own duplicate is rejected, and the shared cap stops the rest.
+    const okByView = views.map((_, index) => results.slice(index * 4, index * 4 + 4).map((result) => result.ok));
+    expect(okByView).toEqual([
+      [true, false, true, true],
+      [true, false, true, false],
+      [false, false, false, false],
+      [false, false, false, false],
+    ]);
+    expect(ids.map((id) => base.reporterOf(id))).toEqual([
+      "security",
+      "security",
+      "security",
+      "correctness",
+      "correctness",
+    ]);
+    // No reporter recorded the same finding twice.
+    const perReporter = base.list().map((item) => `${base.reporterOf(item.id)}:${item.line}`);
+    expect(new Set(perReporter).size).toBe(perReporter.length);
+  });
+});
+
 describe("scoreFromFindings", () => {
   it("is 9 when there are no findings", () => {
     expect(scoreFromFindings([])).toBe(9);
