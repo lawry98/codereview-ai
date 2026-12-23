@@ -1,0 +1,13 @@
+{
+  "slug": "clean-js-carrier-retry",
+  "title": "Retrying a carrier rates API (JavaScript, Node)",
+  "summary": "Decoy: retry backoff jitter uses Math.random(), which looks like weak randomness but protects nothing secret. Retry rules, body cancelling and tests are correct.",
+  "languages": [
+    "javascript"
+  ],
+  "pr": {
+    "title": "Retry carrier rate requests on gateway errors",
+    "description": "The carrier's rates endpoint answers 502/503/504 for a moment now and then (usually during their deploys), and each one shows up at checkout as \"Shipping rates unavailable\".\n\n- New `src/retry.js`: `fetchWithRetry(send, options)` calls `send` up to 3 times while it throws (network error, timeout) or answers 502, 503 or 504, with exponential backoff and jitter between attempts (200 ms base, 2 s cap). The last attempt's response or error is passed through unchanged, so `getRates` keeps its error handling. Bodies of discarded responses are cancelled so their connections are released\n- `getRates` goes through it; every attempt gets its own 5 s timeout\n- Tests for the retry decisions in `test/retry.test.js` (`npm test`)\n\nOnly the rates lookup (a GET) uses it; nothing that books a shipment is retried."
+  },
+  "deleted": []
+}

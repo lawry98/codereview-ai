@@ -1,0 +1,15 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "src/geocoder.js",
+      "startLine": 25,
+      "endLine": 32,
+      "category": "performance",
+      "severity": "warning",
+      "title": "In-memory result store has no size limit or expiry",
+      "explanation": "Every distinct query adds an entry to a module-level Map that is never evicted. The field searches as the user types, so every prefix of every address anyone enters becomes a new key, and anyone can add more by sending arbitrary queries; memory grows for the life of the process until it is restarted or runs out of memory, and entries are never refreshed either. Bound it: an LRU with a maximum entry count and a TTL (for example the lru-cache package with max and ttl, or delete the oldest Map key once a size limit is reached), or a shared store such as Redis with expiring keys when several instances run.",
+      "evidence": "cache.set(key, await fetchPlaces(query))"
+    }
+  ]
+}

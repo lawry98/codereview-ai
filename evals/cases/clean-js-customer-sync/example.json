@@ -1,0 +1,13 @@
+{
+  "slug": "clean-js-customer-sync",
+  "title": "Nightly customer sync from a billing API (JavaScript, Node)",
+  "summary": "Decoy: the sync awaits each page inside a do/while loop, which looks like serialised I/O, but cursor pagination needs the previous page's cursor. Correct.",
+  "languages": [
+    "javascript"
+  ],
+  "pr": {
+    "title": "Add a nightly customer sync from the billing API",
+    "description": "Customer rows only change through the `customer.updated` webhook today, so any event we miss (deploys, outages) leaves the local copy stale until that customer changes again.\n\n- `billing.listCustomers({ cursor, limit })` wraps `GET /v1/customers`, which pages with an opaque `next_cursor` (null on the last page)\n- New `src/jobs/sync-customers.js` walks every page and upserts each one in a single statement. A row is only overwritten when the billing API has a newer `updated_at`, so a webhook that lands during the run is not undone\n- `npm run sync:customers` runs it; the scheduler entry goes in with the infra change\n\nRe-running is safe (upserts only). Deleted customers stay out of scope; they still arrive through the webhook.\n\nRan it twice against the sandbox account (3 pages, 214 customers); the second run left every row as it was."
+  },
+  "deleted": []
+}

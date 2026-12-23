@@ -1,0 +1,13 @@
+{
+  "slug": "js-incident-history",
+  "title": "Monthly incident history for a status page (JavaScript, Express)",
+  "summary": "An Express + Postgres status-page API adds an endpoint returning the incidents that started in a given month for the public history page.",
+  "languages": [
+    "javascript"
+  ],
+  "pr": {
+    "title": "Add a monthly incident history endpoint",
+    "description": "The history page on the status site needs past incidents, but the API only exposes the open ones.\n\n`GET /incidents?month=2026-03` returns the incidents that started in that month, newest first, resolved or not, with `resolved_at` so the page can show how long each one lasted. Months are UTC, like every other timestamp on the status page. A missing or malformed `month` (anything but `YYYY-MM`) answers 400.\n\nThe history page switches over in the frontend PR."
+  },
+  "deleted": []
+}

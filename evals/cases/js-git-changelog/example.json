@@ -1,0 +1,13 @@
+{
+  "slug": "js-git-changelog",
+  "title": "Commits between two releases (JavaScript, Express)",
+  "summary": "A small Express service that reads a local git clone adds an endpoint listing the commits between two tags for drafting release notes.",
+  "languages": [
+    "javascript"
+  ],
+  "pr": {
+    "title": "Add an endpoint for the commits between two releases",
+    "description": "The release dashboard drafts release notes from the commits since the previous tag, and today someone runs `git log` by hand to get them.\n\n`GET /releases/changes?from=v1.4.0&to=v1.5.0` returns the commits in `from..to`, newest first, without merge commits and capped at 500, each with its hash, author, ISO 8601 date and subject. `to` is optional and defaults to `HEAD`, which gives the changes that are not released yet. A tag or commit the repository does not know answers 404.\n\nTried against a local clone:\n\n```\ncurl 'localhost:3000/releases/changes?from=v1.4.0&to=v1.5.0'\ncurl 'localhost:3000/releases/changes?from=v1.5.0'\n```"
+  },
+  "deleted": []
+}
