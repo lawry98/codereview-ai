@@ -5,7 +5,8 @@
  * exactly the requests the source makes and the responses GitHub returned:
  *   - pr-1.json       PR lawry98/codereview-ai#1: info, changed files, file list, every changed file present at the
  *                     head sha, and package.json;
- *   - repo.json       the repository at PR #1's head sha: info, file list, package.json;
+ *   - repo.json       the repository at PR #1's head sha: info, file list, package.json and the files the default
+ *                     Mock agent reads in its list_files flow (the first `MOCK_AGENT_MAX_READS` paths with a language);
  *   - not-found.json  PR #999999: the 404.
  *
  * Needs GITHUB_TOKEN (exits 1 without it). Refuses to write any output that contains the token value or the word
@@ -22,6 +23,8 @@ import { SourceError } from "../src/core/errors";
 import { createGitHubClient } from "../src/core/github/client";
 import { createRecordingFetch, type GitHubFixture } from "../src/core/github/fixtures";
 import { createGitHubSource } from "../src/core/github/source";
+import { MOCK_AGENT_MAX_READS } from "../src/core/llm/mock-agent";
+import { languageFromPath } from "../src/core/source/paths";
 import type { CodeSource, ReviewTarget } from "../src/core/source/types";
 
 const OWNER = "lawry98";
@@ -79,12 +82,18 @@ async function recordRepository(token: string): Promise<GitHubFixture> {
     token,
     target,
     `Repository ${OWNER}/${REPO} at ${PINNED_SHA} (PR #${PR_NUMBER}'s head): info, listFiles, readFile package.json ` +
-      "(recorded by scripts/record-github-fixtures.ts).",
+      "and the first files by path with a known language (recorded by scripts/record-github-fixtures.ts).",
     async (source) => {
       const info = await source.info();
       const files = await source.listFiles();
-      await source.readFile("package.json");
-      console.log(`  ${info.label} @ ${info.ref}: ${files.length} blobs`);
+      // What the default Mock agent reads after list_files (listing order is by path), so a repository review
+      // replays end to end (src/core/agent/review-target.test.ts).
+      const reviewable = files
+        .map((file) => file.path)
+        .filter((path) => languageFromPath(path) !== null)
+        .slice(0, MOCK_AGENT_MAX_READS);
+      for (const path of ["package.json", ...reviewable]) await source.readFile(path);
+      console.log(`  ${info.label} @ ${info.ref}: ${files.length} blobs, read package.json, ${reviewable.join(", ")}`);
     },
   );
 }

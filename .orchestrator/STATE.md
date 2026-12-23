@@ -25,9 +25,9 @@ P1-T04 | done | 1 | 8762229 | github source + real fixtures
 P1-T05 | done | 1 | ae88686 | memory source, cache, search
 P1-T06 | done | 1 | dcba76e | untrusted fencing + agent prompt
 P1-T07 | done | 1 | 957f15f | agent findings + tools
-P1-T08 | in-progress | 0 | - |
-P1-T09 | in-progress | 0 | - |
-P1-T10 | todo | 0 | - |
+P1-T08 | done | 1 | 3df9bab | runAgentLoop/runAgentReview
+P1-T09 | done | 1 | 83f3e3e | mock default agent + integration test
+P1-T10 | in-progress | 0 | - |
 P1-T11 | todo | 0 | - |
 P1-T12 | done | 1 | c80ec7a | RunTimeline component
 P1-T13 | todo | 0 | - |

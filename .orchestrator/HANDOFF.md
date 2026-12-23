@@ -2,9 +2,9 @@
 - Current phase: 1 (Make it an agent). 14 tasks P1-T01..T14.
 - Phase 1 starting sha: c7ac14e
 - Last pushed sha: c7ac14e (Phase 0 complete)
-- Done: P1-T01..T07, T12 (last commit dfef4c6)
-- In flight: batch {T08, T09} parallel → batch verifier
-- Next: T10 solo → T11 → {T13, T14} parallel → PHASE GATE
+- Done: P1-T01..T09, T12 (last commit 1e1499c)
+- In flight: T10 solo
+- Next: T11 → {T13, T14} parallel → PHASE GATE
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
 - Open risks: no AI key; no VERCEL_TOKEN (P0-F01); docker daemon down; GitHub proxy reaches only lawry98/codereview-ai
@@ -18,3 +18,4 @@
 - Env gotcha (T04): Node fetch ignores HTTPS_PROXY here; GITHUB_TOKEN is a proxy placeholder → live GitHub from node needs NODE_USE_ENV_PROXY=1. Fixtures in src/core/github/__fixtures__ (real recordings). authenticated auto-detected.
 - P1-T08 (from T07): emit finding event before tool_result; stop after the turn when result.finish set; collector.add is async. P1-T09: unescape fence attrs; import FINDING_SEVERITY_PENALTY/scoreFromFindings from agent/findings instead of mock.ts copy; output formats in handoffs/P1-T07.md
 - P1-T10 (from T08): pass label: formatTargetLabel(target) to runAgentReview; runAgentLoop never emits done/error (runAgentReview owns terminal); wall time counted per loop
+- stopReason enum value for normal end is 'finished'

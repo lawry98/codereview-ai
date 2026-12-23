@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import prJson from "./github/__fixtures__/pr-1.json";
+import { createFixtureFetch, type GitHubFixture } from "./github/fixtures";
 import * as core from "./index";
 
 describe("core public API", () => {
@@ -32,6 +34,85 @@ describe("core public API", () => {
     expect(await core.checkRateLimit(store, "client", { limit: 1 })).toMatchObject({ allowed: true, remaining: 0 });
     await core.recordUsage(store, "client");
     expect(await core.checkRateLimit(store, "client", { limit: 1 })).toMatchObject({ allowed: false, remaining: 0 });
+  });
+
+  it("exposes the agent, source and GitHub entry points (P1)", () => {
+    for (const name of [
+      "reviewTarget",
+      "runAgentReview",
+      "runAgentLoop",
+      "createFindingCollector",
+      "scoreFromFindings",
+      "resolveAgentLimits",
+      "isAgentToolName",
+      "availableAgentTools",
+      "buildAgentSystemPrompt",
+      "buildAgentUserPrompt",
+      "parseGitHubUrl",
+      "formatTargetLabel",
+      "targetUrl",
+      "createSourceForTarget",
+      "createMemorySource",
+      "cachedSource",
+      "createGitHubSource",
+      "createGitHubClient",
+      "isTerminalEvent",
+      "fenceUntrusted",
+      "neutraliseTag",
+      "escapeAttr",
+    ]) {
+      expect(typeof core[name as keyof typeof core], name).toBe("function");
+    }
+
+    expect(core.ReviewTargetInputSchema.safeParse({ url: "https://github.com/o/r/pull/1" }).success).toBe(true);
+    expect(core.ReviewTargetInputSchema.safeParse({}).success).toBe(false);
+    expect(core.ReviewTargetSchema.safeParse({ kind: "github_repo", owner: "o", repo: "r", ref: null }).success).toBe(
+      true,
+    );
+    expect(new core.SourceError("not_found")).toBeInstanceOf(core.CoreError);
+    expect(new core.SourceError("not_found").code).toBe("source_not_found");
+
+    expect(core.DEFAULT_AGENT_LIMITS.maxSteps).toBeGreaterThan(0);
+    expect(core.HARD_AGENT_LIMITS.maxSteps).toBeGreaterThan(core.DEFAULT_AGENT_LIMITS.maxSteps);
+    expect(core.resolveAgentLimits({ maxSteps: 3 }).maxSteps).toBe(3);
+    expect(core.AGENT_TOOL_NAMES).toContain("report_finding");
+    expect(core.RUN_STOP_REASONS).toContain("finished");
+    expect(core.SOURCE_KINDS).toContain("github_pr");
+    expect(core.CHANGED_FILE_STATUSES).toContain("renamed");
+    expect(core.SOURCE_STEP_ID).toBe("source");
+    expect(core.isTerminalEvent({ type: "done" })).toBe(true);
+    expect(core.isTerminalEvent({ type: "finding" })).toBe(false);
+
+    const target = core.parseGitHubUrl("https://github.com/lawry98/codereview-ai/pull/1");
+    expect(core.formatTargetLabel(target)).toBe("lawry98/codereview-ai#1");
+    expect(core.targetUrl(target)).toBe("https://github.com/lawry98/codereview-ai/pull/1");
+    expect(() => core.parseGitHubUrl("https://example.com/o/r")).toThrow(core.InputError);
+    expect(core.MAX_GITHUB_URL_LENGTH).toBe(500);
+
+    expect(core.fenceUntrusted(core.UNTRUSTED_CONTENT_TAG, "x", { path: "a.ts" })).toContain(
+      `<${core.UNTRUSTED_CONTENT_TAG}`,
+    );
+    expect(core.UNTRUSTED_CODE_TAG).toBe("untrusted_code");
+  });
+
+  it("reviews a GitHub PR with zero secrets through the barrel (recorded fixture)", async () => {
+    const provider = core.createProvider({ config: core.getConfig({}) });
+    const events: core.RunEvent[] = [];
+
+    const outcome = await core.reviewTarget(
+      { url: "https://github.com/lawry98/codereview-ai/pull/1" },
+      {
+        provider,
+        config: core.getConfig({}),
+        fetch: createFixtureFetch(prJson as GitHubFixture),
+        emit: (event) => events.push(event),
+      },
+    );
+
+    expect(outcome).toMatchObject({ provider: "mock", simulated: true, stopReason: "finished" });
+    expect(outcome.target).toEqual({ kind: "github_pr", owner: "lawry98", repo: "codereview-ai", number: 1 });
+    expect(events.filter(core.isTerminalEvent)).toEqual([events.at(-1)]);
+    expect(events.at(-1)).toMatchObject({ type: "done", simulated: true, stopReason: "finished" });
   });
 
   it("reviews a snippet with zero secrets through the barrel", async () => {

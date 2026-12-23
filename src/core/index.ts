@@ -1,9 +1,12 @@
 /**
- * Public API of the review engine. Surfaces (web app, GitHub App, MCP server, CLI) import from here only.
+ * Public API of the review engine. Surfaces (web app, GitHub App, MCP server, CLI) import from here only:
+ * `reviewCode` for a snippet, `reviewTarget` for a GitHub pull request or repository URL.
  *
  * Importing this module has no side effects (no config is read and no SDK client is built until used), but it
- * pulls in the provider SDKs: server code only. Client components that need schemas or constants (e.g.
- * `LANGUAGE_IDS`, `MAX_CODE_LENGTH`) should import `@/core/review/schema` directly, and use `import type` for types.
+ * pulls in the provider SDKs and Octokit: server code only. Client components that need schemas or constants (e.g.
+ * `LANGUAGE_IDS`, `MAX_CODE_LENGTH`, `RUN_STOP_REASONS`) should import the SDK-free modules directly
+ * (`@/core/review/schema`, `@/core/events`, `@/core/source/types`, `@/core/agent/types`), and use `import type`
+ * for types.
  */
 
 // Review engine
@@ -36,6 +39,94 @@ export {
   type ReviewResult,
   type Severity,
 } from "./review/schema";
+
+// Agent review of a GitHub pull request or repository (P1)
+export {
+  reviewTarget,
+  ReviewTargetInputSchema,
+  type ReviewTargetInput,
+  type ReviewTargetOptions,
+  type ReviewTargetOutcome,
+} from "./agent/review-target";
+export {
+  AGENT_NUDGE_MESSAGE,
+  runAgentLoop,
+  runAgentReview,
+  SOURCE_STEP_ID,
+  type AgentClock,
+  type RunAgentLoopOptions,
+  type RunAgentReviewOptions,
+} from "./agent/run-agent";
+export {
+  AGENT_LIMIT_NAMES,
+  AGENT_TOOL_NAMES,
+  DEFAULT_AGENT_LIMITS,
+  HARD_AGENT_LIMITS,
+  isAgentToolName,
+  resolveAgentLimits,
+  type AgentLimitName,
+  type AgentLimits,
+  type AgentLoopResult,
+  type AgentOutcome,
+  type AgentStopReason,
+  type AgentToolName,
+} from "./agent/types";
+export {
+  createFindingCollector,
+  scoreFromFindings,
+  type AddFindingResult,
+  type FindingCollector,
+  type FindingCollectorOptions,
+} from "./agent/findings";
+export {
+  availableAgentTools,
+  buildAgentSystemPrompt,
+  buildAgentUserPrompt,
+  type AgentSystemPromptOptions,
+} from "./agent/prompt";
+
+// Code sources (P1)
+export { createSourceForTarget, type CreateSourceOptions } from "./source/resolve";
+export { createMemorySource, type MemorySourceOptions } from "./source/memory";
+export { cachedSource } from "./source/cache";
+export {
+  CHANGED_FILE_STATUSES,
+  ReviewTargetSchema,
+  SOURCE_KINDS,
+  type ChangedFile,
+  type ChangedFileStatus,
+  type CodeSource,
+  type FileContent,
+  type GitHubPrTarget,
+  type GitHubRepoTarget,
+  type ReviewTarget,
+  type ReviewTargetKind,
+  type SourceCallOptions,
+  type SourceFile,
+  type SourceInfo,
+  type SourceKind,
+} from "./source/types";
+
+// GitHub (P1)
+export {
+  formatTargetLabel,
+  GITHUB_URL_ERROR_MESSAGE,
+  MAX_GITHUB_URL_LENGTH,
+  parseGitHubUrl,
+  targetUrl,
+} from "./github/url";
+export { createGitHubClient, type GitHubClient, type GitHubClientOptions } from "./github/client";
+export { createGitHubSource, type GitHubSourceOptions } from "./github/source";
+
+// Untrusted-input fencing
+export {
+  escapeAttr,
+  fenceUntrusted,
+  neutraliseTag,
+  UNTRUSTED_CODE_TAG,
+  UNTRUSTED_CONTENT_TAG,
+  type FenceAttrs,
+} from "./untrusted";
 
 // Providers
 export { createProvider, type CreateProviderOptions } from "./llm";
@@ -100,17 +191,21 @@ export {
   InputError,
   OutputValidationError,
   ProviderError,
+  SourceError,
   toErrorInfo,
   type CoreErrorCode,
   type ErrorInfo,
   type ProviderErrorKind,
+  type SourceErrorKind,
 } from "./errors";
 
 // Run events
 export {
   createRunEmitter,
+  isTerminalEvent,
   RUN_EVENT_TYPES,
   RUN_EVENT_VERSION,
+  RUN_STOP_REASONS,
   RunEventSchema,
   STEP_KINDS,
   truncateText,
@@ -120,5 +215,7 @@ export {
   type RunEventOf,
   type RunEventSink,
   type RunEventType,
+  type RunStopReason,
   type StepKind,
+  type TerminalEventType,
 } from "./events";
