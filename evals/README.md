@@ -1,7 +1,7 @@
 # Evals
 
 The benchmark behind `npm run eval` and the `/evals` page: 40 small pull requests with labelled bugs, reviewed by the
-unchanged review agent and scored against their answer keys.
+unchanged review agent and scored against their answer keys. To run it, see [Running the suite](#running-the-suite).
 
 > **Results are pending.** No live run has been committed yet, so there are no measured numbers. Numbers only ever
 > come from a live results file committed under `evals/results/`. `npm run eval` without `--live` runs the Mock
@@ -107,6 +107,47 @@ The rules live in `src/core/evals/rules.ts` (`MATCHING_RULE_VERSION`, `LINE_TOLE
   `src/core/llm/pricing.ts` (every row carries `asOf` and `source`; a model without a row cannot run live).
 - Latency: harness wall time per completed review (mean, nearest-rank p50 and p95).
 
+## Running the suite
+
+The suite runs in single-agent or [multi-agent](../docs/WEB_APP.md#multi-agent-review-and-verification) mode. Each case
+is reviewed by the unchanged agent exactly like a demo pull request, one case at a time with the product's run limits.
+The `/evals` page shows the published results, the suite and the methodology.
+
+```bash
+npm run eval                                          # simulated: Mock provider, no key, no cost, written to evals/local/
+npm run eval -- --case ts-sql-injection --case clean-ts-leave-weekdays   # only these cases (a subset, never published)
+npm run eval -- --mode multi-agent                    # simulated, multi-agent: 4 specialists, merge, verifier (no sandbox)
+ANTHROPIC_API_KEY=sk-ant-... EVAL_BUDGET_USD=10 npm run eval -- --live   # a real model: spends real tokens
+npm run eval:index                                    # rebuild the published index from evals/results/
+npm run eval -- --help                                # usage
+```
+
+- Without `--live` the deterministic Mock provider runs. Its output says `SIMULATED` on the first and the last line, is
+  not a measurement of any AI model, goes only to the gitignored `evals/local/` and is never published.
+- `--live` uses the configured provider (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`; `AI_PROVIDER`, `ANTHROPIC_MODEL` and
+  `OPENAI_MODEL` apply) and **spends real tokens**. It refuses to start, before any model call, without a key or for a
+  model that has no row in the price table. Behind an HTTPS proxy, prefix it with `NODE_USE_ENV_PROXY=1`.
+- `--mode single-agent` (the default) reviews each case with one agent loop; `--mode multi-agent` uses the four
+  specialists, the merge and the verifier, always without a sandbox. A run has one mode; an unknown, repeated or missing
+  `--mode` value exits 1 before anything runs. Multi-agent summaries add a `verifier:` line (findings reported, merged as
+  duplicates and dropped by the verifier, and the scores before the verifier), and the results file records the same
+  under `totals.verification`.
+- `EVAL_BUDGET_USD` (default 10) is a hard spend cap in USD for `npm run eval -- --live`, read only by `npm run eval`,
+  never by the app: a model call that could pass it is not made, the rest of the suite is skipped and the results are
+  written as partial. It must be a number greater than 0; an invalid value exits 1 before anything runs. The first
+  Ctrl-C does the same as the cap (partial results); a second one quits at once without writing.
+- Exit codes: `0` complete; `1` usage or configuration error (nothing is run), or the results file or the index could
+  not be written; `2` stopped early by the budget or Ctrl-C (partial results written).
+
+**Where results go.** Simulated runs and `--case` subsets go to `evals/local/` (gitignored). A live run of the full suite
+goes to `evals/results/<YYYY-MM-DD>-<mode>-<provider>-<model>.json` (`<mode>` is `single-agent` or `multi-agent`; `-2`,
+`-3`, ... for another run the same day; files are never overwritten), and the command then rebuilds
+`src/core/evals/published.generated.json`, the index the static `/evals` page reads (the newest complete result per
+configuration, or the newest partial one if none is complete; the mode is part of the configuration, so `/evals` shows
+single-agent and multi-agent results of the same model side by side). Live results files are committed together with
+the index; `npm run eval:index` rebuilds the index by hand, and a test fails when the committed index is stale. Until a
+live results file is committed, `/evals` shows "No results yet" and the README table says "pending".
+
 ## Results files
 
 `npm run eval` writes one `EvalResults` v1 file per run (schema: `src/core/evals/schema.ts`):
@@ -114,10 +155,12 @@ The rules live in `src/core/evals/rules.ts` (`MATCHING_RULE_VERSION`, `LINE_TOLE
 - `v`, `id` (the file name without `.json`), `createdAt`, `finishedAt`, `commit` (the git commit the run was made at).
 - `simulated` (true exactly for Mock runs), `subset` (true for a `--case` run), `complete` (no case skipped and not a
   subset) and `stoppedReason` (`budget`, `aborted` or null).
-- `config`: mode (`single-agent`), provider, model, the agent limits used and `budgetUsd`; `price`: the price row the
-  run was metered with; `suite`: the suite summary and its digest; `matching`: the rule version and line tolerance.
+- `config`: mode (`single-agent` or `multi-agent`), provider, model, the agent limits used and `budgetUsd`; `price`:
+  the price row the run was metered with; `suite`: the suite summary and its digest; `matching`: the rule version and
+  line tolerance.
 - `totals`: cases run and skipped, errors, tp/fp/fn/neutral, precision, recall, F1, clean-case false positives, cost,
-  cost per review, latency, tokens and agent stop reasons; `byCategory` and `bySeverity`: recall per group.
+  cost per review, latency, tokens and agent stop reasons (plus `verification` in multi-agent runs); `byCategory` and
+  `bySeverity`: recall per group.
 - `cases`: one entry per case with its status (`done`, `error` or `skipped`), findings (issue text cut to 300
   characters), matches, misses, false positives, neutral findings, cost, tokens and latency. No event transcripts.
 
@@ -128,7 +171,7 @@ another run the same day).
 | --- | --- | --- |
 | `npm run eval` (Mock, simulated) | `evals/local/` (gitignored) | never |
 | `npm run eval -- --case <id>` (any provider) | `evals/local/` (gitignored) | never |
-| `npm run eval -- --live` (full suite) | `evals/results/<YYYY-MM-DD>-single-agent-<provider>-<model>.json` (committed) | yes |
+| `npm run eval -- --live` (full suite) | `evals/results/<YYYY-MM-DD>-<mode>-<provider>-<model>.json` (committed) | yes |
 
 After a live full-suite run the command rebuilds `src/core/evals/published.generated.json`: the suite summary plus the
 newest complete result per configuration (or the newest partial one if none is complete), which the static `/evals`

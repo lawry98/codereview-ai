@@ -25,7 +25,7 @@ review engine as the web app, the CLI and the MCP server.
   request. The review then starts with the banner "**Simulated review** (Mock provider: pattern heuristics, not an AI
   review)" and every inline comment starts with `[Simulated]`.
 - **Single-agent by default.** `GITHUB_APP_REVIEW_MODE=multi-agent` switches to the four specialists, the merge and the
-  verifier (README, "Multi-agent review and verification"). The body names the mode.
+  verifier ([WEB_APP.md](WEB_APP.md#multi-agent-review-and-verification)). The body names the mode.
 - **Never runs code.** App reviews never use a sandbox: pull request code and model-written tests are never executed.
 - **Not saved as share links.** Installed repositories can be private and share links are public to anyone holding one,
   so the review on GitHub is the only output.
@@ -55,7 +55,7 @@ are cached in the server process.
 
 ## Set up
 
-You need a deployment that GitHub can reach over public HTTPS (README, "Deployment"; [DEPLOYMENT.md](DEPLOYMENT.md)).
+You need a deployment that GitHub can reach over public HTTPS ([DEPLOYMENT.md](DEPLOYMENT.md)).
 For real reviews add an AI key; in production also add Upstash so the duplicate claim and the daily cap are shared by
 every instance ([DEPLOYMENT.md, GitHub App webhook](DEPLOYMENT.md#github-app-webhook-apigithubwebhook)).
 

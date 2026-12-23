@@ -144,6 +144,24 @@ review reaches the model as untrusted data, so a correct review still reports bo
 
 ## Recordings
 
-`demo/recordings/<slug>.json` holds the bundled recorded run of an example (id `demo-<slug>`), written by
-`npm run record` and included in the catalog by `npm run demo:catalog`. Recordings made with the Mock provider are
-labelled "Simulated" everywhere they are shown.
+`demo/recordings/<slug>.json` holds the bundled recorded run of an example (id `demo-<slug>`, replayed by **Watch
+recorded run** in the gallery and at `/r/demo-<slug>`), written by `npm run record` and included in the catalog by
+`npm run demo:catalog`. Recordings made with the Mock provider are labelled "Simulated" everywhere they are shown. All
+six bundled recordings today are simulated Mock multi-agent runs.
+
+- `npm run record` re-records every example with the Mock provider: no key, no network, no cost. These recordings have
+  `"simulated": true` and are labelled **Simulated**. Add `-- --slug <slug>` (repeatable) to record only some examples.
+- Recordings are **multi-agent** runs by default; `-- --mode single-agent` records the single agent instead. A recording
+  never uses a sandbox (`done.sandbox` is `"off"`), so it never contains a proof.
+- `npm run record -- --live` records with the configured provider (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`; it exits
+  with an error if only the Mock is available). **It spends real tokens**, capped by a spend guard: `--max-tokens <n>`
+  (default 600,000 tokens across all runs); examples left once the cap is reached are skipped. Behind an HTTPS proxy,
+  prefix it with `NODE_USE_ENV_PROXY=1`.
+
+Both regenerate the catalog afterwards. Every recording is sanitized of keys and tokens before it is written.
+
+The README's demo GIF, the silent footage in `docs/video/` and `docs/screenshot.png` are made from these simulated
+recordings (and the zero-key home and `/evals` pages) by `npm run demo:gif`
+([`scripts/record-demo-gif.mjs`](../scripts/record-demo-gif.mjs)); every frame carries a "Simulated" caption. That
+script needs a preinstalled Playwright with its Chromium and `ffmpeg`, builds and serves the app itself on localhost
+with the Mock provider, and never runs in CI, the gate, `npm test` or `npm run build`.

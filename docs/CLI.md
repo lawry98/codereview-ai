@@ -93,9 +93,10 @@ codereview --demo ts-sql-injection --fail-on warning
 - `--provider` replaces `AI_PROVIDER` for this run. Keys come only from the environment (`ANTHROPIC_API_KEY`,
   `OPENAI_API_KEY`) and are never printed; `--provider anthropic` without `ANTHROPIC_API_KEY` exits 2 with a message
   that names the variable.
-- `--mode multi-agent` runs the four specialists, the merge and the verifier (README, "Multi-agent review and
-  verification"). It uses a sandbox for proofs only when `SANDBOX_PROVIDER` finds one on this machine (README, "Sandbox
-  proofs"); otherwise it runs without proofs.
+- `--mode multi-agent` runs the four specialists, the merge and the verifier
+  ([WEB_APP.md](WEB_APP.md#multi-agent-review-and-verification)). It uses a sandbox for proofs only when
+  `SANDBOX_PROVIDER` finds one on this machine ([WEB_APP.md](WEB_APP.md#sandbox-proofs)); otherwise it runs without
+  proofs.
 - `GITHUB_TOKEN` (read-only) is used for GitHub targets: private repositories and 5,000 requests/hour instead of the
   anonymous 60. It is not needed for local paths or `--demo`.
 - The CLI reads its process environment only; it does not load `.env` or `.env.local` files.

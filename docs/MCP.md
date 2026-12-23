@@ -90,7 +90,7 @@ The client passes these in the server's `env` (all optional):
 | `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` | A shared store, so `get_run` finds runs across processes (for example the store of your deployment). Without them runs are kept in this process's memory only. |
 | `PUBLIC_BASE_URL` | Base URL of your deployment for `shareUrl`. Used only together with Upstash; with the memory store `shareUrl` is always `null`, because the web app could never open such a link. |
 | `SHARE_TTL_DAYS` | Days a saved run stays available (default 30). |
-| `SANDBOX_PROVIDER` (+ `VERCEL_*`) | Sandbox for proofs in `multi-agent` reviews (README, "Sandbox proofs"); off when none is available. |
+| `SANDBOX_PROVIDER` (+ `VERCEL_*`) | Sandbox for proofs in `multi-agent` reviews ([WEB_APP.md](WEB_APP.md#sandbox-proofs)); off when none is available. |
 
 ### Claude Code
 

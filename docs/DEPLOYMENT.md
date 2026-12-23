@@ -45,7 +45,7 @@ GitHub URL reviews work the same way: the Mock provider's default agent policy r
 
 Add `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` to switch to real reviews; no code change or rebuild is needed beyond restarting or redeploying so the new variables are picked up.
 
-The bundled demo recordings (`demo/recordings/`, replayed by **Watch recorded run** and at `/r/demo-<slug>`) are separate from the server's mode: they are files committed with the app, and those made with the Mock provider stay labelled **Simulated** whatever key the server has. `/api/health` reports how many are simulated (`demo.simulatedRecordings`); re-record them with `npm run record -- --live` (see the README, "Recordings").
+The bundled demo recordings (`demo/recordings/`, replayed by **Watch recorded run** and at `/r/demo-<slug>`) are separate from the server's mode: they are files committed with the app, and those made with the Mock provider stay labelled **Simulated** whatever key the server has. `/api/health` reports how many are simulated (`demo.simulatedRecordings`); re-record them with `npm run record -- --live` (see [demo/README.md](../demo/README.md#recordings)).
 
 ### Demo credits, BYOK and share links
 
@@ -100,7 +100,7 @@ Responses are never cached (`Cache-Control: no-store`), so the endpoint is safe 
 
 ## GitHub PR reviews (`/api/review`)
 
-`POST /api/review` takes `{ "url": "<GitHub pull request or repository URL>" }` and streams the review agent's run as Server-Sent Events: one `RunEvent` per frame (`id: <seq>`, `event: <type>`, `data: <json>`; `step_started`, `tool_call`, `tool_result` and `finding` events, schemas in `src/core/events.ts`), ending with `event: done` or, if the run fails, `event: error`. It also takes `{ "demo": "<slug>" }` for a bundled demo example, an optional `byok` (see [Demo credits, BYOK and share links](#demo-credits-byok-and-share-links)) and an optional `mode`: `"single-agent"` (default) or `"multi-agent"` (four specialists, merge and verifier, plus [sandbox proofs](#sandbox-proofs) when the server has a sandbox; README, "Multi-agent review and verification"). An invalid `mode` is a `400`. Invalid input (`400`, including any non-`github.com` URL), an oversized body (`413`), a body that isn't JSON (`415`), exhausted demo credits (`429`) and configuration errors (`500`) are answered with plain JSON `{ "error": string }` before anything streams. The server needs outbound HTTPS to `api.github.com`, and to the AI provider when a key is set.
+`POST /api/review` takes `{ "url": "<GitHub pull request or repository URL>" }` and streams the review agent's run as Server-Sent Events: one `RunEvent` per frame (`id: <seq>`, `event: <type>`, `data: <json>`; `step_started`, `tool_call`, `tool_result` and `finding` events, schemas in `src/core/events.ts`), ending with `event: done` or, if the run fails, `event: error`. It also takes `{ "demo": "<slug>" }` for a bundled demo example, an optional `byok` (see [Demo credits, BYOK and share links](#demo-credits-byok-and-share-links)) and an optional `mode`: `"single-agent"` (default) or `"multi-agent"` (four specialists, merge and verifier, plus [sandbox proofs](#sandbox-proofs) when the server has a sandbox; [WEB_APP.md](WEB_APP.md#multi-agent-review-and-verification)). An invalid `mode` is a `400`. Invalid input (`400`, including any non-`github.com` URL), an oversized body (`413`), a body that isn't JSON (`415`), exhausted demo credits (`429`) and configuration errors (`500`) are answered with plain JSON `{ "error": string }` before anything streams. The server needs outbound HTTPS to `api.github.com`, and to the AI provider when a key is set.
 
 What the host has to allow:
 
@@ -158,7 +158,7 @@ Every deployment serves the [MCP server](MCP.md) at `https://<your-app>/api/mcp`
 
 ## Sandbox proofs
 
-In a multi-agent run, up to 2 kept `critical` or `warning` findings in JavaScript, TypeScript or Python files can be proven in a sandbox: a model-written, standard-library-only test runs against the pull request's code, then again after the proposed fix (the flow and the proof statuses are in the README, "Sandbox proofs"). The feature is optional and **turns itself off** when no sandbox is available; reviews then run exactly as before, without proof cards. Only multi-agent `/api/review` runs use a sandbox; evals and demo recordings never do.
+In a multi-agent run, up to 2 kept `critical` or `warning` findings in JavaScript, TypeScript or Python files can be proven in a sandbox: a model-written, standard-library-only test runs against the pull request's code, then again after the proposed fix (the flow and the proof statuses are in [WEB_APP.md](WEB_APP.md#sandbox-proofs)). The feature is optional and **turns itself off** when no sandbox is available; reviews then run exactly as before, without proof cards. Only multi-agent runs use a sandbox: in the web app multi-agent `/api/review` runs, and multi-agent reviews from the MCP server (stdio and `/api/mcp`) and the CLI; the GitHub App, evals and demo recordings never do.
 
 > **Status in this build:** no Docker daemon and no Vercel credentials were available, so neither adapter has started a real sandbox. Both are tested only against fake runners and a fake SDK. Run `npm run sandbox:check -- --smoke` on your own Docker host or Vercel team before you rely on proofs.
 
