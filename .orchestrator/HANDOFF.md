@@ -2,8 +2,8 @@
 - Current phase: 2 (Recruiter-proof demo). 19 tasks P2-T01..T19.
 - Phase 2 starting sha: daa6579
 - Last pushed sha: daa6579 (Phases 0-1 complete)
-- Done: P2-T01, T02, T03, T04, T07, T08 (last commit 6aac7ad)
-- In flight: P2-T05 solo (2 examples)
+- Done: P2-T01..T05, T07, T08 (last commit 0d5ffbf)
+- In flight: P2-T06 solo (3 examples)
 - Order: T05 → T06 (solo, catalog regen) → T09 solo → {T10,T12,T13} → T11 solo → {T14,T15,T16} → T18 solo → T17 → T19 → GATE
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)

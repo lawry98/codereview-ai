@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { InputError } from "../errors";
 import { createRunEmitter } from "../events";
 import { createRunRecorder, type RunRecording } from "../runs/recording";
+import { redactText } from "../runs/sanitize";
 import catalogJson from "./catalog.generated.json";
 import { buildDemoCatalog, buildDemoExample, serializeDemoCatalog } from "./build";
 import { getBundledRecording, getDemoCatalog, getDemoExample, isDemoSlug, listDemoExamples } from "./catalog";
@@ -19,7 +20,7 @@ import {
   readDemoRecordings,
   writeDemoArtifacts,
 } from "./fs";
-import { DemoCatalogSchema, DemoExampleSummarySchema } from "./schema";
+import { DemoCatalogSchema, DemoExampleSummarySchema, type DemoExample } from "./schema";
 
 function simulatedRecording(id: string): RunRecording {
   const recorder = createRunRecorder();
@@ -137,6 +138,73 @@ describe("ts-sql-injection answer key", () => {
       expect(content.toLowerCase(), path).not.toMatch(/injection|\bbug\b|vulnerab|todo|fixme/);
     }
     expect(`${example.pr.title}\n${example.pr.description}`.toLowerCase()).not.toMatch(/injection|bug|vulnerab|unbounded/);
+  });
+});
+
+describe("catalog coverage", () => {
+  const HINT_WORDS = /injection|\bbugs?\b|vulnerab|\btodo\b|fixme|\bhack\b|unsafe|insecure/;
+  const JWT_SHAPED = /eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}/;
+
+  function examples(): DemoExample[] {
+    return listDemoExamples().map(({ slug }) => {
+      const example = getDemoExample(slug);
+      if (!example) throw new Error(`missing example ${slug}`);
+      return example;
+    });
+  }
+
+  it("has at least six examples in five languages covering the four core categories, each with a planted bug", () => {
+    const summaries = listDemoExamples();
+    expect(summaries.length).toBeGreaterThanOrEqual(6);
+    expect(new Set(summaries.flatMap((summary) => summary.languages)).size).toBeGreaterThanOrEqual(5);
+
+    const categories = new Set(summaries.flatMap((summary) => summary.categories));
+    for (const category of ["security", "bug", "performance", "best_practice"] as const) {
+      expect(categories.has(category), category).toBe(true);
+    }
+    for (const summary of summaries) expect(summary.bugCount, summary.slug).toBeGreaterThanOrEqual(1);
+  });
+
+  it("keeps every example small, free of hint words, credential-shaped strings and its own slug", () => {
+    for (const example of examples()) {
+      const prText = `${example.pr.title}\n${example.pr.description}`;
+      expect(prText.toLowerCase(), `${example.slug}: PR text`).not.toMatch(HINT_WORDS);
+      expect(prText, `${example.slug}: PR text`).not.toContain(example.slug);
+
+      for (const [path, content] of Object.entries(example.files)) {
+        const where = `${example.slug}/${path}`;
+        expect(content.split("\n").length, where).toBeLessThanOrEqual(151);
+        expect(content.toLowerCase(), where).not.toMatch(HINT_WORDS);
+        expect(content, where).not.toContain(example.slug);
+        // Nothing an example ships may look like a credential (the redactor would change it) or a token.
+        expect(redactText(content, []), where).toBe(content);
+        expect(content, where).not.toMatch(JWT_SHAPED);
+      }
+    }
+  });
+
+  it("points each new example's answer key at its planted lines", () => {
+    const bySlug = new Map(examples().map((example) => [example.slug, example]));
+    const plantedText = (slug: string, id: string): string => {
+      const example = bySlug.get(slug);
+      const planted = example?.answerKey.bugs.find((entry) => entry.id === id);
+      if (!example || !planted) throw new Error(`missing ${slug}/${id}`);
+      return example.files[planted.file].split("\n").slice(planted.startLine - 1, planted.endLine).join("\n");
+    };
+
+    expect(plantedText("js-jwt-decode", "b1")).toContain("const payload = jwt.decode(token);");
+    expect(plantedText("js-jwt-decode", "b2")).toContain("apiKey === config.internalApiKey");
+    expect(plantedText("react-stale-interval", "b1")).toContain("setInterval(refresh, REFRESH_INTERVAL_MS);");
+    expect(plantedText("react-stale-interval", "b2")).toContain("setSecondsSinceUpdate(secondsSinceUpdate + 1)");
+    expect(plantedText("react-stale-interval", "b3")).toContain("<TicketRow key={index} ticket={ticket} />");
+    expect(plantedText("java-n-plus-one", "b1")).toContain("customers.findById(order.customerId())");
+    expect(plantedText("java-n-plus-one", "b2")).toContain('if (region == null || customer.region() == region) {');
+
+    expect(listDemoExamples().find((summary) => summary.slug === "react-stale-interval")).toMatchObject({
+      languages: ["typescript"],
+      categories: ["bug", "best_practice"],
+      bugCount: 3,
+    });
   });
 });
 

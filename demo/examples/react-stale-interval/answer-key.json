@@ -1,0 +1,37 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "src/components/TicketQueue.tsx",
+      "startLine": 49,
+      "endLine": 51,
+      "category": "bug",
+      "severity": "warning",
+      "title": "Polling interval is never cleared",
+      "explanation": "The polling effect starts setInterval(refresh, REFRESH_INTERVAL_MS) but returns no cleanup function, so the interval outlives the component. After the panel unmounts (navigation, a parent re-keying it, hot reload) it keeps fetching every 30 seconds for as long as the tab is open and keeps calling setTickets/setError on an unmounted component, and every remount adds another interval. In development StrictMode runs effects twice, so the queue already polls twice per period. Keep the id and clear it: const id = setInterval(refresh, REFRESH_INTERVAL_MS); return () => clearInterval(id); and ignore or abort a request still in flight after cleanup (an ignore flag or an AbortController).",
+      "evidence": "setInterval(refresh, REFRESH_INTERVAL_MS);"
+    },
+    {
+      "id": "b2",
+      "file": "src/components/TicketQueue.tsx",
+      "startLine": 55,
+      "endLine": 58,
+      "category": "bug",
+      "severity": "warning",
+      "title": "Stale closure: the \"Updated Ns ago\" counter never passes 1",
+      "explanation": "The ticker effect has an empty dependency array, so its interval callback closes over secondsSinceUpdate from the first render, which is 0. Every tick calls setSecondsSinceUpdate(0 + 1), so the label reads \"Updated 1s ago\" forever (0s right after a refresh) however old the data is, and agents cannot tell that the list stopped updating, for example while refreshes keep failing. Use the functional update setSecondsSinceUpdate((seconds) => seconds + 1), or store the time of the last successful refresh and derive the elapsed seconds when rendering. react-hooks/exhaustive-deps reports the missing dependency.",
+      "evidence": "setSecondsSinceUpdate(secondsSinceUpdate + 1)"
+    },
+    {
+      "id": "b3",
+      "file": "src/components/TicketQueue.tsx",
+      "startLine": 75,
+      "endLine": 76,
+      "category": "best_practice",
+      "severity": "info",
+      "title": "Ticket rows keyed by array index",
+      "explanation": "Rows use the array index as their key, but the list changes order on every refresh: the API sorts by priority and age, so a new urgent ticket is inserted at the top and every other ticket moves down one position. React matches rows by key, so each TicketRow keeps the local state of whatever ticket used to sit at its position: the ticket an agent expanded collapses and a different ticket, now at that position, opens instead, and unchanged rows re-render. Use the stable id: key={ticket.id}.",
+      "evidence": "key={index}"
+    }
+  ]
+}

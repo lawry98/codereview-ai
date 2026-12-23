@@ -1,0 +1,11 @@
+{
+  "slug": "react-stale-interval",
+  "title": "Auto-refreshing ticket queue (React, TypeScript)",
+  "summary": "A React support-desk dashboard adds a ticket queue panel that refreshes every 30 seconds, shows when it last updated and expands tickets inline.",
+  "languages": ["typescript"],
+  "pr": {
+    "title": "Add live ticket queue to the support desk dashboard",
+    "description": "Agents keep the dashboard open all day and currently have to reload the page to see new tickets.\n\nThis adds a `TicketQueue` panel next to the agent list:\n\n- loads `GET /api/tickets?status=open` (the API already sorts it: priority first, then oldest first) and refreshes it every 30 seconds\n- shows how long ago the list was last refreshed (\"Updated 12s ago\"), so agents can see how fresh it is\n- each ticket row expands to show the start of the customer's message\n- if a refresh fails, the last list stays on screen under an error banner\n\n`fetchOpenTickets` and the `Ticket` type live in `api.ts` next to the agent call.\n\nTested with `npm run dev` against the staging API: left the dashboard open for about ten minutes and new tickets showed up without a reload."
+  },
+  "deleted": []
+}
