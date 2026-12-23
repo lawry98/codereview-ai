@@ -1,7 +1,7 @@
 live_provider: no
 live_spend_usd: 0
 deployed_url: none
-current_phase: 0
+current_phase: 1
 env: GITHUB_TOKEN yes; VERCEL_TOKEN no; UPSTASH no; docker CLI yes, daemon not running; ffmpeg 6.1.1 yes
 
 # Tasks
@@ -16,4 +16,4 @@ P0-T06 | done | 1 | 8616f1a | stores + rate limit
 P0-T07 | done | 1 | 4ea9a8d | provider factory + reviewCode
 P0-T08 | done | 1 | 57b9490 | wire analyze route/UI, delete regex
 P0-T09 | done | 1 | e742b9b | health, deploy workflow, docs
-P0-gate | in-progress | 0 | - | phase gate round 1
+P0-gate | done | 1 | c7ac14e | green, pushed
