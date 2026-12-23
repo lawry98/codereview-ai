@@ -228,6 +228,35 @@ describe('DemoExamples', () => {
     expect(screen.getAllByRole('button', { name: 'Reveal planted bugs' })[0]).toBeEnabled();
   });
 
+  it('puts the two actions in a wrapping row instead of fixed columns, so the buttons never overlap', () => {
+    // jsdom has no layout, so this pins the classes the layout relies on (measured in Chromium from 320 to 1440 px):
+    // a wrapping flex row whose items keep their content-based minimum width (no min-w-0, no overflow clipping).
+    renderGallery();
+
+    for (const title of [SQL.title, GO.title]) {
+      const actions = within(card(title));
+      const watch = actions.getByRole('button', { name: 'Watch recorded run' });
+      const live = actions.getByRole('button', { name: 'Run live' });
+      const watchColumn = watch.parentElement;
+      const liveColumn = live.parentElement;
+      const row = watchColumn?.parentElement;
+
+      expect(row).not.toBeNull();
+      expect(liveColumn?.parentElement).toBe(row);
+      expect(row).toHaveClass('flex', 'flex-wrap');
+      expect(row?.className).not.toMatch(/(^|\s)(\S+:)?grid(-cols-\S+)?(\s|$)/);
+      for (const column of [watchColumn, liveColumn]) {
+        expect(column).toHaveClass('flex', 'flex-col', 'grow');
+        expect(column?.className).toMatch(/(^|\s)basis-\S+/);
+        expect(column?.className).not.toMatch(/(^|\s)(min-w-0|overflow-\S+)(\s|$)/);
+      }
+      for (const button of [watch, live]) {
+        expect(button).toHaveClass('whitespace-nowrap');
+        expect(button.className).not.toMatch(/(^|\s)(min-w-0|overflow-\S+|truncate)(\s|$)/);
+      }
+    }
+  });
+
   it('reveals and hides the planted bugs of one card', async () => {
     const user = userEvent.setup();
     renderGallery();

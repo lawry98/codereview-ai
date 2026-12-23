@@ -205,8 +205,10 @@ function DemoExampleCard({ example, onReplay, onRunLive, disabled, liveActionHin
           </span>
         </div>
 
-        <div className="mt-auto grid gap-3 sm:grid-cols-2">
-          <div className="flex flex-col gap-1.5">
+        {/* Wraps instead of using fixed columns: a flex item never shrinks below its content, so the two actions sit
+            side by side only when both buttons fit, at any card width (the gallery has one to three columns). */}
+        <div className="mt-auto flex flex-wrap gap-3">
+          <div className="flex grow basis-48 flex-col gap-1.5">
             <Button
               type="button"
               variant="outline"
@@ -242,7 +244,7 @@ function DemoExampleCard({ example, onReplay, onRunLive, disabled, liveActionHin
               )}
             </div>
           </div>
-          <div className="flex flex-col gap-1.5">
+          <div className="flex grow basis-48 flex-col gap-1.5">
             <Button type="button" disabled={disabled} aria-describedby={liveHintId} onClick={() => onRunLive(example)}>
               <Zap aria-hidden />
               Run live

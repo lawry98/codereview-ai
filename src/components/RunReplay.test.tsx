@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { hydrateRoot, type Root } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 
@@ -178,6 +180,34 @@ describe('RunReplay', () => {
     const { unmount } = render(<RunReplay recording={makeRecording()} />);
     unmount();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('hydrates its server-rendered markup without a mismatch', () => {
+    const recording = makeRecording();
+    const html = renderToString(<RunReplay recording={recording} />);
+    // A browser with JavaScript on reads <noscript> content as raw text, so it must not hold HTML entities.
+    const noscript = /<noscript>([^<]*)<\/noscript>/.exec(html);
+    expect(noscript?.[1]).toMatch(/Turn on JavaScript/);
+    expect(noscript?.[1]).not.toContain('&');
+
+    const container = document.createElement('div');
+    container.innerHTML = html;
+    document.body.append(container);
+    const onRecoverableError = vi.fn();
+    const consoleError = vi.spyOn(console, 'error');
+    let root: Root | undefined;
+    act(() => {
+      root = hydrateRoot(container, <RunReplay recording={recording} />, { onRecoverableError });
+    });
+
+    expect(onRecoverableError).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalled();
+    // Hydrated, then the replay started and the origin-qualified share link replaced the server's relative path.
+    expect(within(container).getByText('Starting…')).toBeInTheDocument();
+    expect(within(container).getByLabelText('Share link')).toHaveValue(`${window.location.origin}/r/${RECORDING_ID}`);
+
+    act(() => root?.unmount());
+    container.remove();
   });
 });
 

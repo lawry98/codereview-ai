@@ -2477,3 +2477,9 @@ Live budget: $0.
 - Files: src/repo-docs.test.ts, .orchestrator/FOLLOWUPS.md (+ minimal link fixes in README.md, docs/*.md,
   evals/README.md, demo/README.md)
 - Depends on: all | Parallel-safe: no | Live budget: $0
+
+### P6-FIX-01 - Fix the two UI bugs visible in the demo assets, then re-record (added by orchestrator, decision orchestrator-06)
+- depends: P6-T01; solo; files: the component(s)/page(s) causing each bug (+ tests), then the regenerated docs/demo.gif, docs/video/*.webm, docs/screenshot.png.
+- Bug 1: on the home gallery cards (src/components/DemoExamples.tsx or its card component), the "Watch recorded run" button runs into "Run live" at 1280px width — make the buttons wrap/stack cleanly at all widths (no overlap from 320px to 1440px) with the existing Tailwind/shadcn style.
+- Bug 2: `/r/[id]` logs a React hydration error (#418) on load (seen in the production build). Find the server/client mismatch (e.g. time/locale formatting, Date.now, random ids, window-dependent rendering during SSR) and fix it properly (stable server-rendered markup, client-only values after mount, or suppressHydrationWarning only on a single intentionally dynamic text node if that is the correct fix).
+- Acceptance: a test (or Playwright check in the task's scratch area) shows no overlap of the two buttons at 1280px and narrower widths; loading /r/demo-ts-sql-injection in the built app produces no hydration/console errors; existing tests unchanged and green; full gate green; then `npm run demo:gif` re-run to regenerate the GIF, clips and screenshot (GIF < 8,000,000 bytes; footage ≤ 20 MB; Simulated caption/badges visible — look at frames); clip timing marks for P6-T03 written to .orchestrator/handoffs/P6-FIX-01.md.

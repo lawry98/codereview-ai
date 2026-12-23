@@ -72,7 +72,9 @@ export default function RunReplay({ recording, speed = 1 }: RunReplayProps) {
       {notStarted && (
         <p className="text-sm text-muted-foreground">
           Loading the replay…
-          <noscript> Turn on JavaScript to watch the agent&apos;s steps; the final result is shown above.</noscript>
+          {/* Plain text only: React escapes ' " & < > on the server, but a browser with JavaScript on reads
+              <noscript> content raw, so an entity such as &#x27; fails hydration (React error #418). */}
+          <noscript> Turn on JavaScript to watch the agent’s steps; the final result is shown above.</noscript>
         </p>
       )}
 
