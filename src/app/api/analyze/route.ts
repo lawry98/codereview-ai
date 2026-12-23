@@ -1,181 +1,154 @@
 import { NextRequest, NextResponse } from 'next/server';
-import Anthropic from '@anthropic-ai/sdk';
-import { anthropic, DEFAULT_GENERATION_CONFIG } from '@/lib/anthropic';
-import { generateCodeReviewPrompt } from '@/prompts/codeReview';
-import { checkRateLimit, incrementRateLimit, getClientIdentifier } from '@/lib/rate-limit';
-import { SUPPORTED_LANGUAGES, MAX_CODE_LENGTH, AnalysisResponse } from '@/types';
+import {
+  checkRateLimit,
+  ConfigError,
+  createProvider,
+  getClientIdentifier,
+  getConfig,
+  getStore,
+  InputError,
+  OutputValidationError,
+  ProviderError,
+  recordUsage,
+  reviewCode,
+  ReviewInputSchema,
+} from '@/core';
+import type { AnalyzeResponse } from '@/types';
 
 // Reviews with extended thinking can take a while; give the function room to finish.
 export const maxDuration = 60;
 
 /**
+ * Upper bound on the raw request body. A maximal snippet (`MAX_CODE_LENGTH` chars) is at most ~60 KB as JSON even
+ * when every character is `\uXXXX`-escaped, so this only rejects requests that could never pass validation, before
+ * they are parsed.
+ */
+const MAX_BODY_BYTES = 128 * 1024;
+
+function errorResponse(error: string, status: number, extra: Record<string, unknown> = {}): NextResponse {
+  return NextResponse.json({ error, ...extra }, { status });
+}
+
+/**
  * POST /api/analyze
- * Analyzes code using Claude AI
+ * Thin HTTP adapter over the core review engine: validate -> rate limit -> provider -> `reviewCode` -> JSON.
+ * All review logic (prompting, structured output, validation) lives in `src/core/`.
  */
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { code, language } = body;
+    const read = await readJsonBody(request);
+    if (!read.ok) return read.response;
 
-    if (!code || typeof code !== 'string') {
-      return NextResponse.json(
-        { error: 'Code is required and must be a string' },
-        { status: 400 }
-      );
+    const parsed = ReviewInputSchema.safeParse(read.body);
+    if (!parsed.success) {
+      return errorResponse(parsed.error.issues[0]?.message ?? 'Invalid request', 400);
     }
 
-    if (code.length > MAX_CODE_LENGTH) {
-      return NextResponse.json(
-        { error: `Code must be ${MAX_CODE_LENGTH} characters or less` },
-        { status: 400 }
-      );
-    }
-
-    if (code.trim().length === 0) {
-      return NextResponse.json({ error: 'Code cannot be empty' }, { status: 400 });
-    }
-
-    if (!language || typeof language !== 'string') {
-      return NextResponse.json(
-        { error: 'Language is required and must be a string' },
-        { status: 400 }
-      );
-    }
-
-    // Check if language is supported
-    const isValidLanguage = SUPPORTED_LANGUAGES.some((lang) => lang.value === language);
-    if (!isValidLanguage) {
-      return NextResponse.json(
-        { error: 'Invalid language. Must be one of: ' + SUPPORTED_LANGUAGES.map((l) => l.value).join(', ') },
-        { status: 400 }
-      );
-    }
+    // Reads env once (throws ConfigError on invalid configuration); never returned or logged.
+    const config = getConfig();
+    const store = getStore(config);
 
     const clientId = getClientIdentifier(request.headers);
-    const rateLimit = checkRateLimit(clientId);
+    const rateLimit = await checkRateLimit(store, clientId, { limit: config.rateLimitPerDay });
 
     if (!rateLimit.allowed) {
-      return NextResponse.json(
-        {
-          error: `Daily limit reached (${rateLimit.limit} reviews per day). Please try again tomorrow.`,
-          limit: rateLimit.limit,
-          remaining: 0,
-        },
-        { status: 429 }
+      return errorResponse(
+        `Daily limit reached (${rateLimit.limit} reviews per day). Please try again tomorrow.`,
+        429,
+        { limit: rateLimit.limit, remaining: 0 }
       );
     }
 
-    if (!process.env.ANTHROPIC_API_KEY) {
-      console.error('ANTHROPIC_API_KEY is not set');
-      return NextResponse.json(
-        { error: 'Service configuration error. Please contact support.' },
-        { status: 500 }
-      );
-    }
+    const provider = createProvider({ config });
+    const outcome = await reviewCode(parsed.data, { provider, signal: request.signal });
 
-    const prompt = generateCodeReviewPrompt(code, language);
-
-    let response;
+    // Only count successful reviews against the daily limit.
     try {
-      response = await anthropic.messages.create({
-        ...DEFAULT_GENERATION_CONFIG,
-        messages: [
-          {
-            role: 'user',
-            content: prompt,
-          },
-        ],
-      });
+      await recordUsage(store, clientId);
     } catch (error) {
-      console.error('Anthropic API error:', error);
-      const status = error instanceof Anthropic.APIError ? error.status : undefined;
-
-      if (status === 401) {
-        return NextResponse.json(
-          { error: 'API authentication failed. Please contact support.' },
-          { status: 500 }
-        );
-      }
-
-      if (status === 429 || status === 529) {
-        return NextResponse.json(
-          { error: 'AI service is currently busy. Please try again in a moment.' },
-          { status: 503 }
-        );
-      }
-
-      return NextResponse.json(
-        { error: 'Failed to analyze code. Please try again.' },
-        { status: 500 }
-      );
+      // The review already succeeded (and was paid for); a store hiccup should not throw the result away.
+      console.error('Failed to record rate-limit usage:', errorName(error));
     }
 
-    // Extract the text block (adaptive thinking puts a thinking block first)
-    const content = response.content.find((block) => block.type === 'text');
-    if (!content || content.type !== 'text') {
-      throw new Error('Unexpected response type from Claude');
-    }
-
-    const analysisText = content.text;
-
-    let analysis: AnalysisResponse;
-    try {
-      // Strip markdown fences if the model added them anyway
-      const cleanedJson = analysisText
-        .replace(/```json\n?/g, '')
-        .replace(/```\n?/g, '')
-        .trim();
-
-      analysis = JSON.parse(cleanedJson);
-    } catch {
-      // Fall back to extracting the outermost JSON object from the text
-      try {
-        const jsonMatch = analysisText.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          analysis = JSON.parse(jsonMatch[0]);
-        } else {
-          throw new Error('No JSON found in response');
-        }
-      } catch (retryError) {
-        console.error('Failed to parse Claude response:', retryError, analysisText);
-        return NextResponse.json(
-          { error: 'Failed to parse AI response. Please try again.' },
-          { status: 500 }
-        );
-      }
-    }
-
-    if (
-      !analysis ||
-      typeof analysis.overallScore !== 'number' ||
-      !analysis.summary ||
-      !analysis.categories
-    ) {
-      console.error('Invalid analysis structure:', analysis);
-      return NextResponse.json(
-        { error: 'Received invalid response from AI. Please try again.' },
-        { status: 500 }
-      );
-    }
-
-    // Only count successful analyses against the daily limit
-    incrementRateLimit(clientId);
-
-    return NextResponse.json(
-      {
-        ...analysis,
-        rateLimit: {
-          remaining: rateLimit.remaining,
-          limit: rateLimit.limit,
-        },
+    const response: AnalyzeResponse = {
+      ...outcome.result,
+      simulated: outcome.simulated,
+      provider: outcome.provider,
+      model: outcome.model,
+      rateLimit: {
+        remaining: rateLimit.remaining,
+        limit: rateLimit.limit,
       },
-      { status: 200 }
-    );
+    };
+    return NextResponse.json(response, { status: 200 });
   } catch (error) {
-    console.error('Unexpected error in analyze endpoint:', error);
-    return NextResponse.json(
-      { error: 'An unexpected error occurred. Please try again.' },
-      { status: 500 }
-    );
+    return mapError(error);
   }
+}
+
+/** Reads and parses the JSON body, returning a 400/413 response for oversized, malformed or non-object bodies. */
+async function readJsonBody(
+  request: NextRequest
+): Promise<{ ok: true; body: object } | { ok: false; response: NextResponse }> {
+  const tooLarge = () => ({ ok: false as const, response: errorResponse('Request body is too large', 413) });
+
+  const declaredLength = Number(request.headers.get('content-length'));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) return tooLarge();
+
+  const raw = await request.text();
+  // `raw.length` counts UTF-16 units, which is never more than the UTF-8 byte count.
+  if (raw.length > MAX_BODY_BYTES) return tooLarge();
+
+  let body: unknown;
+  try {
+    // The client's HTTP request body (not model output; that is parsed only in core's structured-output helper).
+    body = JSON.parse(raw);
+  } catch {
+    return { ok: false, response: errorResponse('Request body must be valid JSON', 400) };
+  }
+
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return { ok: false, response: errorResponse('Request body must be a JSON object', 400) };
+  }
+  return { ok: true, body };
+}
+
+/** Maps engine errors onto the endpoint's HTTP contract. Messages are fixed strings: nothing from env or SDKs leaks. */
+function mapError(error: unknown): NextResponse {
+  if (error instanceof ConfigError) {
+    // ConfigError messages name variables, never their values.
+    console.error('Configuration error:', error.message);
+    return errorResponse('Service configuration error. Please contact support.', 500);
+  }
+
+  if (error instanceof InputError) {
+    return errorResponse(error.message, 400);
+  }
+
+  if (error instanceof ProviderError) {
+    console.error(`AI provider error (${error.kind}${error.status ? `, HTTP ${error.status}` : ''})`);
+    switch (error.kind) {
+      case 'rate_limit':
+      case 'overloaded':
+        return errorResponse('AI service is currently busy. Please try again in a moment.', 503);
+      case 'auth':
+        return errorResponse('API authentication failed. Please contact support.', 500);
+      case 'refusal':
+        return errorResponse('The AI service declined to review this code.', 500);
+      default:
+        return errorResponse('Failed to analyze code. Please try again.', 500);
+    }
+  }
+
+  if (error instanceof OutputValidationError) {
+    console.error(`AI output failed validation after ${error.attempts} attempt(s):`, error.issues.slice(0, 5));
+    return errorResponse('Received invalid response from AI. Please try again.', 500);
+  }
+
+  console.error('Unexpected error in analyze endpoint:', errorName(error));
+  return errorResponse('An unexpected error occurred. Please try again.', 500);
+}
+
+function errorName(error: unknown): string {
+  return error instanceof Error ? `${error.name}: ${error.message}` : 'non-Error value thrown';
 }
