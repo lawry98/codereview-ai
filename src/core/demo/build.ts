@@ -3,13 +3,15 @@
  * unified diff and a machine-checked answer key. Pure (no I/O): `npm run demo:catalog` (via `fs.ts`) and Phase 3
  * eval cases call it with files they already hold.
  *
- * Every authoring mistake throws `InputError` naming the example's slug (and the bug id for answer-key problems), so
- * a broken example fails `npm run demo:catalog` and the drift test instead of shipping a wrong answer key.
+ * Every authoring mistake throws `InputError` naming the example's slug (and the bug or neutral zone id for answer-key
+ * problems), so a broken example fails `npm run demo:catalog` and the drift test instead of shipping a wrong answer
+ * key.
  */
 import { structuredPatch, type StructuredPatchHunk } from "diff";
 import type { z } from "zod";
 
 import { formatIssues, InputError } from "../errors";
+import { expandRange, LINE_TOLERANCE, rangesOverlap } from "../evals/rules";
 import { normaliseSourcePath } from "../source/paths";
 import type { ChangedFile, ChangedFileStatus } from "../source/types";
 import {
@@ -23,6 +25,7 @@ import {
   type DemoCatalog,
   type DemoExample,
   type DemoExampleMeta,
+  type NeutralZone,
   type PlantedBug,
 } from "./schema";
 import type { RunRecording } from "../runs/recording";
@@ -186,13 +189,46 @@ function checkBug(
   return { ...bug, file };
 }
 
+/** Planted bugs must stay this far from a neutral zone, so no finding can be within tolerance of both. */
+const NEUTRAL_ZONE_BUG_DISTANCE = 2 * LINE_TOLERANCE;
+
+function checkNeutralZone(
+  slug: string,
+  zone: NeutralZone,
+  files: ReadonlyMap<string, string>,
+  bugs: readonly PlantedBug[],
+): NeutralZone {
+  const where = `neutral zone ${zone.id}`;
+  const file = normalisePath(slug, zone.file, `${where} file`);
+  const content = files.get(file);
+  if (content === undefined) fail(slug, `${where}: file ${file} is not in the head tree.`);
+  const lineCount = countLines(content);
+  if (zone.endLine > lineCount) {
+    fail(slug, `${where}: endLine ${zone.endLine} is past the end of ${file} (${lineCount} lines).`);
+  }
+  const reach = expandRange(zone, NEUTRAL_ZONE_BUG_DISTANCE);
+  for (const bug of bugs) {
+    if (bug.file === file && rangesOverlap(reach, bug)) {
+      fail(
+        slug,
+        `${where}: bug ${bug.id} (${file}:${bug.startLine}-${bug.endLine}) is within ${NEUTRAL_ZONE_BUG_DISTANCE} ` +
+          `lines of ${file}:${zone.startLine}-${zone.endLine}; keep planted bugs more than 2 x LINE_TOLERANCE lines ` +
+          "away from a neutral zone.",
+      );
+    }
+  }
+  return { ...zone, file };
+}
+
 /**
  * Builds a demo example. Pure: paths go through `normaliseSourcePath`; the head tree is the base overlaid with
  * `headFiles`, minus `meta.deleted`. Throws `InputError` (naming the slug, and the bug id for answer-key problems)
  * when the metadata or answer key is invalid, a path is invalid or repeated, a deleted path is missing from the base
  * or present in `headFiles`, a head file equals its base file (`head/` holds changes only), the PR changes nothing,
  * or a bug's file is not in the head tree, its `endLine` is past the end of the file, its `evidence` is not within
- * its lines, or its lines overlap no line the PR adds.
+ * its lines, or its lines overlap no line the PR adds; likewise (naming the zone id) when a neutral zone's file is not
+ * in the head tree, its `endLine` is past the end of the file, or a planted bug of the same file is within
+ * `2 * LINE_TOLERANCE` lines of it. Zones need not overlap added lines.
  */
 export function buildDemoExample(input: DemoExampleInput): DemoExample {
   const rawSlug = (input.meta as { slug?: unknown } | null)?.slug;
@@ -234,6 +270,7 @@ export function buildDemoExample(input: DemoExampleInput): DemoExample {
 
   const added = new Map(diffs.map(({ file, addedLines }) => [file.path, addedLines]));
   const bugs = answerKey.bugs.map((bug) => checkBug(slug, bug, tree, added));
+  const neutral = answerKey.neutral?.map((zone) => checkNeutralZone(slug, zone, tree, bugs));
   const changedFiles = diffs.map(({ file }) => file);
 
   return DemoExampleSchema.parse({
@@ -242,7 +279,8 @@ export function buildDemoExample(input: DemoExampleInput): DemoExample {
     files,
     changedFiles,
     diff: formatUnifiedDiff(changedFiles),
-    answerKey: { bugs },
+    // Keys without `neutral` stay exactly `{ bugs }`.
+    answerKey: neutral === undefined ? { bugs } : { bugs, neutral },
   });
 }
 

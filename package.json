@@ -17,7 +17,9 @@
     "test:watch": "vitest",
     "fixtures:github": "tsx scripts/record-github-fixtures.ts",
     "demo:catalog": "tsx scripts/build-demo-catalog.ts",
-    "record": "tsx scripts/record-demo-runs.ts"
+    "record": "tsx scripts/record-demo-runs.ts",
+    "eval": "tsx scripts/run-evals.ts",
+    "eval:index": "tsx scripts/build-eval-index.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.74.0",

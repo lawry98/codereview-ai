@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { InputError } from "../errors";
+import { LINE_TOLERANCE } from "../evals/rules";
 import { createRunEmitter } from "../events";
 import { createRunRecorder, type RunRecording } from "../runs/recording";
 import {
@@ -10,7 +11,14 @@ import {
   serializeDemoCatalog,
   type DemoExampleInput,
 } from "./build";
-import { DemoCatalogSchema, DemoExampleSchema, type DemoExampleMeta, type PlantedBug } from "./schema";
+import {
+  DemoCatalogSchema,
+  DemoExampleSchema,
+  MAX_NEUTRAL_REASON_LENGTH,
+  type DemoExampleMeta,
+  type NeutralZone,
+  type PlantedBug,
+} from "./schema";
 
 const TEN_LINES = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join("\n") + "\n";
 const TEN_LINES_CHANGED = TEN_LINES.replace("line 5\n", "LINE FIVE\n");
@@ -306,6 +314,135 @@ describe("buildDemoExample", () => {
       expect(() =>
         buildDemoExample(input({ answerKey: { bugs: [bug({ startLine: 3, endLine: 5, evidence: "line 3" })] } })),
       ).not.toThrow();
+    });
+  });
+
+  describe("neutral zones", () => {
+    const THIRTY_LINES = Array.from({ length: 30 }, (_, i) => `row ${i + 1}`).join("\n") + "\n";
+    const THIRTY_LINES_CHANGED = THIRTY_LINES.replace("row 20\n", "ROW TWENTY\n");
+
+    function zone(overrides: Partial<NeutralZone> = {}): NeutralZone {
+      return {
+        id: "n1",
+        file: "src/b.ts",
+        startLine: 1,
+        endLine: 1,
+        categories: ["security"],
+        reason: "A legitimate observation about these lines that is not a planted bug.",
+        ...overrides,
+      };
+    }
+
+    /** src/long.ts (30 lines) with a planted bug on line 20, the only line the pull request changes there. */
+    function longInput(zones: NeutralZone[]): DemoExampleInput {
+      return input({
+        answerKey: {
+          bugs: [bug({ file: "src/long.ts", startLine: 20, endLine: 20, evidence: "ROW TWENTY" })],
+          neutral: zones,
+        },
+        baseFiles: { "src/long.ts": THIRTY_LINES },
+        headFiles: { "src/long.ts": THIRTY_LINES_CHANGED },
+      });
+    }
+
+    it("keeps a valid zone (normalised path) and leaves keys without zones as exactly { bugs }", () => {
+      const zones = [zone({ file: "./src/b.ts" })];
+      const example = buildDemoExample(input({ answerKey: { bugs: [bug()], neutral: zones } }));
+      expect(example.answerKey.neutral).toEqual([zone()]);
+      expect(Object.keys(example.answerKey)).toEqual(["bugs", "neutral"]);
+
+      const plain = buildDemoExample(input());
+      expect(plain.answerKey).not.toHaveProperty("neutral");
+      expect(Object.keys(plain.answerKey)).toEqual(["bugs"]);
+      // An empty list is kept as given.
+      expect(buildDemoExample(input({ answerKey: { bugs: [bug()], neutral: [] } })).answerKey.neutral).toEqual([]);
+    });
+
+    it("needs no added line: a zone on unchanged lines (or a clean case) is fine", () => {
+      // src/b.ts is not changed by the pull request.
+      expect(() => buildDemoExample(input({ answerKey: { bugs: [], neutral: [zone()] } }))).not.toThrow();
+    });
+
+    it("allows a planted bug more than 2 x LINE_TOLERANCE lines away in the same file", () => {
+      expect(2 * LINE_TOLERANCE).toBe(6);
+      // Bug on line 20: zones ending on line 13 or starting on line 27 are 7 lines away.
+      const example = buildDemoExample(
+        longInput([
+          zone({ id: "n1", file: "src/long.ts", startLine: 10, endLine: 13 }),
+          zone({ id: "n2", file: "src/long.ts", startLine: 27, endLine: 30, categories: ["bug", "performance"] }),
+        ]),
+      );
+      expect(example.answerKey.neutral?.map((entry) => entry.id)).toEqual(["n1", "n2"]);
+    });
+
+    it("rejects a zone whose file is not in the head tree", () => {
+      const missing = buildError(input({ answerKey: { bugs: [bug()], neutral: [zone({ file: "src/missing.ts" })] } }));
+      expect(missing.message).toBe(
+        'Demo example "sample": neutral zone n1: file src/missing.ts is not in the head tree.',
+      );
+      expect(
+        buildError(input({ meta: meta({ deleted: ["src/b.ts"] }), answerKey: { bugs: [bug()], neutral: [zone()] } }))
+          .message,
+      ).toContain("neutral zone n1: file src/b.ts is not in the head tree");
+      expect(
+        buildError(input({ answerKey: { bugs: [bug()], neutral: [zone({ id: "n2", file: "../x" })] } })).message,
+      ).toContain('neutral zone n2 file path "../x" is invalid');
+    });
+
+    it("rejects a zone that ends past the end of its file", () => {
+      expect(
+        buildError(input({ answerKey: { bugs: [], neutral: [zone({ file: "src/a.ts", startLine: 9, endLine: 11 })] } }))
+          .message,
+      ).toBe('Demo example "sample": neutral zone n1: endLine 11 is past the end of src/a.ts (10 lines).');
+    });
+
+    it("rejects a zone within 2 x LINE_TOLERANCE lines of a planted bug in the same file", () => {
+      const tooClose = (zones: NeutralZone[]) => buildError(longInput(zones)).message;
+      expect(tooClose([zone({ file: "src/long.ts", startLine: 10, endLine: 14 })])).toBe(
+        'Demo example "sample": neutral zone n1: bug b1 (src/long.ts:20-20) is within 6 lines of src/long.ts:10-14; ' +
+          "keep planted bugs more than 2 x LINE_TOLERANCE lines away from a neutral zone.",
+      );
+      expect(tooClose([zone({ id: "n3", file: "src/long.ts", startLine: 26, endLine: 30 })])).toContain(
+        "neutral zone n3: bug b1 (src/long.ts:20-20) is within 6 lines",
+      );
+      expect(tooClose([zone({ file: "src/long.ts", startLine: 19, endLine: 21 })])).toContain(
+        "neutral zone n1: bug b1",
+      );
+      // The same lines in another file are fine.
+      expect(() =>
+        buildDemoExample(
+          input({ answerKey: { bugs: [bug()], neutral: [zone({ file: "src/b.ts", startLine: 1, endLine: 1 })] } }),
+        ),
+      ).not.toThrow();
+    });
+
+    it("rejects duplicate zone ids and malformed zones in the answer key", () => {
+      const duplicate = buildError(input({ answerKey: { bugs: [bug()], neutral: [zone(), zone()] } }));
+      expect(duplicate.message).toContain('Demo example "sample": answer-key.json is invalid.');
+      expect(duplicate.issues.join("\n")).toContain("Duplicate neutral zone id n1");
+
+      const invalid = (overrides: Partial<NeutralZone>) =>
+        buildError(input({ answerKey: { bugs: [bug()], neutral: [zone(overrides)] } })).issues.join("\n");
+      expect(invalid({ id: "b1" })).toContain("Neutral zone ids look like n1, n2, ...");
+      expect(invalid({ startLine: 2, endLine: 1 })).toContain("endLine must be >= startLine");
+      expect(invalid({ startLine: 0 })).toContain("neutral.0.startLine");
+      expect(invalid({ categories: [] })).toContain("neutral.0.categories");
+      expect(invalid({ categories: ["security", "security"] })).toContain("Neutral zone categories must be unique");
+      expect(invalid({ categories: ["style" as NeutralZone["categories"][number]] })).toContain("neutral.0.categories");
+      expect(invalid({ reason: "" })).toContain("neutral.0.reason");
+      expect(invalid({ reason: "x".repeat(MAX_NEUTRAL_REASON_LENGTH + 1) })).toContain("neutral.0.reason");
+      const longest = zone({ reason: "x".repeat(MAX_NEUTRAL_REASON_LENGTH) });
+      expect(() => buildDemoExample(input({ answerKey: { bugs: [bug()], neutral: [longest] } }))).not.toThrow();
+    });
+
+    it("accepts every category once and rejects unknown answer-key fields", () => {
+      const all = zone({ categories: ["bug", "security", "performance", "best_practice", "refactoring"] });
+      const example = buildDemoExample(input({ answerKey: { bugs: [bug()], neutral: [all] } }));
+      expect(example.answerKey.neutral).toEqual([all]);
+      const extra = { ...zone(), note: "x" } as NeutralZone;
+      expect(buildError(input({ answerKey: { bugs: [bug()], neutral: [extra] } })).message).toContain(
+        "answer-key.json is invalid",
+      );
     });
   });
 });

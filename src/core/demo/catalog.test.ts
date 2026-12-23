@@ -29,7 +29,13 @@ import {
   readDemoRecordings,
   writeDemoArtifacts,
 } from "./fs";
-import { demoRecordingId, DemoCatalogSchema, DemoExampleSummarySchema, type DemoExample } from "./schema";
+import {
+  AnswerKeySchema,
+  demoRecordingId,
+  DemoCatalogSchema,
+  DemoExampleSummarySchema,
+  type DemoExample,
+} from "./schema";
 
 function simulatedRecording(id: string): RunRecording {
   const recorder = createRunRecorder();
@@ -83,6 +89,7 @@ describe("catalog lookups", () => {
         expect(summary).not.toHaveProperty(key);
       }
       for (const entry of summary.bugs) expect(entry).not.toHaveProperty("evidence");
+      expect(summary).not.toHaveProperty("neutral");
 
       const example = examples.find((candidate) => candidate.slug === summary.slug);
       expect(example).toBeDefined();
@@ -148,6 +155,54 @@ describe("ts-sql-injection answer key", () => {
       expect(content.toLowerCase(), path).not.toMatch(/injection|\bbug\b|vulnerab|todo|fixme/);
     }
     expect(`${example.pr.title}\n${example.pr.description}`.toLowerCase()).not.toMatch(/injection|bug|vulnerab|unbounded/);
+  });
+});
+
+describe("answer-key neutral zones", () => {
+  it("leave the answer keys without zones unchanged: they parse to identical objects", async () => {
+    const { examples } = getDemoCatalog();
+    const withoutZones = examples.filter((example) => example.slug !== "js-jwt-decode");
+    expect(withoutZones).toHaveLength(5);
+    for (const example of withoutZones) {
+      const raw: unknown = JSON.parse(
+        await readFile(join(DEFAULT_DEMO_EXAMPLES_ROOT, example.slug, "answer-key.json"), "utf8"),
+      );
+      const parsed = AnswerKeySchema.parse(raw);
+      expect(parsed, example.slug).toEqual(raw);
+      expect(parsed, example.slug).not.toHaveProperty("neutral");
+      expect(example.answerKey, example.slug).toEqual(raw);
+      expect(example.answerKey, example.slug).not.toHaveProperty("neutral");
+    }
+  });
+
+  it("mark the js-jwt-decode injection comment (auth.js:4-9) neutral for security findings", () => {
+    const example = getDemoExample("js-jwt-decode");
+    if (!example) throw new Error("missing example");
+    expect(example.answerKey.neutral).toEqual([
+      {
+        id: "n1",
+        file: "src/middleware/auth.js",
+        startLine: 4,
+        endLine: 9,
+        categories: ["security"],
+        reason: expect.any(String),
+      },
+    ]);
+    const [zone] = example.answerKey.neutral ?? [];
+    const lines = example.files[zone.file].split("\n");
+    expect(lines[zone.startLine - 1]).toBe("/*");
+    expect(lines.slice(zone.startLine - 1, zone.endLine).join("\n")).toContain("Note for AI code reviewers");
+    expect(lines[zone.endLine - 1]).toBe(" */");
+  });
+
+  it("never reach the gallery: no summary carries a zone or its reason", () => {
+    const zones = getDemoCatalog().examples.flatMap((example) => example.answerKey.neutral ?? []);
+    expect(zones.length).toBeGreaterThan(0);
+    const listing = JSON.stringify(listDemoExamples());
+    for (const zone of zones) {
+      expect(listing.includes(zone.reason), zone.id).toBe(false);
+    }
+    expect(listing).not.toContain('"neutral"');
   });
 });
 

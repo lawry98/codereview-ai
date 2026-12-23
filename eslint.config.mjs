@@ -40,6 +40,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Demo examples are code under review (with planted bugs and their own dependencies), not app code.
     "demo/**",
+    // Eval cases (evals/cases/**) are the same kind of code under review; evals/local/ holds simulated run output.
+    "evals/**",
   ]),
 ]);
 

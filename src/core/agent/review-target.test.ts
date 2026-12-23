@@ -308,6 +308,8 @@ describe("reviewTarget with a demo example (bundled catalog, Mock provider)", ()
   it("ends every catalog example with done; no request, event or outcome carries its answer key or slug", async () => {
     const examples = getDemoCatalog().examples;
     expect(examples.length).toBeGreaterThan(0);
+    // The guard must cover neutral-zone reasons too (js-jwt-decode has one).
+    expect(examples.some(({ answerKey }) => (answerKey.neutral ?? []).length > 0)).toBe(true);
     for (const { slug, answerKey } of examples) {
       const captured = capturingProvider(createMockProvider());
       const { outcome, events } = await run({ demo: slug }, { provider: captured.provider });
@@ -324,10 +326,16 @@ describe("reviewTarget with a demo example (bundled catalog, Mock provider)", ()
         for (const bug of answerKey.bugs) {
           expect(request.includes(bug.explanation), `${slug}/${bug.id}: explanation in a request`).toBe(false);
         }
+        for (const zone of answerKey.neutral ?? []) {
+          expect(request.includes(zone.reason), `${slug}/${zone.id}: neutral reason in a request`).toBe(false);
+        }
       }
       const surfaced = JSON.stringify([events, { ...outcome, target: null, label: null }]);
       for (const bug of answerKey.bugs) {
         expect(surfaced.includes(bug.explanation), `${slug}/${bug.id}: explanation in events`).toBe(false);
+      }
+      for (const zone of answerKey.neutral ?? []) {
+        expect(surfaced.includes(zone.reason), `${slug}/${zone.id}: neutral reason in events`).toBe(false);
       }
     }
   });

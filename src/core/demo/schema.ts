@@ -84,17 +84,53 @@ export const PlantedBugSchema = z
   })
   .refine((bug) => bug.endLine >= bug.startLine, { error: "endLine must be >= startLine", path: ["endLine"] });
 
-/** `answer-key.json`. An empty `bugs` array is allowed (Phase 3 clean cases). */
-export const AnswerKeySchema = z.strictObject({
-  bugs: z.array(PlantedBugSchema).superRefine((bugs, ctx) => {
+/** Neutral zone ids: `n1`, `n2`, ... */
+export const NEUTRAL_ZONE_ID_PATTERN = /^n\d+$/;
+export const MAX_NEUTRAL_REASON_LENGTH = 300;
+
+/**
+ * Lines where a finding of a listed category is legitimate but not a planted bug (1-based, inclusive head lines):
+ * evals score an unmatched finding there as neither a true nor a false positive (`src/core/evals/rules.ts`). The
+ * builder keeps every planted bug of the same file more than `2 * LINE_TOLERANCE` lines away. Never shown anywhere:
+ * not in the gallery, a model request, an event or a recording.
+ */
+export const NeutralZoneSchema = z
+  .strictObject({
+    id: z.string().regex(NEUTRAL_ZONE_ID_PATTERN, { error: "Neutral zone ids look like n1, n2, ..." }),
+    file: PathSchema,
+    startLine: z.number().int().min(1),
+    endLine: z.number().int().min(1),
+    categories: z
+      .array(z.enum(FINDING_CATEGORIES))
+      .min(1)
+      .max(FINDING_CATEGORIES.length)
+      .refine((categories) => new Set(categories).size === categories.length, {
+        error: "Neutral zone categories must be unique",
+      }),
+    /** Why a finding there is neither right nor wrong (plain prose, for authors and the eval report). */
+    reason: z.string().min(1).max(MAX_NEUTRAL_REASON_LENGTH),
+  })
+  .refine((zone) => zone.endLine >= zone.startLine, { error: "endLine must be >= startLine", path: ["endLine"] });
+
+function uniqueIds<T extends { id: string }>(what: string) {
+  return (items: readonly T[], ctx: z.RefinementCtx) => {
     const seen = new Set<string>();
-    bugs.forEach((bug, index) => {
-      if (seen.has(bug.id)) {
-        ctx.addIssue({ code: "custom", path: [index, "id"], message: `Duplicate bug id ${bug.id}` });
+    items.forEach((item, index) => {
+      if (seen.has(item.id)) {
+        ctx.addIssue({ code: "custom", path: [index, "id"], message: `Duplicate ${what} id ${item.id}` });
       }
-      seen.add(bug.id);
+      seen.add(item.id);
     });
-  }),
+  };
+}
+
+/**
+ * `answer-key.json`. An empty `bugs` array is allowed (Phase 3 clean cases); `neutral` is optional (keys without it
+ * parse unchanged).
+ */
+export const AnswerKeySchema = z.strictObject({
+  bugs: z.array(PlantedBugSchema).superRefine(uniqueIds("bug")),
+  neutral: z.array(NeutralZoneSchema).superRefine(uniqueIds("neutral zone")).optional(),
 });
 
 /** A `ChangedFile` (src/core/source/types.ts) as stored in the catalog. */
@@ -183,6 +219,7 @@ export const DemoCatalogSchema = z
 
 export type DemoExampleMeta = z.infer<typeof DemoExampleMetaSchema>;
 export type PlantedBug = z.infer<typeof PlantedBugSchema>;
+export type NeutralZone = z.infer<typeof NeutralZoneSchema>;
 export type AnswerKey = z.infer<typeof AnswerKeySchema>;
 export type DemoExample = z.infer<typeof DemoExampleSchema>;
 export type DemoExampleSummary = z.infer<typeof DemoExampleSummarySchema>;
