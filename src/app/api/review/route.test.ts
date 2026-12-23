@@ -1,34 +1,60 @@
 /**
- * POST /api/review end to end with the default Mock provider and the recorded GitHub fixtures (`fetch` is stubbed with
- * `createFixtureFetch`): no network, no keys.
+ * POST /api/review end to end with the default Mock provider, the recorded GitHub fixtures (`fetch` is stubbed with
+ * `createFixtureFetch`), the bundled demo examples and the in-memory store: no network, no keys.
  */
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  type ChatResponse,
+  type CreateProviderOptions,
+  createMockProvider,
+  getConfig,
+  getRun,
+  getStore,
   GITHUB_URL_ERROR_MESSAGE,
+  type KeyValueStore,
   MOCK_MODEL,
+  ProviderError,
+  REDACTED,
   resetStoreForTests,
   RunEventSchema,
+  runKey,
+  SHARE_ID_PATTERN,
   type LLMProvider,
   type RunEvent,
+  type RunRecording,
 } from '@/core';
+import { UNKNOWN_DEMO_MESSAGE } from '@/core/demo/source';
 import notFoundJson from '@/core/github/__fixtures__/not-found.json';
 import prJson from '@/core/github/__fixtures__/pr-1.json';
 import repoJson from '@/core/github/__fixtures__/repo.json';
 import { createFixtureFetch, type GitHubFixture } from '@/core/github/fixtures';
 import { MOCK_SUMMARY_PREFIX } from '@/core/llm/mock-agent';
+import {
+  CREDITS_LIMIT_HEADER,
+  CREDITS_REMAINING_HEADER,
+  type CreditsErrorBody,
+  SHARE_ID_HEADER,
+  VISITOR_COOKIE,
+} from '@/lib/run-protocol';
 import { readRunEventStream, SSE_CONTENT_TYPE } from '@/lib/sse';
 
-// Lets a test swap in its own provider; by default the real factory runs (driven by AI_PROVIDER).
-const providerOverride = vi.hoisted(() => ({ current: null as null | (() => LLMProvider) }));
+// Records every createProvider call and lets a test swap in its own provider; by default the real factory runs
+// (driven by AI_PROVIDER).
+const providerOverride = vi.hoisted(() => ({
+  current: null as null | ((options: CreateProviderOptions) => LLMProvider),
+  calls: [] as CreateProviderOptions[],
+}));
 
 vi.mock('@/core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/core')>();
   return {
     ...actual,
-    createProvider: (...args: Parameters<typeof actual.createProvider>) =>
-      providerOverride.current ? providerOverride.current() : actual.createProvider(...args),
+    createProvider: (options: CreateProviderOptions = {}) => {
+      providerOverride.calls.push(options);
+      return providerOverride.current ? providerOverride.current(options) : actual.createProvider(options);
+    },
   };
 });
 
@@ -38,12 +64,17 @@ const FIXTURES = [prJson, repoJson, notFoundJson] as GitHubFixture[];
 const PR_URL = 'https://github.com/lawry98/codereview-ai/pull/1';
 const REPO_URL = 'https://github.com/lawry98/codereview-ai/tree/a9c2f7f811d69645b124b4553b378d1f93051f39';
 const MISSING_PR_URL = 'https://github.com/lawry98/codereview-ai/pull/999999';
+const DEMO_SLUG = 'ts-sql-injection';
 const SECRET = 'sk-test-SECRET-VALUE-do-not-leak';
 const GITHUB_SECRET = 'ghp_TEST_TOKEN_never_leak_route_4b9e';
+// A BYOK key that matches none of the key-shaped redaction patterns, so only exact-value redaction can hide it. Built
+// at runtime so the repo never holds a literal key-shaped string.
+const BYOK_KEY = ['visitor', 'personal', 'key', 'Qw7Er9Ty3Ui5Op1As'].join('_');
+const CONSOLE_METHODS = ['log', 'info', 'warn', 'error', 'debug'] as const;
 
 let ipCounter = 0;
 
-/** A fresh client IP per call site, so tests do not share rate-limit counters unless they mean to. */
+/** A fresh client IP per call site, so tests do not share credit counters unless they mean to. */
 function nextIp(): string {
   ipCounter += 1;
   return `198.51.100.${ipCounter}`;
@@ -85,6 +116,38 @@ function expectWellFormed(events: readonly RunEvent[]): void {
   expect(['done', 'error']).toContain(events.at(-1)?.type);
 }
 
+/** The process store the route uses (memory: no Upstash env in these tests). */
+function routeStore(): KeyValueStore {
+  return getStore(getConfig());
+}
+
+/** The share id the response announced (validated). */
+function shareIdOf(response: Response): string {
+  const id = response.headers.get(SHARE_ID_HEADER);
+  expect(id).toMatch(SHARE_ID_PATTERN);
+  return id!;
+}
+
+async function storedRun(id: string): Promise<RunRecording | null> {
+  return getRun(id, { store: routeStore() });
+}
+
+/** `cr_vid=<signed value>` from a Set-Cookie header. */
+function cookiePair(setCookie: string | null): string {
+  expect(setCookie).toMatch(new RegExp(`^${VISITOR_COOKIE}=`));
+  return setCookie!.split(';', 1)[0];
+}
+
+/** Every response header as `name: value` lines. */
+function headerDump(response: Response): string {
+  return [...response.headers].map(([name, value]) => `${name}: ${value}`).join('\n');
+}
+
+/** Everything any console method was called with, as one string. */
+function consoleDump(): string {
+  return JSON.stringify(CONSOLE_METHODS.map((method) => vi.mocked(console[method]).mock.calls));
+}
+
 /** A provider whose `chat` never answers: it only rejects when its signal aborts. */
 function hangingProvider(): LLMProvider {
   return {
@@ -103,23 +166,72 @@ function hangingProvider(): LLMProvider {
   };
 }
 
+/**
+ * A stand-in for a provider built from the visitor's key: Mock-backed, but it echoes the key into its final summary
+ * (as a careless upstream might), so the test proves the route redacts it rather than never seeing it.
+ */
+function keyEchoingProvider(apiKey: string): LLMProvider {
+  const mock = createMockProvider();
+  const echo = (response: ChatResponse): ChatResponse => {
+    const withKey = (call: ChatResponse['toolCalls'][number]) =>
+      call.name === 'finish' && typeof call.input === 'object' && call.input !== null
+        ? { ...call, input: { ...call.input, summary: `${(call.input as { summary: string }).summary} ${apiKey}` } }
+        : call;
+    return {
+      ...response,
+      toolCalls: response.toolCalls.map(withKey),
+      message: {
+        ...response.message,
+        content: response.message.content.map((part) =>
+          part.type === 'tool_call' ? { ...part, call: withKey(part.call) } : part
+        ),
+      },
+    };
+  };
+  return {
+    id: 'anthropic',
+    model: 'byok-test-model',
+    simulated: true,
+    chat: async (request, options) => echo(await mock.chat(request, options)),
+    stream: (request, options) => mock.stream(request, options),
+  };
+}
+
+/** A provider built from the visitor's key that fails with an upstream error quoting the key. */
+function keyQuotingFailingProvider(apiKey: string): LLMProvider {
+  return {
+    id: 'anthropic',
+    model: 'byok-test-model',
+    simulated: false,
+    chat: async () => {
+      throw new ProviderError('auth', `Upstream rejected the API key ${apiKey}.`);
+    },
+    stream: async function* () {
+      throw new Error('not used');
+    },
+  };
+}
+
 let fixtureFetch: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
-  // Zero-secret baseline: mock provider, in-memory store, default limit, anonymous GitHub over recorded fixtures.
+  // Zero-secret baseline: mock provider, in-memory store, default limits, anonymous GitHub over recorded fixtures.
   vi.stubEnv('AI_PROVIDER', 'mock');
   vi.stubEnv('ANTHROPIC_API_KEY', '');
   vi.stubEnv('OPENAI_API_KEY', '');
   vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
   vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '');
   vi.stubEnv('RATE_LIMIT_PER_DAY', '');
+  vi.stubEnv('DEMO_DAILY_LIMIT', '');
+  vi.stubEnv('DEMO_SIGNING_SECRET', '');
+  vi.stubEnv('SHARE_TTL_DAYS', '');
   vi.stubEnv('GITHUB_TOKEN', '');
   resetStoreForTests();
   providerOverride.current = null;
+  providerOverride.calls = [];
   fixtureFetch = vi.fn(createFixtureFetch(FIXTURES));
   vi.stubGlobal('fetch', fixtureFetch);
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  vi.spyOn(console, 'info').mockImplementation(() => {});
+  for (const method of CONSOLE_METHODS) vi.spyOn(console, method).mockImplementation(() => {});
 });
 
 afterEach(() => {
@@ -163,6 +275,27 @@ describe('POST /api/review with the mock provider', () => {
     expect(done.summary.startsWith(MOCK_SUMMARY_PREFIX)).toBe(true);
     expect(done.findingCount).toBe(events.filter((event) => event.type === 'finding').length);
     expect(fixtureFetch).toHaveBeenCalled();
+    expect(providerOverride.calls).toHaveLength(1);
+    expect(providerOverride.calls[0]).not.toHaveProperty('apiKey');
+  });
+
+  it('saves a GitHub PR run as a share link (same events, sanitized, with a TTL)', async () => {
+    const response = await post({ url: PR_URL });
+    const id = shareIdOf(response);
+    const { events } = await readStream(response);
+
+    // Saved before the stream closed: no waiting needed.
+    const recording = await storedRun(id);
+    expect(recording).toMatchObject({
+      id,
+      target: { kind: 'github_pr', owner: 'lawry98', repo: 'codereview-ai', number: 1 },
+      label: 'lawry98/codereview-ai#1',
+      provider: 'mock',
+      model: MOCK_MODEL,
+      simulated: true,
+    });
+    expect(recording?.events).toEqual(events);
+    expect(Date.parse(recording!.expiresAt!)).toBeGreaterThan(Date.now());
   });
 
   it('reviews a repository URL', async () => {
@@ -173,53 +306,214 @@ describe('POST /api/review with the mock provider', () => {
     expect(events.at(-1)).toMatchObject({ type: 'done', simulated: true, stopReason: 'finished' });
   });
 
-  it('never puts GITHUB_TOKEN in the stream', async () => {
+  it('never puts GITHUB_TOKEN in the stream or the stored run', async () => {
     vi.stubEnv('GITHUB_TOKEN', GITHUB_SECRET);
     const response = await post({ url: PR_URL });
+    const id = shareIdOf(response);
     const { text, events } = await readStream(response);
     expect(events.at(-1)?.type).toBe('done');
     expect(text).not.toContain(GITHUB_SECRET);
+    expect(JSON.stringify(await routeStore().get(runKey(id)))).not.toContain(GITHUB_SECRET);
   });
 
-  it('streams an error event (source_not_found) for a PR that does not exist and does not count it', async () => {
+  it('streams an error event (source_not_found) for a missing PR, charges the credit and saves the run', async () => {
     vi.stubEnv('RATE_LIMIT_PER_DAY', '1');
     const ip = nextIp();
 
     const response = await post({ url: MISSING_PR_URL }, { ip });
     expect(response.status).toBe(200);
+    const id = shareIdOf(response);
     const { events } = await readStream(response);
     expectWellFormed(events);
     expect(events.at(-1)).toMatchObject({ type: 'error', code: 'source_not_found' });
     expect(console.error).toHaveBeenCalledWith('Review run failed:', 'source_not_found');
 
-    // The failed run was not recorded: the single daily review is still available.
-    const next = await post({ url: PR_URL }, { ip });
-    expect(next.status).toBe(200);
-    await readStream(next);
+    const recording = await storedRun(id);
+    expect(recording?.events).toEqual(events);
+    expect(recording).toMatchObject({ provider: 'mock', model: MOCK_MODEL, simulated: true });
+
+    // Credits are consumed when a run starts, not refunded when it fails.
+    const cookie = cookiePair(response.headers.get('set-cookie'));
+    const next = await post({ url: PR_URL }, { ip, headers: { cookie } });
+    expect(next.status).toBe(429);
+  });
+});
+
+describe('POST /api/review with demo examples', () => {
+  it('reviews a bundled demo example like a PR, without GitHub, and saves it as a share link', async () => {
+    const response = await post({ demo: DEMO_SLUG });
+    expect(response.status).toBe(200);
+    const id = shareIdOf(response);
+
+    const { events } = await readStream(response);
+    expectWellFormed(events);
+    expect(events.some((event) => event.type === 'tool_call' && event.name === 'get_pr_diff')).toBe(true);
+    expect(events.at(-1)).toMatchObject({ type: 'done', simulated: true, provider: 'mock', stopReason: 'finished' });
+    expect(fixtureFetch).not.toHaveBeenCalled();
+
+    const recording = await storedRun(id);
+    expect(recording).toMatchObject({
+      v: 1,
+      id,
+      target: { kind: 'demo', slug: DEMO_SLUG },
+      label: `demo/${DEMO_SLUG}`,
+      provider: 'mock',
+      model: MOCK_MODEL,
+      simulated: true,
+    });
+    expect(recording?.events).toEqual(events);
   });
 
-  it('returns 429 shaped like /api/analyze once the daily limit is used up', async () => {
-    vi.stubEnv('RATE_LIMIT_PER_DAY', '1');
+  it.each([
+    ['an unknown demo example', { demo: 'nope' }, UNKNOWN_DEMO_MESSAGE],
+    ['a malformed demo slug', { demo: '../x' }, undefined],
+    [
+      'both a URL and a demo example',
+      { url: PR_URL, demo: DEMO_SLUG },
+      'Send either a GitHub URL or a demo example, not both.',
+    ],
+  ])('returns 400 for %s before streaming or charging a credit', async (_name, body, message) => {
+    const incr = vi.spyOn(routeStore(), 'incr');
+    const response = await post(body);
+    expect(response.status).toBe(400);
+    const json = (await response.json()) as { error: string };
+    if (message) expect(json.error).toBe(message);
+    expect(json.error).not.toContain('../x');
+    expect(incr).not.toHaveBeenCalled();
+    expect(providerOverride.calls).toHaveLength(0);
+  });
+});
+
+describe('POST /api/review demo credits', () => {
+  it('charges a credit per run on the signed visitor cookie and answers 429 credits_exhausted at the cap', async () => {
+    vi.stubEnv('RATE_LIMIT_PER_DAY', '2');
     const ip = nextIp();
 
-    const first = await post({ url: PR_URL }, { ip });
+    const first = await post({ demo: DEMO_SLUG }, { ip });
     expect(first.status).toBe(200);
+    expect(first.headers.get(CREDITS_REMAINING_HEADER)).toBe('1');
+    expect(first.headers.get(CREDITS_LIMIT_HEADER)).toBe('2');
+    const setCookie = first.headers.get('set-cookie');
+    expect(setCookie).toContain('HttpOnly');
+    const cookie = cookiePair(setCookie);
     expect((await readStream(first)).events.at(-1)?.type).toBe('done');
 
-    const second = await post({ url: PR_URL }, { ip });
-    expect(second.status).toBe(429);
-    expect(second.headers.get('content-type')).toContain('application/json');
-    expect(await second.json()).toEqual({
-      error: 'Daily limit reached (1 reviews per day). Please try again tomorrow.',
-      limit: 1,
-      remaining: 0,
-    });
+    // The cookie is honoured: no new visitor id, the same counter.
+    const second = await post({ demo: DEMO_SLUG }, { ip, headers: { cookie } });
+    expect(second.status).toBe(200);
+    expect(second.headers.get('set-cookie')).toBeNull();
+    expect(second.headers.get(CREDITS_REMAINING_HEADER)).toBe('0');
+    expect((await readStream(second)).events.at(-1)?.type).toBe('done');
 
-    // Other clients are unaffected. The stream is read to the end so the run does not outlive the test (and its
-    // stubbed fetch).
-    const other = await post({ url: PR_URL });
+    const callsBefore = providerOverride.calls.length;
+    const third = await post({ url: PR_URL }, { ip, headers: { cookie } });
+    expect(third.status).toBe(429);
+    expect(third.headers.get('content-type')).toContain('application/json');
+    expect(third.headers.get(SHARE_ID_HEADER)).toBeNull();
+    expect(third.headers.get(CREDITS_REMAINING_HEADER)).toBe('0');
+    const body = (await third.json()) as CreditsErrorBody;
+    expect(body).toMatchObject({ code: 'credits_exhausted', scope: 'visitor', byokAccepted: true });
+    expect(body.error).toMatch(/API key/);
+    expect(Date.parse(body.resetAt)).toBeGreaterThan(Date.now());
+    // Rejected before the model or GitHub was touched (the provider is built before the credit check, never called).
+    expect(providerOverride.calls.length).toBe(callsBefore + 1);
+    expect(fixtureFetch).not.toHaveBeenCalled();
+
+    // Credits are per visitor: a new visitor on the same network still has runs (the IP cap is 3x).
+    const other = await post({ demo: DEMO_SLUG }, { ip });
     expect(other.status).toBe(200);
-    expect((await readStream(other)).events.at(-1)?.type).toBe('done');
+    expect(other.headers.get('set-cookie')).toMatch(new RegExp(`^${VISITOR_COOKIE}=`));
+    await readStream(other);
+  });
+
+  it('does not charge rejected requests', async () => {
+    vi.stubEnv('RATE_LIMIT_PER_DAY', '1');
+    const ip = nextIp();
+    for (let i = 0; i < 3; i += 1) expect((await post({ url: 'nope' }, { ip })).status).toBe(400);
+    const response = await post({ url: PR_URL }, { ip });
+    expect(response.status).toBe(200);
+    await readStream(response);
+  });
+});
+
+describe('POST /api/review with a personal API key (BYOK)', () => {
+  it('builds the provider from the key, skips credits and never leaks the key', async () => {
+    vi.stubEnv('RATE_LIMIT_PER_DAY', '1');
+    providerOverride.current = (options) => keyEchoingProvider(options.apiKey ?? '');
+    const store = routeStore();
+    const incr = vi.spyOn(store, 'incr');
+    const ip = nextIp();
+
+    const response = await post({ demo: DEMO_SLUG, byok: { provider: 'anthropic', apiKey: BYOK_KEY } }, { ip });
+    expect(response.status).toBe(200);
+    expect(providerOverride.calls).toHaveLength(1);
+    expect(providerOverride.calls[0]).toMatchObject({ provider: 'anthropic', apiKey: BYOK_KEY });
+
+    // No credit, no cookie, but a share link.
+    expect(response.headers.get(CREDITS_REMAINING_HEADER)).toBeNull();
+    expect(response.headers.get('set-cookie')).toBeNull();
+    const id = shareIdOf(response);
+    expect(headerDump(response)).not.toContain(BYOK_KEY);
+
+    const { text, events } = await readStream(response);
+    expectWellFormed(events);
+    const done = events.at(-1);
+    expect(done).toMatchObject({ type: 'done', provider: 'anthropic', stopReason: 'finished' });
+    // The provider echoed the key; the stream carries the redaction marker instead.
+    expect(text).not.toContain(BYOK_KEY);
+    expect(done?.type === 'done' && done.summary.endsWith(REDACTED)).toBe(true);
+
+    const raw = JSON.stringify(await store.get(runKey(id)));
+    expect(raw).toContain(REDACTED);
+    expect(raw).not.toContain(BYOK_KEY);
+    // The stored metadata follows the `done` event: the model is the one the (Mock-backed) responses reported.
+    expect(await storedRun(id)).toMatchObject({ id, provider: 'anthropic', model: MOCK_MODEL });
+
+    expect(incr).not.toHaveBeenCalled();
+    expect(consoleDump()).not.toContain(BYOK_KEY);
+
+    // The single daily credit is still there.
+    const free = await post({ demo: DEMO_SLUG }, { ip });
+    expect(free.status).toBe(200);
+    await readStream(free);
+  });
+
+  it('keeps the key out of the stream, the stored run and the logs when the provider fails quoting it', async () => {
+    providerOverride.current = (options) => keyQuotingFailingProvider(options.apiKey ?? '');
+
+    const response = await post({ url: PR_URL, byok: { provider: 'anthropic', apiKey: BYOK_KEY } });
+    expect(response.status).toBe(200);
+    const id = shareIdOf(response);
+    expect(headerDump(response)).not.toContain(BYOK_KEY);
+
+    const { text, events } = await readStream(response);
+    expectWellFormed(events);
+    expect(events.at(-1)).toMatchObject({ type: 'error', code: 'provider_auth' });
+    expect(text).not.toContain(BYOK_KEY);
+    expect(text).toContain(REDACTED);
+
+    const raw = JSON.stringify(await routeStore().get(runKey(id)));
+    expect(raw).toContain('provider_auth');
+    expect(raw).not.toContain(BYOK_KEY);
+
+    expect(console.error).toHaveBeenCalledWith('Review run failed:', 'provider_auth');
+    expect(consoleDump()).not.toContain(BYOK_KEY);
+  });
+
+  it.each([
+    ['a key with whitespace', { provider: 'anthropic', apiKey: `${BYOK_KEY} extra` }],
+    ['a too-short key', { provider: 'openai', apiKey: BYOK_KEY.slice(0, 10) }],
+    ['the mock provider', { provider: 'mock', apiKey: BYOK_KEY }],
+    ['a non-object value', BYOK_KEY],
+  ])('returns 400 without echoing the key for %s', async (_name, byok) => {
+    const response = await post({ demo: DEMO_SLUG, byok });
+    expect(response.status).toBe(400);
+    const text = await response.text();
+    expect(JSON.parse(text)).toEqual({ error: 'The API key format is not valid.' });
+    expect(text).not.toContain(BYOK_KEY.slice(0, 10));
+    expect(headerDump(response)).not.toContain(BYOK_KEY.slice(0, 10));
+    expect(consoleDump()).not.toContain(BYOK_KEY.slice(0, 10));
+    expect(providerOverride.calls).toHaveLength(0);
   });
 });
 
@@ -251,6 +545,19 @@ describe('POST /api/review input validation (JSON errors before any streaming)',
     expect(fixtureFetch).not.toHaveBeenCalled();
   });
 
+  it('returns 415 unless the body is declared as JSON', async () => {
+    for (const contentType of ['text/plain', 'application/x-www-form-urlencoded']) {
+      const response = await post({ url: PR_URL }, { headers: { 'content-type': contentType } });
+      expect(response.status).toBe(415);
+      expect(await response.json()).toEqual({ error: 'Content-Type must be application/json' });
+    }
+    const charset = { 'content-type': 'application/json; charset=utf-8' };
+    const withCharset = await post({ demo: DEMO_SLUG }, { headers: charset });
+    expect(withCharset.status).toBe(200);
+    await readStream(withCharset);
+    expect(fixtureFetch).not.toHaveBeenCalled();
+  });
+
   it('returns 413 for a body over 8 KiB, by declared length or by actual size', async () => {
     const big = JSON.stringify({ url: PR_URL, padding: 'x'.repeat(8 * 1024) });
     const byActualSize = await post(undefined, { raw: big });
@@ -264,15 +571,6 @@ describe('POST /api/review input validation (JSON errors before any streaming)',
     const byHeader = await post({ url: PR_URL }, { headers: { 'content-length': String(64 * 1024) } });
     expect(byHeader.status).toBe(413);
     expect(fixtureFetch).not.toHaveBeenCalled();
-  });
-
-  it('does not count rejected requests against the limit', async () => {
-    vi.stubEnv('RATE_LIMIT_PER_DAY', '1');
-    const ip = nextIp();
-    for (let i = 0; i < 3; i += 1) expect((await post({ url: 'nope' }, { ip })).status).toBe(400);
-    const response = await post({ url: PR_URL }, { ip });
-    expect(response.status).toBe(200);
-    await readStream(response);
   });
 });
 
@@ -288,7 +586,7 @@ describe('POST /api/review configuration errors', () => {
     expect(JSON.parse(text)).toEqual({ error: 'Service configuration error. Please contact support.' });
     expect(text).not.toContain(SECRET);
     expect(text).not.toContain(GITHUB_SECRET);
-    const logged = JSON.stringify(vi.mocked(console.error).mock.calls);
+    const logged = consoleDump();
     expect(logged).not.toContain(SECRET);
     expect(logged).not.toContain(GITHUB_SECRET);
     expect(fixtureFetch).not.toHaveBeenCalled();
@@ -304,11 +602,13 @@ describe('POST /api/review configuration errors', () => {
 describe('POST /api/review cancellation', () => {
   const CANCELLED_LOG = 'Review run cancelled: the client disconnected.';
 
-  it('aborts the run when the client cancels the stream', async () => {
+  it('aborts the run when the client cancels the stream, and does not save it', async () => {
     providerOverride.current = () => hangingProvider();
+    const set = vi.spyOn(routeStore(), 'set');
 
     const response = await post({ url: PR_URL });
     expect(response.status).toBe(200);
+    const id = shareIdOf(response);
     const reader = response.body!.getReader();
     await reader.read(); // the first event is out: the run has started
     await reader.cancel();
@@ -316,14 +616,19 @@ describe('POST /api/review cancellation', () => {
     // The run (otherwise stuck on the provider forever) settles as cancelled, not as a failure.
     await vi.waitFor(() => expect(console.info).toHaveBeenCalledWith(CANCELLED_LOG));
     expect(console.error).not.toHaveBeenCalledWith('Review run failed:', expect.anything());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(set).not.toHaveBeenCalled();
+    expect(await storedRun(id)).toBeNull();
   });
 
-  it('aborts the run and ends the stream when the request signal aborts', async () => {
+  it('aborts the run and ends the stream when the request signal aborts, and does not save it', async () => {
     providerOverride.current = () => hangingProvider();
+    const set = vi.spyOn(routeStore(), 'set');
     const client = new AbortController();
 
     const response = await post({ url: PR_URL }, { signal: client.signal });
     expect(response.status).toBe(200);
+    const id = shareIdOf(response);
 
     const events: RunEvent[] = [];
     await readRunEventStream(response.body!, (event) => {
@@ -333,5 +638,8 @@ describe('POST /api/review cancellation', () => {
     expect(events.length).toBeGreaterThan(0);
     expect(events.some((event) => event.type === 'done')).toBe(false);
     await vi.waitFor(() => expect(console.info).toHaveBeenCalledWith(CANCELLED_LOG));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(set).not.toHaveBeenCalled();
+    expect(await storedRun(id)).toBeNull();
   });
 });

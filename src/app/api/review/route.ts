@@ -1,16 +1,26 @@
 import type { NextRequest } from 'next/server';
 import {
-  checkRateLimit,
+  type CoreConfig,
   createProvider,
-  getClientIdentifier,
+  createRedactingSink,
+  createRunRecorder,
+  createShareId,
+  formatTargetLabel,
   getConfig,
   getStore,
+  type KeyValueStore,
+  type LLMProvider,
   parseReviewTargetInput,
-  recordUsage,
+  type ReviewTarget,
   reviewTarget,
+  type RunEventSink,
+  type RunRecorder,
+  saveRun,
+  secretValues,
   toErrorInfo,
 } from '@/core';
-import { jsonError, readJsonBody, setupErrorResponse } from '@/lib/run-guard';
+import { guardRunAccess, readJsonBody, setupErrorResponse, splitByok } from '@/lib/run-guard';
+import { SHARE_ID_HEADER } from '@/lib/run-protocol';
 import { sseResponse } from '@/lib/sse';
 
 // Octokit, the provider SDKs and long-lived streams need the Node.js runtime; runs are per request, never cached.
@@ -20,14 +30,20 @@ export const dynamic = 'force-dynamic';
 // GitHub fetches before the first step and the final events. On Vercel this needs Fluid compute (the default).
 export const maxDuration = 300;
 
-/** The body is `{ url }` (a GitHub URL is at most 2 KiB), so anything above 8 KiB is rejected before parsing. */
+/**
+ * The body is `{ url } | { demo }` (a GitHub URL is at most 2 KiB) plus an optional `byok` (a key is at most 512
+ * chars), so anything above 8 KiB is rejected before parsing.
+ */
 const MAX_BODY_BYTES = 8 * 1024;
 
 /**
  * POST /api/review
- * Thin HTTP adapter over core `reviewTarget`: validate `{ url }` -> config -> rate limit -> provider, answering
- * 400/413/415/429/500 JSON before any streaming; then a 200 `text/event-stream` of the run's `RunEvent`s that ends after
- * its terminal `done` or `error` event. All review logic (GitHub source, agent loop, events) lives in `src/core/`.
+ * Thin HTTP adapter over core `reviewTarget`. Before streaming, in order: JSON body -> BYOK split -> target (`{ url }`
+ * or `{ demo }`) -> config -> store -> provider (the visitor's own key for BYOK) -> demo credit (BYOK skips it),
+ * answering 400/413/415/429/500 JSON. Then a 200 `text/event-stream` of the run's `RunEvent`s, with the share id
+ * (`X-Share-Id`), the credit headers and any new visitor cookie; BYOK streams are redacted of the key. Once the run
+ * settles (unless the client went away) it is saved, sanitized, as the share link before the stream closes. All review
+ * logic lives in `src/core/`.
  */
 export async function POST(request: NextRequest) {
   let setup: Awaited<ReturnType<typeof prepareRun>>;
@@ -38,59 +54,113 @@ export async function POST(request: NextRequest) {
   }
   if (!setup.ok) return setup.response;
 
-  const { input, config, store, clientId, provider } = setup;
+  const { input, target, config, store, provider, byokKey, headers } = setup;
+  const shareId = createShareId();
   return sseResponse(
     async (send, signal) => {
+      const recorder = createRunRecorder();
+      const live: RunEventSink = byokKey ? createRedactingSink(send, [byokKey]) : send;
+      const emit: RunEventSink = (event) => {
+        recorder.sink(event);
+        live(event);
+      };
+
       try {
         // Errors are reported to the client as the run's `error` event before reviewTarget rethrows them.
-        await reviewTarget(input, { provider, config, emit: send, signal });
+        await reviewTarget(input, { provider, config, emit, signal });
       } catch (error) {
-        if (signal.aborted) console.info('Review run cancelled: the client disconnected.');
-        else console.error('Review run failed:', toErrorInfo(error).code);
+        if (!signal.aborted) console.error('Review run failed:', toErrorInfo(error).code);
+      }
+      if (signal.aborted) {
+        console.info('Review run cancelled: the client disconnected.');
         return;
       }
 
-      // The `done` event has been sent: count the review against the daily limit (only completed runs count).
-      try {
-        await recordUsage(store, clientId);
-      } catch (error) {
-        console.error('Failed to record rate-limit usage:', errorName(error));
-      }
+      // Failed runs are shared too: their terminal `error` event is part of the story.
+      await saveShareLink(store, recorder, {
+        id: shareId,
+        target,
+        provider,
+        config,
+        secrets: [byokKey, ...secretValues(config)],
+      });
     },
-    { signal: request.signal }
+    { signal: request.signal, headers: { ...headers, [SHARE_ID_HEADER]: shareId } }
   );
 }
 
-/** Everything that can fail with a plain JSON reply, in order: body, URL, configuration, rate limit, provider. */
+/**
+ * Everything that can fail with a plain JSON reply, in order: body, BYOK, target, configuration, store, provider,
+ * demo credits. The BYOK key is only kept in memory for this request.
+ */
 async function prepareRun(request: NextRequest) {
   const read = await readJsonBody(request, MAX_BODY_BYTES);
   if (!read.ok) return read;
 
+  // An invalid `byok` throws an InputError (-> 400) whose message never contains the key.
+  const { input, byok } = splitByok(read.body);
+
   // Validates `{ url } | { demo }`: a missing or malformed URL, a non-GitHub URL or an unknown demo example throws an
-  // InputError (-> 400) before anything streams. reviewTarget validates the same body again.
-  parseReviewTargetInput(read.body);
+  // InputError (-> 400) before anything streams. reviewTarget validates the same input again.
+  const target = parseReviewTargetInput(input);
 
   // Reads env once (throws ConfigError on invalid configuration); never returned or logged.
   const config = getConfig();
   const store = getStore(config);
 
-  const clientId = getClientIdentifier(request.headers);
-  const rateLimit = await checkRateLimit(store, clientId, { limit: config.rateLimitPerDay });
-  if (!rateLimit.allowed) {
-    return {
-      ok: false as const,
-      response: jsonError(
-        `Daily limit reached (${rateLimit.limit} reviews per day). Please try again tomorrow.`,
-        429,
-        { extra: { limit: rateLimit.limit, remaining: 0 } }
-      ),
-    };
-  }
+  const provider = byok
+    ? createProvider({ provider: byok.provider, apiKey: byok.apiKey, config })
+    : createProvider({ config });
 
-  const provider = createProvider({ config });
-  return { ok: true as const, input: read.body, config, store, clientId, provider };
+  // Consumes one demo credit (at start, never refunded) unless the visitor brought a key: 429 when a cap is reached.
+  const access = await guardRunAccess(request, { config, store, byok });
+  if (!access.ok) return access;
+
+  return {
+    ok: true as const,
+    input,
+    target,
+    config,
+    store,
+    provider,
+    byokKey: byok?.apiKey ?? null,
+    headers: access.headers,
+  };
 }
 
-function errorName(error: unknown): string {
-  return error instanceof Error ? error.name : 'non-Error value thrown';
+interface ShareLinkMeta {
+  id: string;
+  target: ReviewTarget;
+  provider: LLMProvider;
+  config: Pick<CoreConfig, 'share'>;
+  /** The BYOK key (if any) and every configured secret: redacted from the stored run. */
+  secrets: readonly (string | null)[];
+}
+
+/**
+ * Saves the recorded run at its share id. Never throws: a failure is logged by error name only (never a message,
+ * which could quote provider output) and the stream still closes normally.
+ */
+async function saveShareLink(store: KeyValueStore, recorder: RunRecorder, meta: ShareLinkMeta): Promise<void> {
+  try {
+    // A finished run's provider, model and simulated flag must match its `done` event (the model can be the one the
+    // provider reported); a failed run has none, so the provider's own values are used.
+    const done = recorder.events().find((event) => event.type === 'done');
+    const runBy =
+      done?.type === 'done'
+        ? done
+        : { provider: meta.provider.id, model: meta.provider.model, simulated: meta.provider.simulated };
+    const recording = recorder.toRecording({
+      id: meta.id,
+      target: meta.target,
+      label: formatTargetLabel(meta.target),
+      provider: runBy.provider,
+      model: runBy.model,
+      simulated: runBy.simulated,
+    });
+    const result = await saveRun(store, recording, { ttlSeconds: meta.config.share.ttlSeconds, secrets: meta.secrets });
+    if (!result.saved) console.warn('Review run not saved as a share link:', result.reason);
+  } catch (error) {
+    console.error('Failed to save the review run:', error instanceof Error ? error.name : 'non-Error value thrown');
+  }
 }
