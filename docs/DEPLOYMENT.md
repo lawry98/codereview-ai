@@ -1,6 +1,6 @@
 # Deployment Guide
 
-CodeReview AI is a standard Next.js app with a single server-side API route, and its only secret is `ANTHROPIC_API_KEY`. That means it runs anywhere Node.js or Docker runs. Below are the recommended options, easiest first.
+CodeReview AI is a standard Next.js app, so it runs anywhere Node.js 22 or Docker runs. **Every environment variable is optional**: with none set it starts in [zero-key simulated mode](#zero-key-simulated-mode), and you add an AI provider key and a shared store when you want real reviews and shared rate limits. Below are the recommended options, easiest first.
 
 | Option | Best for | Cost | Effort |
 | --- | --- | --- | --- |
@@ -10,26 +10,71 @@ CodeReview AI is a standard Next.js app with a single server-side API route, and
 
 ---
 
+## Environment variables
+
+All are read on the server at request time, never at build time, and none is exposed to the browser. `.env.example` lists them with comments; copy it to `.env.local` for local development. Empty values (`VAR=`) count as unset.
+
+| Variable | Effect |
+| --- | --- |
+| `AI_PROVIDER` | `anthropic`, `openai` or `mock`. Unset: `anthropic` if `ANTHROPIC_API_KEY` is set, else `openai` if `OPENAI_API_KEY` is set, else `mock`. Naming `anthropic`/`openai` without its key is a configuration error (`/api/analyze` answers 500, `/api/health` reports `degraded`). |
+| `ANTHROPIC_API_KEY` | Enables the Anthropic provider (the default when set). Get one from the [Anthropic Console](https://console.anthropic.com/settings/keys). |
+| `ANTHROPIC_MODEL` | Anthropic model ID. Default `claude-opus-5-5`. |
+| `OPENAI_API_KEY` | Enables the OpenAI provider (Responses API). Get one from the [OpenAI dashboard](https://platform.openai.com/api-keys). |
+| `OPENAI_MODEL` | OpenAI model ID. Default `gpt-5`. |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | When **both** are set, rate-limit counters live in [Upstash Redis](https://upstash.com/) and are shared by every server instance. Otherwise each instance keeps its own in-memory counters. See [Shared rate limits with Upstash](#shared-rate-limits-with-upstash). |
+| `RATE_LIMIT_PER_DAY` | Successful reviews allowed per client IP per UTC day. Default `3`; invalid values fall back to the default. Failed reviews don't count. |
+
+The deploy workflow also uses three **GitHub Actions secrets**: `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`. They are not app variables; see [Option 1C](#c-through-the-github-actions-deploy-workflow).
+
+### Zero-key simulated mode
+
+With no provider key the app uses a deterministic **Mock** provider: the same code always gets the same review, built from simple pattern checks, with no network calls. Every mock result is marked `simulated: true` in the API response and carries a **Simulated** badge in the UI, so it is never mistaken for a real AI review. This is what CI, the tests and a fresh deploy without keys run on. Add `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` to switch to real reviews; no code change or rebuild is needed beyond restarting or redeploying so the new variables are picked up.
+
+### Health check
+
+`GET /api/health` reports which modes the running server uses. It never returns key or token values.
+
+```bash
+curl -s https://<your-app>/api/health
+```
+
+```json
+{ "status": "ok", "provider": "anthropic", "model": "claude-opus-5-5", "simulated": false, "store": "upstash", "commit": "3f2c1e0..." }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `ok`, or `degraded` when the configuration is invalid (for example `AI_PROVIDER=openai` without `OPENAI_API_KEY`, or a `UPSTASH_REDIS_REST_URL` that isn't an http(s) URL). A degraded response is still HTTP 200, sets `provider`, `model`, `simulated` and `store` to `null`, and adds an `error` message that names the variable to fix (never its value). |
+| `provider` / `model` | The provider and model `/api/analyze` will use. |
+| `simulated` | `true` when the Mock provider is active (zero-key mode). |
+| `store` | `upstash` (shared counters) or `memory` (per instance). |
+| `commit` | `VERCEL_GIT_COMMIT_SHA` on Vercel deployments linked to Git; `null` elsewhere (local, Docker, and CLI deploys where Vercel doesn't set it). |
+
+Responses are never cached (`Cache-Control: no-store`), so the endpoint is safe to use for uptime monitors.
+
+---
+
 ## Option 1: Vercel (recommended)
 
-Vercel is built by the Next.js team and needs no configuration for this project.
+Vercel is built by the Next.js team and needs no configuration for this project. Pick **one** of A, B or C to trigger production deploys; if you use C, turn off A's automatic Git deployments so each push isn't deployed twice.
 
 ### A. Through the dashboard (Git integration)
 
 1. Push this repository to GitHub (already done if you're reading this there).
 2. Go to [vercel.com/new](https://vercel.com/new) and **Import** `codereview-ai`.
 3. Vercel detects Next.js automatically. Leave the build settings as they are.
-4. Under **Environment Variables**, add:
-   - `ANTHROPIC_API_KEY` = your key from the [Anthropic Console](https://console.anthropic.com/settings/keys)
-   - *(optional)* `RATE_LIMIT_PER_DAY` = e.g. `5`
-5. Click **Deploy**. You'll get a URL like `https://codereview-ai-<you>.vercel.app`.
+4. Under **Environment Variables**, add what you need (all optional; see [Environment variables](#environment-variables)):
+   - `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY` for real reviews (without them the deploy runs in simulated mode)
+   - `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` for shared rate limits
+   - *(optional)* `AI_PROVIDER`, `ANTHROPIC_MODEL`, `OPENAI_MODEL`, `RATE_LIMIT_PER_DAY`
+5. Click **Deploy**. You'll get a URL like `https://codereview-ai-<you>.vercel.app`. Open `/api/health` on it to confirm the modes.
 
 From then on:
 
 - Every push to `master` triggers a **production** deployment.
 - Every other branch or pull request gets its own **preview** URL, so you can test changes before merging.
 
-Or use the one-click button, which clones the repo and prompts for the key:
+Or use the one-click button, which clones the repo and prompts for an Anthropic key:
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Flawry98%2Fcodereview-ai&env=ANTHROPIC_API_KEY&envDescription=Anthropic%20API%20key%20used%20for%20code%20reviews&envLink=https%3A%2F%2Fconsole.anthropic.com%2Fsettings%2Fkeys)
 
@@ -51,6 +96,71 @@ vercel env add ANTHROPIC_API_KEY production
 vercel --prod
 ```
 
+Repeat `vercel env add <NAME> production` for any other variable you want (for example `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`).
+
+### C. Through the GitHub Actions deploy workflow
+
+`.github/workflows/deploy.yml` deploys to Vercel production on every push to `master` and on manual runs (**Actions → Deploy → Run workflow**). It only runs when the `VERCEL_TOKEN` secret exists: without it, the first step posts a "Deploy skipped" notice and the run succeeds, so forks and fresh clones stay green.
+
+When enabled, it runs `vercel pull --yes --environment=production`, `vercel build --prod` and `vercel deploy --prebuilt --prod`, then calls `/api/health` on the new deployment. The run fails if the health check can't be reached or reports `degraded`, and the job summary shows the deployment URL and the health response.
+
+Setup:
+
+1. Create the Vercel project and link it locally (this writes `.vercel/project.json`, which is git-ignored):
+
+   ```bash
+   npx vercel@latest link
+   ```
+
+2. Add the app's environment variables to the project's **Production** environment (dashboard → Project → Settings → Environment Variables, or `npx vercel@latest env add <NAME> production`). `vercel pull` copies them into the build.
+3. Create a token at [vercel.com/account/tokens](https://vercel.com/account/tokens), and read `orgId` and `projectId` from `.vercel/project.json`:
+
+   ```bash
+   cat .vercel/project.json
+   ```
+
+4. Add three repository secrets (GitHub → Settings → Secrets and variables → Actions → **New repository secret**), or with the GitHub CLI:
+
+   ```bash
+   gh secret set VERCEL_TOKEN
+   ```
+
+   ```bash
+   gh secret set VERCEL_ORG_ID --body "<orgId>"
+   ```
+
+   ```bash
+   gh secret set VERCEL_PROJECT_ID --body "<projectId>"
+   ```
+
+5. Recommended: set the production URL as a repository **variable** so the health check calls the public production domain. Vercel Deployment Protection can put each deployment's own URL behind a login, which would make the check fail with 401.
+
+   ```bash
+   gh variable set PRODUCTION_URL --body "https://<your-project>.vercel.app"
+   ```
+
+   Alternatively, enable **Protection Bypass for Automation** (Project → Settings → Deployment Protection) and store that value as the `VERCEL_AUTOMATION_BYPASS_SECRET` repository secret; the workflow then checks the per-deployment URL with the bypass header.
+6. If the project is also connected to Git (option A), disable its automatic deployments (Project → Settings → Git) so pushes deploy only once.
+7. Run it: **Actions → Deploy → Run workflow**, or:
+
+   ```bash
+   gh workflow run deploy.yml --ref master
+   ```
+
+   ```bash
+   gh run watch
+   ```
+
+If `VERCEL_TOKEN` is set but `VERCEL_ORG_ID` or `VERCEL_PROJECT_ID` is missing, the first step fails with an error that says so.
+
+### Shared rate limits with Upstash
+
+Without Upstash each serverless instance keeps its own in-memory counters, which reset on cold starts. To share them:
+
+1. In the Vercel dashboard open the project → **Storage** → **Create Database**, and pick **Upstash for Redis** from the Marketplace (or create a database at [console.upstash.com](https://console.upstash.com)).
+2. Make sure the project has `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` (the database's REST URL and REST token). If the integration created them under other names (for example `KV_REST_API_URL` / `KV_REST_API_TOKEN`), add the two `UPSTASH_*` variables with the same values; the app only reads the `UPSTASH_*` names.
+3. Redeploy, then check that `/api/health` shows `"store": "upstash"`.
+
 ### Nice extras on Vercel
 
 - **Custom domain:** Project → Settings → Domains.
@@ -70,20 +180,20 @@ Both platforms deploy straight from GitHub using the included `Dockerfile`.
 
 1. [dashboard.render.com](https://dashboard.render.com) → **New → Web Service** → connect the repo.
 2. Pick **Docker** as the runtime. Render builds the included `Dockerfile` and no build or start commands are needed.
-3. Add the `ANTHROPIC_API_KEY` environment variable.
+3. Add the environment variables you need (for real reviews, `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY`), and set the health check path to `/api/health`.
 4. Deploy. Note that free instances sleep when idle, so the first request after a while is slow.
 
 ### Railway
 
 1. [railway.com/new](https://railway.com/new) → **Deploy from GitHub repo**.
 2. Railway detects the `Dockerfile` automatically.
-3. Add `ANTHROPIC_API_KEY` under **Variables**, then generate a public domain under **Settings → Networking**.
+3. Add your environment variables under **Variables**, then generate a public domain under **Settings → Networking**. Set the healthcheck path to `/api/health` under **Settings → Deploy**.
 
 ---
 
 ## Option 3: Fly.io or Google Cloud Run
 
-These run the Docker image and can scale to zero when there's no traffic.
+These run the Docker image and can scale to zero when there's no traffic. With several instances, set the `UPSTASH_*` variables so rate limits are shared.
 
 ### Fly.io
 
@@ -99,7 +209,7 @@ fly secrets set ANTHROPIC_API_KEY=sk-ant-...
 fly deploy
 ```
 
-`fly launch` detects the `Dockerfile` and writes a `fly.toml`. Make sure `internal_port = 3000`.
+`fly launch` detects the `Dockerfile` and writes a `fly.toml`. Make sure `internal_port = 3000`. Add an HTTP check on `/api/health` under `[[http_service.checks]]` if you want Fly to monitor it.
 
 ### Google Cloud Run
 
@@ -112,7 +222,7 @@ gcloud run deploy codereview-ai \
   --set-env-vars ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-For production, store the key in Secret Manager and pass it with `--set-secrets` instead of `--set-env-vars`.
+For production, store keys in Secret Manager and pass them with `--set-secrets` instead of `--set-env-vars`.
 
 ---
 
@@ -122,8 +232,20 @@ For production, store the key in Secret Manager and pass it with `--set-secrets`
 docker build -t codereview-ai .
 ```
 
+Zero-key simulated mode:
+
 ```bash
-docker run -p 3000:3000 -e ANTHROPIC_API_KEY=sk-ant-... codereview-ai
+docker run -p 3000:3000 codereview-ai
+```
+
+With a real provider and shared store:
+
+```bash
+docker run -p 3000:3000 -e ANTHROPIC_API_KEY=sk-ant-... -e UPSTASH_REDIS_REST_URL=https://... -e UPSTASH_REDIS_REST_TOKEN=... codereview-ai
+```
+
+```bash
+curl -s http://localhost:3000/api/health
 ```
 
 The image uses Next.js [standalone output](https://nextjs.org/docs/app/api-reference/config/next-config-js/output), runs as a non-root user, and listens on `$PORT` (default `3000`).
@@ -132,8 +254,9 @@ The image uses Next.js [standalone output](https://nextjs.org/docs/app/api-refer
 
 ## Production checklist
 
-- [ ] **Set a spend limit** in the [Anthropic Console](https://console.anthropic.com/settings/limits). This is your real safety net against unexpected bills.
-- [ ] **Tune `RATE_LIMIT_PER_DAY`.** The default is 3 reviews per IP per day.
-- [ ] **Know the rate limiter's scope.** It keeps counts in memory, so on serverless platforms each instance has its own counter, and counts reset on cold starts. That's fine for deterring casual abuse. For strict limits, back `src/lib/rate-limit.ts` with a shared store such as [Upstash Redis](https://upstash.com/) (available in the Vercel Marketplace).
-- [ ] **Never expose the key client-side.** Don't rename it to `NEXT_PUBLIC_*`; it's only read inside the API route.
-- [ ] **Watch the logs.** Errors from Claude and JSON-parsing failures are logged with `console.error` and appear in your platform's log viewer.
+- [ ] **Check `/api/health` after every deploy.** `provider`, `simulated` and `store` should be what you expect. `"simulated": true` means no provider key reached the server; `"status": "degraded"` names the variable to fix.
+- [ ] **Set spend limits** in the [Anthropic Console](https://console.anthropic.com/settings/limits) and/or the [OpenAI dashboard](https://platform.openai.com/settings/organization/limits). This is your real safety net against unexpected bills.
+- [ ] **Tune `RATE_LIMIT_PER_DAY`.** The default is 3 successful reviews per IP per day.
+- [ ] **Share rate-limit counters across instances.** Set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` ([see above](#shared-rate-limits-with-upstash)) so every instance uses the same counts and they survive cold starts. Without them the limiter falls back to per-instance memory, which only deters casual abuse. Even with Upstash, a few concurrent requests can slightly overshoot the limit, because usage is recorded after a review succeeds.
+- [ ] **Never expose keys client-side.** Don't rename them to `NEXT_PUBLIC_*`; they're only read on the server.
+- [ ] **Watch the logs.** Configuration errors, provider errors and AI output that fails validation are logged with `console.error` (never with key values) and appear in your platform's log viewer.
