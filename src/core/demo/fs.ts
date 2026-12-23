@@ -2,8 +2,9 @@
  * Reads demo examples and bundled recordings from disk and writes the generated artifacts (`pr.diff` files and
  * `catalog.generated.json`).
  *
- * Node-only: imported by scripts (`npm run demo:catalog`, `npm run record`) and tests, never by app code or the
- * barrel (the app imports the generated JSON through `catalog.ts`, so it needs no filesystem at runtime).
+ * Node-only: imported by scripts (`npm run demo:catalog`, `npm run record`), the Node-only eval case loader
+ * (`src/core/evals/cases.ts`) and tests, never by app code or the barrel (the app imports the generated JSON through
+ * `catalog.ts`, so it needs no filesystem at runtime).
  */
 import { lstat, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -102,19 +103,32 @@ async function readTree(dir: string, label: string): Promise<Record<string, stri
   return files;
 }
 
+/** How error messages name the root of the demo examples (repository-relative). */
+export const DEMO_EXAMPLES_LABEL = "demo/examples";
+
+export interface ReadDemoExamplesOptions {
+  /** How error messages name `root`, e.g. `evals/cases` (default `DEMO_EXAMPLES_LABEL`). */
+  label?: string;
+}
+
 /**
  * Reads every example under `root` (one directory per example, named after its slug): `example.json`,
  * `answer-key.json`, `base/**` and `head/**`. Metadata and answer keys are schema-checked here; everything else is
- * checked by `buildDemoExample`. Throws `InputError` naming the offending file.
+ * checked by `buildDemoExample`. Throws `InputError` naming the offending file as `<label>/<slug>/...`. Phase 3 eval
+ * cases (`evals/cases/<id>/`, same format) are read with this function too (`src/core/evals/cases.ts`).
  */
-export async function readDemoExamples(root: string = DEFAULT_DEMO_EXAMPLES_ROOT): Promise<DemoExampleInput[]> {
+export async function readDemoExamples(
+  root: string = DEFAULT_DEMO_EXAMPLES_ROOT,
+  options: ReadDemoExamplesOptions = {},
+): Promise<DemoExampleInput[]> {
+  const rootLabel = options.label ?? DEMO_EXAMPLES_LABEL;
   const entries = (await readdir(root, { withFileTypes: true })).sort((a, b) => byName(a.name, b.name));
   const examples: DemoExampleInput[] = [];
   for (const entry of entries) {
-    if (entry.isSymbolicLink()) invalid(`demo/examples/${entry.name} is a symbolic link.`);
+    if (entry.isSymbolicLink()) invalid(`${rootLabel}/${entry.name} is a symbolic link.`);
     if (!entry.isDirectory()) continue;
     const dir = join(root, entry.name);
-    const label = `demo/examples/${entry.name}`;
+    const label = `${rootLabel}/${entry.name}`;
 
     const metaResult = DemoExampleMetaSchema.safeParse(await readJsonFile(join(dir, "example.json"), `${label}/example.json`));
     if (!metaResult.success) invalid(`${label}/example.json is invalid.`, formatIssues(metaResult.error.issues));

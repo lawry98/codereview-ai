@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { InputError, SourceError, type SourceErrorKind } from "../errors";
 import { buildDemoExample } from "./build";
 import { getDemoCatalog, getDemoExample } from "./catalog";
-import { createDemoSource, DEMO_BASE_REF, DEMO_HEAD_REF, UNKNOWN_DEMO_MESSAGE } from "./source";
+import { createDemoSource, createExampleSource, DEMO_BASE_REF, DEMO_HEAD_REF, UNKNOWN_DEMO_MESSAGE } from "./source";
 
 // Keep the real catalog, but let one test serve a synthetic example (with a deleted base file).
 vi.mock("./catalog", async (importOriginal) => {
@@ -121,5 +121,70 @@ describe("createDemoSource", () => {
       expect(() => createDemoSource(slug), slug).toThrow(InputError);
       expect(() => createDemoSource(slug), slug).toThrow(UNKNOWN_DEMO_MESSAGE);
     }
+  });
+});
+
+describe("createExampleSource", () => {
+  // Shaped like a Phase 3 eval case: the slug and summary name the decoy, so neither may reach the model.
+  const example = buildDemoExample({
+    meta: {
+      slug: "clean-ts-sql-placeholder-decoy",
+      title: "Placeholder list built in a template string",
+      summary: "Decoy: the SQL placeholders are assembled in a template string while the values are bound separately.",
+      languages: ["typescript"],
+      pr: { title: "Look up several users in one query", description: "Replaces the per-id loop with one query." },
+      deleted: ["src/legacy.ts"],
+    },
+    answerKey: { bugs: [] },
+    baseFiles: {
+      "src/legacy.ts": "export const legacy = 1;\n",
+      "src/users.ts": "export const users = [];\n",
+      "src/db.ts": "export const db = {};\n",
+    },
+    headFiles: { "src/users.ts": "export const users = [1];\n" },
+  });
+
+  it("serves the PR text, fixed refs and only the head tree, without the catalog", async () => {
+    const source = createExampleSource(example);
+
+    expect(source.kind).toBe("demo");
+    expect(await source.info()).toEqual({
+      kind: "demo",
+      label: example.pr.title,
+      title: example.pr.title,
+      description: example.pr.description,
+      ref: DEMO_HEAD_REF,
+      baseRef: DEMO_BASE_REF,
+      url: null,
+    });
+    expect((await source.listFiles()).map((file) => file.path)).toEqual(["src/db.ts", "src/users.ts"]);
+    expect(await sourceErrorKind(source.readFile("src/legacy.ts"))).toBe("not_found");
+    for (const meta of META_FILES) expect(await sourceErrorKind(source.readFile(meta))).toBe("not_found");
+    expect(await source.changedFiles()).toEqual(example.changedFiles);
+    expect(getDemoExample).not.toHaveBeenCalled();
+  });
+
+  it("carries no slug or summary in anything it serves", async () => {
+    const source = createExampleSource(example);
+    const served = JSON.stringify([await source.info(), await source.changedFiles(), await source.listFiles()]);
+    expect(served).not.toContain(example.slug);
+    expect(served).not.toContain(example.summary);
+    expect(served).not.toContain("decoy");
+  });
+
+  it("is exactly what createDemoSource serves for every catalog example", async () => {
+    for (const entry of getDemoCatalog().examples) {
+      const fromCatalog = createDemoSource(entry.slug);
+      const fromExample = createExampleSource(entry);
+      expect(await fromExample.info(), entry.slug).toEqual(await fromCatalog.info());
+      expect(await fromExample.listFiles(), entry.slug).toEqual(await fromCatalog.listFiles());
+      expect(await fromExample.changedFiles(), entry.slug).toEqual(await fromCatalog.changedFiles());
+    }
+  });
+
+  it("applies maxFileBytes", async () => {
+    expect(await sourceErrorKind(createExampleSource(example, { maxFileBytes: 5 }).readFile("src/users.ts"))).toBe(
+      "too_large",
+    );
   });
 });
