@@ -1,0 +1,230 @@
+import { describe, expect, it } from "vitest";
+
+import { ReviewResultSchema } from "../review/schema";
+import { buildMockReview, createMockProvider, estimateTokens, mockTextResponse, mockToolCallResponse } from "./mock";
+import type { ChatRequest, ChatResponse, StreamEvent } from "./types";
+
+function fenced(code: string, language: string): ChatRequest {
+  return {
+    system: "Review the code.",
+    messages: [
+      { role: "user", content: `Review this ${language} code.\n<untrusted_code language="${language}">\n${code}\n</untrusted_code>` },
+    ],
+  };
+}
+
+async function collect(stream: AsyncIterable<StreamEvent>): Promise<StreamEvent[]> {
+  const events: StreamEvent[] = [];
+  for await (const event of stream) events.push(event);
+  return events;
+}
+
+const VULNERABLE_JS = [
+  "var total = 0;",
+  "function run(input) {",
+  "  const result = eval(input);",
+  '  const query = "SELECT * FROM users WHERE id = " + input;',
+  '  const apiKey = "sk-live-1234567890";',
+  "  if (result == null) {",
+  "    try { doWork(); } catch (e) {}",
+  "  }",
+  "  console.log(result); // TODO remove",
+  "  return result;",
+  "}",
+].join("\n");
+
+describe("createMockProvider", () => {
+  it("identifies itself as the simulated mock model", () => {
+    const provider = createMockProvider();
+    expect(provider.id).toBe("mock");
+    expect(provider.model).toBe("mock-1");
+    expect(provider.simulated).toBe(true);
+  });
+
+  describe("scripted mode", () => {
+    it("returns script entries in order across chat and stream calls, calling function entries with the request", async () => {
+      const first = mockTextResponse("first");
+      const seen: ChatRequest[] = [];
+      const provider = createMockProvider({
+        script: [
+          first,
+          (req) => {
+            seen.push(req);
+            return mockTextResponse(`echo:${String(req.messages[0].content)}`);
+          },
+          mockTextResponse("third"),
+        ],
+      });
+      const req1: ChatRequest = { messages: [{ role: "user", content: "a" }] };
+      const req2: ChatRequest = { messages: [{ role: "user", content: "b" }] };
+      const req3: ChatRequest = { messages: [{ role: "user", content: "c" }] };
+
+      expect(await provider.chat(req1)).toBe(first);
+      expect((await provider.chat(req2)).text).toBe("echo:b");
+      const events = await collect(provider.stream(req3));
+      expect(events.at(-1)).toMatchObject({ type: "response", response: { text: "third" } });
+      expect(seen).toEqual([req2]);
+      expect(provider.requests).toEqual([req1, req2, req3]);
+    });
+
+    it("throws once the script is used up", async () => {
+      const provider = createMockProvider({ script: [mockTextResponse("only")] });
+      await provider.chat({ messages: [] });
+      await expect(provider.chat({ messages: [] })).rejects.toThrow(/script exhausted/);
+    });
+
+    it("streams text deltas and tool calls in message order, ending with the response", async () => {
+      const response = mockToolCallResponse(
+        [
+          { id: "c1", name: "read_file", input: { path: "src/a.ts" } },
+          { id: "c2", name: "search_code", input: { query: "eval" } },
+        ],
+        { text: "Let me look at the files." },
+      );
+      const provider = createMockProvider({ script: [response] });
+
+      const events = await collect(provider.stream({ messages: [{ role: "user", content: "go" }] }));
+
+      expect(events.map((event) => event.type)).toEqual([
+        ...Array<string>(6).fill("text_delta"), // "Let ", "me ", "look ", "at ", "the ", "files."
+        "tool_call",
+        "tool_call",
+        "response",
+      ]);
+      const text = events.flatMap((event) => (event.type === "text_delta" ? [event.text] : [])).join("");
+      expect(text).toBe("Let me look at the files.");
+      expect(events.filter((event) => event.type === "tool_call").map((event) => event.call.id)).toEqual(["c1", "c2"]);
+      expect(events.at(-1)).toEqual({ type: "response", response });
+      expect(response.stopReason).toBe("tool_use");
+      expect(response.toolCalls).toHaveLength(2);
+    });
+
+    it("honours an aborted signal", async () => {
+      const provider = createMockProvider({ script: [mockTextResponse("x")] });
+      const controller = new AbortController();
+      controller.abort();
+      await expect(provider.chat({ messages: [] }, { signal: controller.signal })).rejects.toThrow();
+      await expect(collect(provider.stream({ messages: [] }, { signal: controller.signal }))).rejects.toThrow();
+    });
+  });
+
+  describe("default heuristic mode", () => {
+    it("returns a valid ReviewResult JSON that is byte-identical for the same input", async () => {
+      const a = await createMockProvider().chat(fenced(VULNERABLE_JS, "javascript"));
+      const b = await createMockProvider().chat(fenced(VULNERABLE_JS, "javascript"));
+      const provider = createMockProvider();
+      const c = await provider.chat(fenced(VULNERABLE_JS, "javascript"));
+      const d = await provider.chat(fenced(VULNERABLE_JS, "javascript"));
+
+      expect(a.text).toBe(b.text);
+      expect(c).toEqual(d);
+      expect(a).toEqual(c);
+      expect(a.stopReason).toBe("end_turn");
+      expect(a.model).toBe("mock-1");
+      expect(a.toolCalls).toEqual([]);
+      expect(a.message.content).toEqual([{ type: "text", text: a.text }]);
+      expect(() => ReviewResultSchema.parse(JSON.parse(a.text))).not.toThrow();
+    });
+
+    it("computes usage deterministically from character counts", async () => {
+      const req = fenced(VULNERABLE_JS, "javascript");
+      const response = await createMockProvider().chat(req);
+      expect(response.usage.outputTokens).toBe(estimateTokens(response.text));
+      expect(response.usage.inputTokens).toBe(
+        estimateTokens([req.system, req.messages[0].content].join("\n")),
+      );
+      expect(estimateTokens("abcde")).toBe(2);
+    });
+
+    it("derives findings from the fenced code with correct line numbers", async () => {
+      const response = await createMockProvider().chat(fenced(VULNERABLE_JS, "javascript"));
+      const result = ReviewResultSchema.parse(JSON.parse(response.text));
+      const byLine = result.findings.map((finding) => [finding.line, finding.category, finding.severity]);
+
+      expect(byLine).toEqual(
+        expect.arrayContaining([
+          [1, "best_practice", "info"], // var
+          [3, "security", "critical"], // eval
+          [4, "security", "critical"], // SQL concatenation
+          [4, "performance", "info"], // SELECT *
+          [5, "security", "critical"], // hardcoded key
+          [6, "best_practice", "info"], // ==
+          [7, "bug", "warning"], // empty catch
+          [9, "best_practice", "info"], // console.log
+          [9, "refactoring", "info"], // TODO
+        ]),
+      );
+      // Ordered by line.
+      const lines = result.findings.map((finding) => finding.line ?? 0);
+      expect(lines).toEqual([...lines].sort((x, y) => x - y));
+      expect(result.findings.every((finding) => finding.file === null)).toBe(true);
+      // The hardcoded-secret finding never echoes the secret.
+      const secretFinding = result.findings.find((finding) => finding.line === 5);
+      expect(secretFinding?.fixedCode).toBeNull();
+      expect(JSON.stringify(secretFinding)).not.toContain("sk-live-1234567890");
+      expect(result.summary).toMatch(/^Simulated review/);
+      expect(result.overallScore).toBe(1);
+      expect(result.improvedCode).toContain("let total = 0;");
+      expect(result.improvedCode).toContain("if (result === null) {");
+    });
+
+    it("applies language-specific rules only to their languages", () => {
+      const python = buildMockReview("try:\n    run()\nexcept:\n    pass\nfor i in range(len(xs)):\n    print(xs[i] == 1)", "python");
+      expect(python.findings.map((finding) => [finding.line, finding.category])).toEqual([
+        [3, "bug"],
+        [5, "best_practice"],
+      ]);
+      expect(python.findings[0].fixedCode).toBe("except Exception:");
+      expect(python.improvedCode).toContain("except Exception:");
+
+      // `var` and `==` are idiomatic outside JS/TS; unknown language gets only language-agnostic rules.
+      expect(buildMockReview("var x = 1\nif x == 2 {}", "swift").findings).toEqual([]);
+      expect(buildMockReview("var x = eval(y) == 1", undefined).findings).toEqual([]);
+    });
+
+    it("reports clean code with no findings and labels the result as simulated", async () => {
+      const response = await createMockProvider().chat(
+        fenced("export function add(a: number, b: number): number {\n  return a + b;\n}", "typescript"),
+      );
+      const result = ReviewResultSchema.parse(JSON.parse(response.text));
+      expect(result.findings).toEqual([]);
+      expect(result.overallScore).toBe(9);
+      expect(result.improvedCode).toBeNull();
+      expect(result.summary).toContain("not a real AI review");
+    });
+
+    it("reads the fence from the latest user message that has one (e.g. after a repair turn)", async () => {
+      const first = fenced("eval(x);", "javascript");
+      const withRepair: ChatRequest = {
+        messages: [
+          ...first.messages,
+          { role: "assistant", content: [{ type: "text", text: "not json" }] },
+          { role: "user", content: [{ type: "text", text: "Please fix the JSON." }] },
+        ],
+      };
+      const a = JSON.parse((await createMockProvider().chat(first)).text);
+      const b = JSON.parse((await createMockProvider().chat(withRepair)).text);
+      expect(b).toEqual(a);
+    });
+
+    it("falls back to the last user message when there is no fence, and caps findings", async () => {
+      const code = Array.from({ length: 50 }, () => "// TODO").join("\n");
+      const response = await createMockProvider().chat({ messages: [{ role: "user", content: code }] });
+      const result = ReviewResultSchema.parse(JSON.parse(response.text));
+      expect(result.findings.length).toBe(3);
+      expect(result.findings.map((finding) => finding.line)).toEqual([1, 2, 3]);
+    });
+
+    it("streams the heuristic review as text deltas followed by the response", async () => {
+      const req = fenced(VULNERABLE_JS, "javascript");
+      const events = await collect(createMockProvider().stream(req));
+      const last = events.at(-1) as Extract<StreamEvent, { type: "response" }>;
+      const chat: ChatResponse = await createMockProvider().chat(req);
+
+      expect(last.type).toBe("response");
+      expect(events.slice(0, -1).every((event) => event.type === "text_delta")).toBe(true);
+      expect(events.flatMap((event) => (event.type === "text_delta" ? [event.text] : [])).join("")).toBe(chat.text);
+      expect(last.response).toEqual(chat);
+    });
+  });
+});
