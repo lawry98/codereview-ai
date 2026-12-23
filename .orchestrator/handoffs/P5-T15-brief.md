@@ -4,3 +4,5 @@ Fold into docs / FOLLOWUPS (P5-F01..) in addition to the task entry:
 - P5-BV1-03 accepted minor points: a directory named `.env` is still walked; private-key redaction matches the whole key only.
 - PUBLIC_BASE_URL rejects credentials/query/fragment (P5-T01); MCP_AUTH_TOKEN < 32 chars → /api/mcp 503.
 - Lint guard for src/cli and src/mcp catches bare and @/ imports only; the T14 bundle check is the backstop for relative imports into Next/React code.
+- P5-T07 followup candidates (see handoffs/P5-T07.md): duplicate check on PRs with >300 reviews only scans the oldest 300; bot identity check (exact `<slug>[bot]` login if T08 wires it, else account type only).
+- P5-T05: no real GitHub API check yet; live App check steps in handoffs/P5-T05.md; EC keys pass config but fail at getToken.

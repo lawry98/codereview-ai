@@ -2,10 +2,10 @@
 - Current phase: 5 (Distribution). 15 tasks P5-T01..T15 (plan bff4cb8).
 - Phase 5 starting sha: 4509819
 - Last pushed sha: 4509819 (Phases 0-4 complete, gates green, 2763 tests)
-- Done: Phases 0-4; P5-T01 74e7981, T03 fe5373f, T02 f359402 (bk 3a394f9); T15 brief: handoffs/P5-T15-brief.md
+- Done: Phases 0-4; P5-T01..T06 (last bk 82a5553; shas in STATE); T15 brief: handoffs/P5-T15-brief.md
 - P5 batches: B1 {T01,T02,T03} → B2 {T04,T05,T06} → B3 {T07,T10,T13} → B4 {T08,T11,T12} → B5 {T09,T14} → T15 → GATE
 - P5 decisions: local path never a ReviewTarget (reviewSource + createLocalSource outside barrel); one RunReport shape for CLI/MCP/App; webhook single-agent, no sandbox; /api/mcp Bearer MCP_AUTH_TOKEN or open+credits; CLI exits 0/1 fail-on/2 usage/3 run error; new deps only @modelcontextprotocol/sdk (T10), tsup (T14 dev); build = next build && build:bins
-- In flight: P5 batch 2 {T04,T05,T06}
+- In flight: P5 batch 3 {T07,T10,T13}
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
 - Open risks: no AI key → recordings Mock "simulated", eval results pending (P3-F01, P4-F03); no VERCEL_TOKEN (P0-F01); docker daemon down → sandbox off (P4-F01/F02); GitHub proxy only lawry98/codereview-ai; live GitHub from node needs NODE_USE_ENV_PROXY=1

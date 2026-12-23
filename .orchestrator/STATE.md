@@ -116,7 +116,11 @@ P5-T01 | done | 1 | 74e7981 | config + lint guard; T08 must export githubAppStat
 P5-T02 | done | 1 | f359402 | reviewSource + RunReport; share id key must differ from runId (e.g. shareId)
 P5-T03 | done | 1 | fe5373f | local source; T13: use (await source.info()).label
 P5-BV1 | done | 1 | 3a394f9 | resolve.ts comment fix
-P5-T04 | implemented | 1 | - | awaiting BV2; T09: pass raw body Uint8Array, answer 413 first; T08: barrel exports
-P5-T05 | implemented | 1 | - | awaiting BV2; T08: one provider per process, add installation token to redaction, repo name w/o owner
-P5-T06 | implemented | 1 | - | awaiting BV2; T08: builder only for done reports inside never-throw wrapper
-P5-BV2 | in-progress | 0 | - | verify T04+T05+T06
+P5-T04 | done | 1 | a5ba2fd | webhook verify + parse; T09: raw bytes, 413 first
+P5-T05 | done | 1 | f32af2f | app tokens; T08: one provider per process, add installation token to redaction, repo name w/o owner
+P5-T06 | done | 1 | f0f5bb6 | review builder; T08: builder only for done reports inside never-throw wrapper
+P5-BV2 | done | 1 | 82a5553 | no fixes; T07: count only bot reviews
+P5-T07 | implemented | 1 | - | awaiting BV3; bot check by type only → BV3 adds optional botLogin; T08 gets slug via GET /app (JWT) → "<slug>[bot]"
+P5-T10 | implemented | 1 | - | awaiting BV3; SDK 1.32.3; shareId key; T11: serverExternalPackages check
+P5-T13 | implemented | 1 | - | awaiting BV3; CLI + secret-file skips; T14: shebang via tsup banner
+P5-BV3 | in-progress | 0 | - | verify T07+T10+T13 (+botLogin)
