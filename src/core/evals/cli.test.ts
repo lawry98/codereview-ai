@@ -8,9 +8,13 @@ import { createProvider as createConfiguredProvider, type CreateProviderOptions 
 import { createMockProvider } from "../llm/mock";
 import type { ChatRequest, LLMProvider, ProviderId, TokenUsage } from "../llm/types";
 import { loadEvalCases, type EvalCase } from "./cases";
+import { SPECIALISTS } from "../agent/specialists";
 import {
+  DEFAULT_EVAL_MODE,
+  describeEvalMode,
   EVAL_EXIT_CODES,
   EVAL_USAGE,
+  INVALID_MODE_MESSAGE,
   LIVE_NEEDS_KEY_MESSAGE,
   readGitCommit,
   runEvalCommand,
@@ -171,6 +175,8 @@ describe("runEvalCommand: arguments", () => {
     expect(h.stdout).toBe(`${EVAL_USAGE}\n`);
     expect(h.stdout).toContain("--live");
     expect(h.stdout).toContain("--case <id>");
+    expect(h.stdout).toContain("--mode <mode>");
+    expect(h.stdout).toContain("single-agent (default; one agent loop) or multi-agent (4 specialists in parallel");
     expect(h.stdout).toContain("EVAL_BUDGET_USD");
     expect(await exists(h.localDir)).toBe(false);
   });
@@ -227,7 +233,9 @@ describe("runEvalCommand: simulated (default)", () => {
     const { file, results } = await onlyResults(h.localDir);
     expect(results).toMatchObject({ simulated: true, subset: true, complete: false, stoppedReason: null });
     expect(results.commit).toBe(COMMIT);
-    expect(results.config).toMatchObject({ provider: "mock", budgetUsd: 10 });
+    expect(results.config).toMatchObject({ provider: "mock", budgetUsd: 10, mode: "single-agent" });
+    expect(file).toMatch(/^\d{4}-\d{2}-\d{2}-single-agent-mock-/);
+    expect(results.totals.verification).toBeUndefined();
     // Duplicates are dropped and the cases keep their suite order.
     expect(results.cases.map((result) => result.id)).toEqual([firstId, secondId]);
     expect(await exists(h.resultsDir)).toBe(false);
@@ -239,6 +247,9 @@ describe("runEvalCommand: simulated (default)", () => {
     expect(lines.at(-1)).toBe(SIMULATED_NOTICE);
     expect(occurrences(h.stdout, SIMULATED_NOTICE)).toBe(2);
     expect(h.stdout).toContain("Eval run SIMULATED: mock/");
+    expect(h.stdout).toContain("\n  mode: single-agent (one agent loop)\n");
+    expect(h.stdout).toMatch(/Summary \(SIMULATED, mock\/[^,]+, single-agent\)/);
+    expect(h.stdout).not.toContain("verifier:");
     expect(h.stdout).not.toContain("LIVE");
     expect(h.stdout).toContain(`cases: 2 of ${cases.length} cases (1 clean), subset (--case): never published`);
     expect(h.stdout).toContain("budget: $10.00 (EVAL_BUDGET_USD)");
@@ -481,5 +492,171 @@ describe("runEvalCommand: --live", () => {
     expect(h.stderr).toContain("The published index was not rebuilt:");
     expect(h.stderr).toContain("npm run eval:index");
     await indexUntouched(h);
+  });
+});
+
+describe("runEvalCommand: --mode", () => {
+  it("defaults to single-agent and describes both modes from the roster", () => {
+    expect(DEFAULT_EVAL_MODE).toBe("single-agent");
+    expect(describeEvalMode("single-agent")).toBe("one agent loop");
+    expect(SPECIALISTS).toHaveLength(4);
+    expect(describeEvalMode("multi-agent")).toBe(
+      "4 specialists in parallel: Security, Correctness, Performance, Maintainability; merge; then a verifier per " +
+        "finding; sandbox off",
+    );
+  });
+
+  it.each([
+    [["--mode", "bogus"]],
+    [["--mode=bogus"]],
+    [["--mode", ""]],
+    [["--mode", "Multi-Agent"]],
+    [["--mode", "single-agent", "--mode", "multi-agent"]],
+    [["--mode", "multi-agent", "--mode", "multi-agent"]],
+    [["--live", "--mode", "bogus"]],
+    [["--mode", "bogus", "--case", "no-such-case"]],
+  ])("exits 1 on %j before any provider, model call or write, without echoing the value", async (argv) => {
+    const h = await harness();
+    const live = scriptedProvider();
+    const { create, asked } = factory(live);
+    const env = { ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY, EVAL_BUDGET_USD: "not-a-budget" };
+    expect(await run(h, argv, { env, createProvider: create })).toBe(EVAL_EXIT_CODES.usage);
+    // The mode is checked first: before the budget, the config, the provider and the case ids.
+    expect(h.stderr).toBe(`${INVALID_MODE_MESSAGE}\nRun npm run eval -- --help for usage.\n`);
+    expect(h.stderr).not.toMatch(/bogus|Multi-Agent/);
+    expect(h.stdout).toBe("");
+    expect(asked).toEqual([]);
+    expect(live.requests).toHaveLength(0);
+    expect(await exists(h.localDir)).toBe(false);
+    expect(await exists(h.resultsDir)).toBe(false);
+    await indexUntouched(h);
+  });
+
+  it("exits 1 when --mode has no value", async () => {
+    const h = await harness();
+    const { create, asked } = factory(scriptedProvider());
+    expect(await run(h, ["--mode"], { createProvider: create })).toBe(EVAL_EXIT_CODES.usage);
+    expect(h.stderr).toContain("npm run eval -- --help");
+    expect(asked).toEqual([]);
+    expect(await exists(h.localDir)).toBe(false);
+  });
+
+  it("runs --mode multi-agent on the Mock into localDir with the mode in the header, file name and results", async () => {
+    const h = await harness();
+    const code = await run(h, ["--mode", "multi-agent", "--case", buggyId, "--case", cleanId]);
+    expect(h.stderr).toBe("");
+    expect(code).toBe(EVAL_EXIT_CODES.complete);
+
+    const { file, results } = await onlyResults(h.localDir);
+    expect(results).toMatchObject({ simulated: true, subset: true, complete: false, stoppedReason: null });
+    expect(results.config).toMatchObject({ mode: "multi-agent", provider: "mock" });
+    expect(results.config.id).toMatch(/^multi-agent-mock-/);
+    expect(file).toBe(`${results.id}.json`);
+    expect(file).toMatch(/^\d{4}-\d{2}-\d{2}-multi-agent-mock-/);
+    expect(results.cases.map((result) => result.id)).toEqual([firstId, secondId]);
+    for (const result of results.cases) {
+      expect(result).toMatchObject({ status: "done", costUsd: 0 });
+      expect(result.verification).toBeDefined();
+    }
+    const verification = results.totals.verification;
+    expect(verification).toBeDefined();
+    expect(await exists(h.resultsDir)).toBe(false);
+    await indexUntouched(h);
+
+    const lines = h.stdout.trimEnd().split("\n");
+    expect(lines[0]).toBe(SIMULATED_NOTICE);
+    expect(lines.at(-1)).toBe(SIMULATED_NOTICE);
+    expect(h.stdout).toContain(`\n  mode: multi-agent (${describeEvalMode("multi-agent")})\n`);
+    expect(h.stdout).toMatch(/Summary \(SIMULATED, mock\/[^,]+, multi-agent\)/);
+    expect(h.stdout).toMatch(
+      /\n {2}verifier: \d+ findings? reported, \d+ merged as duplicates, \d+ dropped by the verifier; before the verifier: precision (\d\.\d{3}|n\/a) {2}recall (\d\.\d{3}|n\/a) {2}F1 (\d\.\d{3}|n\/a)\n/,
+    );
+    expect(h.stdout).toContain(
+      `verifier: ${verification!.reported} finding${verification!.reported === 1 ? "" : "s"} reported, ` +
+        `${verification!.merged} merged as duplicates, ${verification!.dropped} dropped by the verifier`,
+    );
+  });
+
+  it("keeps the live guards in multi-agent mode", async () => {
+    // No key: --live resolves to the Mock and is refused.
+    const noKey = await harness();
+    expect(await run(noKey, ["--live", "--mode", "multi-agent"])).toBe(EVAL_EXIT_CODES.usage);
+    expect(noKey.stderr).toContain(LIVE_NEEDS_KEY_MESSAGE);
+    expect(await exists(noKey.localDir)).toBe(false);
+
+    // Fail closed: a provider that spends money without --live.
+    const closed = await harness();
+    const live = scriptedProvider();
+    expect(await run(closed, ["--mode", "multi-agent"], { createProvider: () => live })).toBe(EVAL_EXIT_CODES.usage);
+    expect(closed.stderr).toContain("Without --live the eval must run on the Mock provider.");
+    expect(live.requests).toHaveLength(0);
+
+    // No price row.
+    const unpriced = await harness();
+    const other = scriptedProvider({ model: "unpriced-x" });
+    const code = await run(unpriced, ["--live", "--mode", "multi-agent"], {
+      env: { ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY },
+      createProvider: factory(other).create,
+    });
+    expect(code).toBe(EVAL_EXIT_CODES.usage);
+    expect(unpriced.stderr).toContain("no price for anthropic/unpriced-x in src/core/llm/pricing.ts");
+    expect(other.requests).toHaveLength(0);
+    for (const h of [closed, unpriced]) {
+      expect(await exists(h.localDir)).toBe(false);
+      expect(await exists(h.resultsDir)).toBe(false);
+      await indexUntouched(h);
+    }
+  });
+
+  it("exits 2 when the budget refuses the first multi-agent call (partial results, no request)", async () => {
+    // Any call's worst case (its maximum output tokens alone) is far above $0.01.
+    const h = await harness();
+    const live = scriptedProvider();
+    const code = await run(h, ["--live", "--mode", "multi-agent"], {
+      env: { ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY, EVAL_BUDGET_USD: "0.01" },
+      createProvider: factory(live).create,
+    });
+    expect(code).toBe(EVAL_EXIT_CODES.stopped);
+    expect(live.requests).toHaveLength(0);
+    const { results } = await onlyResults(h.resultsDir);
+    expect(results).toMatchObject({ simulated: false, complete: false, stoppedReason: "budget" });
+    expect(results.config.mode).toBe("multi-agent");
+    expect(results.cases.every((result) => result.status === "skipped" && result.skipReason === "budget")).toBe(true);
+    expect(results.totals.costUsd).toBe(0);
+    expect(h.stdout).toContain("stopped early (budget)");
+  });
+
+  it("publishes one result per mode of a model: a single-agent and a multi-agent live run side by side", async () => {
+    const h = await harness();
+    const env = { ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY, EVAL_BUDGET_USD: "500" };
+    const single = scriptedProvider();
+    expect(await run(h, ["--live"], { env, createProvider: factory(single).create })).toBe(EVAL_EXIT_CODES.complete);
+    const multi = scriptedProvider();
+    h.stdout = "";
+    const code = await run(h, ["--live", "--mode", "multi-agent"], { env, createProvider: factory(multi).create });
+    expect(h.stderr).toBe("");
+    expect(code).toBe(EVAL_EXIT_CODES.complete);
+    expect(multi.requests.length).toBeGreaterThan(single.requests.length);
+
+    const files = (await readdir(h.resultsDir)).sort();
+    expect(files).toHaveLength(2);
+    expect(files[0]).toMatch(/^\d{4}-\d{2}-\d{2}-multi-agent-anthropic-claude-opus-5-5\.json$/);
+    expect(files[1]).toMatch(/^\d{4}-\d{2}-\d{2}-single-agent-anthropic-claude-opus-5-5\.json$/);
+
+    const index = PublishedEvalIndexSchema.parse(JSON.parse(await readFile(h.indexPath, "utf8")));
+    expect(index.results.map((result) => result.config.id).sort()).toEqual([
+      "multi-agent-anthropic-claude-opus-5-5",
+      "single-agent-anthropic-claude-opus-5-5",
+    ]);
+    const published = index.results.find((result) => result.config.mode === "multi-agent")!;
+    expect(published.totals.verification).toBeDefined();
+    expect(published.totals.costUsd).toBeGreaterThan(0);
+    expect(index.results.find((result) => result.config.mode === "single-agent")!.totals.verification).toBeUndefined();
+
+    expect(h.stdout).toContain("Eval run LIVE: anthropic/claude-opus-5-5 (real tokens are spent)");
+    expect(h.stdout).toContain(`\n  mode: multi-agent (${describeEvalMode("multi-agent")})\n`);
+    expect(h.stdout).toContain("published index rebuilt: 2 results");
+    expect(h.stdout).not.toContain("SIMULATED");
+    expect(h.stdout).not.toContain(FAKE_ANTHROPIC_KEY);
   });
 });

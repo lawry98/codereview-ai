@@ -16,8 +16,10 @@ import {
   PublishedEvalIndexSchema,
   PublishedEvalResultsSchema,
   type EvalCaseResult,
+  type EvalCaseVerification,
   type EvalExpectedBug,
   type EvalFinding,
+  type EvalMode,
   type EvalSkipReason,
   type PublishedEvalIndex,
   type PublishedEvalResults,
@@ -181,14 +183,16 @@ interface FixtureOptions {
   createdAt?: string;
   suiteDigest?: string;
   matchingVersion?: number;
+  mode?: EvalMode;
 }
 
 /** A full-suite, non-simulated results object over `cases` (the suite is exactly these cases), schema-validated. */
 function buildResults(cases: EvalCaseResult[], options: FixtureOptions = {}): PublishedEvalResults {
   const provider = options.provider ?? 'anthropic';
   const model = options.model ?? 'claude-opus-5-5';
+  const mode = options.mode ?? 'single-agent';
   const createdAt = options.createdAt ?? '2026-12-01T10:00:00.000Z';
-  const configId = evalConfigId('single-agent', provider, model);
+  const configId = evalConfigId(mode, provider, model);
   const price = getModelPrice(provider, model);
   if (!price) throw new Error(`fixture: no price for ${provider}/${model}`);
   const withModel = cases.map((c) => (c.model === null ? c : { ...c, model }));
@@ -201,15 +205,50 @@ function buildResults(cases: EvalCaseResult[], options: FixtureOptions = {}): Pu
     simulated: false,
     subset: false,
     commit: 'abcdef1234567890abcdef1234567890abcdef12',
-    config: { id: configId, mode: 'single-agent', provider, model, limits: { ...DEFAULT_AGENT_LIMITS }, budgetUsd: 10 },
+    config: { id: configId, mode, provider, model, limits: { ...DEFAULT_AGENT_LIMITS }, budgetUsd: 10 },
     price: { ...price },
     suite: suiteOf(withModel, options.suiteDigest ?? DIGEST_A),
     matching: { version: options.matchingVersion ?? MATCHING_RULE_VERSION, lineTolerance: LINE_TOLERANCE },
     complete: stopped === undefined,
     stoppedReason: stopped?.skipReason ?? null,
-    ...aggregateResults(withModel, { costUsd: withModel.reduce((total, c) => total + c.costUsd, 0) }),
+    ...aggregateResults(withModel, { costUsd: withModel.reduce((total, c) => total + c.costUsd, 0), mode }),
     cases: withModel,
   });
+}
+
+/** A done case as a multi-agent run reports it: what the merge step and the verifier changed. */
+function verified(result: EvalCaseResult, verification: EvalCaseVerification): EvalCaseResult {
+  return { ...result, verification };
+}
+
+/**
+ * The same three cases reviewed in multi-agent mode (slower and dearer here, by construction): ALPHA keeps its two
+ * findings (4 reported, 1 merged, 1 dropped), the verifier drops all 3 findings on CLEAN, GAMMA keeps its one.
+ * After: tp 2, fp 1, fn 1. Before the verifier: tp 2, fp 5, fn 1.
+ */
+const MULTI_ALPHA = verified(
+  { ...ALPHA, latencyMs: 40_000, costUsd: 0.9 },
+  { reported: 4, merged: 1, dropped: 1, before: { tp: 1, fp: 2, fn: 1, neutral: 0 } },
+);
+const MULTI_CLEAN = verified(
+  { ...CLEAN, latencyMs: 50_000, costUsd: 0.6, findings: [], falsePositives: [], fp: 0 },
+  { reported: 3, merged: 0, dropped: 3, before: { tp: 0, fp: 3, fn: 0, neutral: 0 } },
+);
+const MULTI_GAMMA = verified(
+  { ...GAMMA, latencyMs: 60_000, costUsd: 1.2 },
+  { reported: 1, merged: 0, dropped: 0, before: { tp: 1, fp: 0, fn: 0, neutral: 0 } },
+);
+
+function multiResults(options: FixtureOptions = {}, cases = [MULTI_ALPHA, MULTI_CLEAN, MULTI_GAMMA]) {
+  return buildResults(cases, { createdAt: '2026-12-03T10:00:00.000Z', ...options, mode: 'multi-agent' });
+}
+
+/** The comparison table's rows as [label, single-agent cell, multi-agent cell]. */
+function comparisonRows(table: HTMLElement): string[][] {
+  return within(table)
+    .getAllByRole('row')
+    .slice(1)
+    .map((row) => [...row.children].map((cell) => cell.textContent ?? ''));
 }
 
 function indexOf(results: PublishedEvalResults[], suiteDigest = DIGEST_A): PublishedEvalIndex {
@@ -338,7 +377,11 @@ describe('EvalResultsView', () => {
     render(<EvalResultsView index={indexOf([anthropic, openai])} />);
 
     const cards = screen.getAllByTestId('eval-result');
-    expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual(['Anthropic claude-opus-5-5', 'OpenAI gpt-5']);
+    expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual([
+      'Anthropic claude-opus-5-5 (single-agent)',
+      'OpenAI gpt-5 (single-agent)',
+    ]);
+    expect(screen.queryByTestId('eval-comparison')).toBeNull();
     expect(within(cards[0]).queryByTestId('eval-partial')).toBeNull();
     expect(within(cards[1]).getByTestId('eval-partial')).toHaveTextContent('Partial: 2 of 3 cases, stopped: budget');
   });
@@ -359,5 +402,138 @@ describe('EvalResultsView', () => {
       expect(container.textContent).not.toMatch(/Precision|\d\.\d{3}/);
       unmount();
     }
+  });
+
+  it('compares single-agent and multi-agent results of one model side by side, with the verifier before -> after', () => {
+    const single = buildResults([ALPHA, CLEAN, GAMMA], { createdAt: '2026-12-02T10:00:00.000Z' });
+    const multi = multiResults();
+    expect(multi.totals.verification).toEqual({
+      reported: 8,
+      merged: 1,
+      dropped: 4,
+      precisionBefore: 0.2857,
+      recallBefore: 0.6667,
+      f1Before: 0.4,
+    });
+    // Newest first, as the index lists them.
+    render(<EvalResultsView index={indexOf([multi, single])} />);
+
+    const comparisons = screen.getAllByTestId('eval-comparison');
+    expect(comparisons).toHaveLength(1);
+    const comparison = comparisons[0];
+    expect(comparison).toHaveAttribute('aria-label', 'Anthropic claude-opus-5-5: single-agent and multi-agent');
+    expect(within(comparison).getByRole('heading', { level: 3 })).toHaveTextContent(
+      'Anthropic claude-opus-5-5: single-agent and multi-agent',
+    );
+    const table = within(comparison).getByRole('table', {
+      name: 'Single-agent and multi-agent results for Anthropic claude-opus-5-5',
+    });
+    const headers = within(table).getAllByRole('columnheader').map((header) => header.textContent);
+    expect(headers).toEqual(['Metric', 'Single-agent2 Dec 2026', 'Multi-agent3 Dec 2026']);
+    expect(comparisonRows(table)).toEqual([
+      ['Precision', '0.500', '0.667'],
+      ['Recall', '0.667', '0.667'],
+      ['F1', '0.571', '0.667'],
+      ['Clean cases with false positives', '1 of 1', '0 of 1'],
+      ['Cost per review', '$0.30', '$0.90'],
+      ['Latency p50 / p95', '20.0 s / 30.0 s', '50.0 s / 60.0 s'],
+      ['Precision before → after the verifier', 'no verifier', '0.286 → 0.667'],
+      ['Recall before → after the verifier', 'no verifier', '0.667 → 0.667'],
+    ]);
+    expect(within(comparison).queryByRole('note')).toBeNull();
+
+    // Both result cards follow the table, single-agent first, each with its details.
+    const group = screen.getByTestId('eval-model-group');
+    const cards = within(group).getAllByTestId('eval-result');
+    expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual([
+      'Anthropic claude-opus-5-5 (single-agent)',
+      'Anthropic claude-opus-5-5 (multi-agent)',
+    ]);
+    expect(within(cards[0]).queryByTestId('eval-verification')).toBeNull();
+    expect(within(cards[1]).getByTestId('eval-verification')).toHaveTextContent(
+      'Verifier: the specialists reported 8 findings, 1 were merged as duplicates and the verifier dropped 4. ' +
+        'Before the verifier, over the same cases: precision 0.286, recall 0.667, F1 0.400.',
+    );
+    expect(stat(cards[1], 'Precision')).toBe('0.667');
+    expect(screen.getAllByTestId('eval-result')).toHaveLength(2);
+  });
+
+  it('shows a model with only one mode as before: its card alone, with no comparison table', () => {
+    const multi = multiResults({ provider: 'openai', model: 'gpt-5' });
+    const single = buildResults([ALPHA, CLEAN, GAMMA]);
+    render(<EvalResultsView index={indexOf([multi, single])} />);
+
+    expect(screen.queryByTestId('eval-comparison')).toBeNull();
+    expect(screen.queryByTestId('eval-model-group')).toBeNull();
+    const cards = screen.getAllByTestId('eval-result');
+    expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual([
+      'OpenAI gpt-5 (multi-agent)',
+      'Anthropic claude-opus-5-5 (single-agent)',
+    ]);
+    expect(within(cards[0]).getByText('multi-agent')).toBeInTheDocument();
+    expect(within(cards[0]).getByTestId('eval-verification')).toHaveTextContent('precision 0.286, recall 0.667');
+    expect(within(cards[1]).queryByTestId('eval-verification')).toBeNull();
+  });
+
+  it('groups by provider and model: one comparison for the model with both modes, single cards for the rest', () => {
+    const results = [
+      multiResults(),
+      buildResults([ALPHA, CLEAN, GAMMA], { provider: 'openai', model: 'gpt-5', createdAt: '2026-12-02T12:00:00.000Z' }),
+      buildResults([ALPHA, CLEAN, GAMMA], { createdAt: '2026-12-02T10:00:00.000Z' }),
+    ];
+    render(<EvalResultsView index={indexOf(results)} />);
+
+    const comparisons = screen.getAllByTestId('eval-comparison');
+    expect(comparisons).toHaveLength(1);
+    expect(comparisons[0]).toHaveAttribute('aria-label', 'Anthropic claude-opus-5-5: single-agent and multi-agent');
+    expect(screen.getAllByTestId('eval-result').map((card) => card.getAttribute('aria-label'))).toEqual([
+      'Anthropic claude-opus-5-5 (single-agent)',
+      'Anthropic claude-opus-5-5 (multi-agent)',
+      'OpenAI gpt-5 (single-agent)',
+    ]);
+  });
+
+  it('flags a comparison of a partial run or of runs on different suites', () => {
+    const single = buildResults([ALPHA, CLEAN, GAMMA], { createdAt: '2026-12-02T10:00:00.000Z' });
+    const multi = multiResults({ suiteDigest: DIGEST_B }, [MULTI_ALPHA, MULTI_CLEAN, skipped(GAMMA, 'budget')]);
+    expect(multi.complete).toBe(false);
+    render(<EvalResultsView index={indexOf([multi, single])} />);
+
+    const comparison = screen.getByTestId('eval-comparison');
+    const notes = within(comparison).getAllByRole('note');
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toHaveTextContent('These two runs reviewed different versions of the suite');
+    expect(notes[1]).toHaveTextContent('A partial run covers only the cases that ran before it stopped');
+    const table = within(comparison).getByRole('table');
+    expect(within(table).getAllByRole('columnheader')[2]).toHaveTextContent('Multi-agent (partial)');
+    expect(within(table).getAllByRole('columnheader')[1]).not.toHaveTextContent('partial');
+  });
+
+  it('never puts a simulated or subset multi-agent run into a comparison', () => {
+    const single = buildResults([ALPHA, CLEAN, GAMMA], { createdAt: '2026-12-02T10:00:00.000Z' });
+    const real = multiResults();
+    // Bypasses the schema on purpose: the index can never hold these.
+    const simulated = { ...real, simulated: true } as unknown as PublishedEvalResults;
+    const subset = { ...real, subset: true } as unknown as PublishedEvalResults;
+
+    for (const result of [simulated, subset]) {
+      const { container, unmount } = render(
+        <EvalResultsView index={{ v: 1, suite: single.suite, results: [result, single] }} />,
+      );
+      expect(screen.queryByTestId('eval-comparison')).toBeNull();
+      expect(screen.queryByTestId('eval-verification')).toBeNull();
+      const cards = screen.getAllByTestId('eval-result');
+      expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual(['Anthropic claude-opus-5-5 (single-agent)']);
+      expect(container).not.toHaveTextContent('multi-agent');
+      unmount();
+    }
+  });
+
+  it('mentions --mode multi-agent in the empty state, still with no numbers', () => {
+    const { container } = render(<EvalResultsView index={indexOf([])} />);
+    expect(container).toHaveTextContent('Add --mode multi-agent to benchmark the multi-agent reviewer');
+    expect(screen.queryByTestId('eval-comparison')).toBeNull();
+    // The only figure is the default budget ($10).
+    expect(container.textContent?.replace('(default $10)', '')).not.toMatch(/\d/);
   });
 });

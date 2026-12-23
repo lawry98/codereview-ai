@@ -5,7 +5,12 @@
  * Only real runs of the full suite reach the index (`PublishedEvalIndexSchema` refuses simulated and subset results);
  * this view checks again and drops any that slipped through, so a simulated run is never shown as a measurement. A
  * run the budget or an abort stopped early is labelled partial; a run scored on an older suite or matching rule is
- * flagged. Server component; SDK-free imports only.
+ * flagged.
+ *
+ * Results are grouped by provider + model (the index keeps one result per config id, so at most one per mode). When a
+ * model has both a single-agent and a multi-agent result, one side-by-side table compares them (with the verifier's
+ * before -> after precision and recall for the multi-agent run) above the two result cards; otherwise each result
+ * gets its card alone. Server component; SDK-free imports only.
  */
 import type { ReactNode } from 'react';
 import { AlertTriangle, Info } from 'lucide-react';
@@ -15,6 +20,7 @@ import { LINE_TOLERANCE, MATCHING_RULE_VERSION } from '@/core/evals/rules';
 import type {
   EvalCaseResult,
   EvalGroupRecall,
+  EvalVerificationTotals,
   PublishedEvalIndex,
   PublishedEvalResults,
 } from '@/core/evals/schema';
@@ -63,14 +69,38 @@ export interface EvalResultsViewProps {
 export default function EvalResultsView({ index }: EvalResultsViewProps) {
   const results = index.results.filter(isPublishable);
   if (results.length === 0) return <NoResults />;
+  const suiteDigest = index.suite.digest;
 
   return (
     <div className="space-y-6">
-      {results.map((result) => (
-        <ResultCard key={result.id} result={result} suiteDigest={index.suite.digest} />
-      ))}
+      {groupByModel(results).map((group) => {
+        const single = group.find((result) => result.config.mode === 'single-agent');
+        const multi = group.find((result) => result.config.mode === 'multi-agent');
+        if (!single || !multi) {
+          return group.map((result) => <ResultCard key={result.id} result={result} suiteDigest={suiteDigest} />);
+        }
+        return (
+          <div key={`${single.config.provider}/${single.config.model}`} className="space-y-4" data-testid="eval-model-group">
+            <ModeComparison single={single} multi={multi} />
+            <ResultCard result={single} suiteDigest={suiteDigest} />
+            <ResultCard result={multi} suiteDigest={suiteDigest} />
+          </div>
+        );
+      })}
     </div>
   );
+}
+
+/** Results grouped by provider + model, each group where its first (newest) result is in the index. */
+function groupByModel(results: PublishedEvalResults[]): PublishedEvalResults[][] {
+  const groups = new Map<string, PublishedEvalResults[]>();
+  for (const result of results) {
+    const key = `${result.config.provider}/${result.config.model}`;
+    const group = groups.get(key);
+    if (group) group.push(result);
+    else groups.set(key, [result]);
+  }
+  return [...groups.values()];
 }
 
 /**
@@ -97,6 +127,10 @@ function NoResults() {
           (default {budgetFormat.format(DEFAULT_EVAL_BUDGET_USD)}).
         </p>
         <p>
+          Add <Code>--mode multi-agent</Code> to benchmark the multi-agent reviewer (specialists, then a verifier); the
+          default is single-agent. When both modes of one model are published, they are compared side by side here.
+        </p>
+        <p>
           Mock runs are simulated and never shown here: <Code>npm run eval</Code> without <Code>--live</Code> runs the
           suite on the Mock provider, needs no key, and writes its output only to the gitignored{' '}
           <Code>evals/local/</Code>.
@@ -104,6 +138,131 @@ function NoResults() {
       </CardContent>
     </Card>
   );
+}
+
+const MODE_LABELS = { 'single-agent': 'Single-agent', 'multi-agent': 'Multi-agent' } as const;
+
+/**
+ * One model's single-agent and multi-agent results side by side. Both columns use the same metrics; the multi-agent
+ * column adds the verifier's effect (the merged set before the verifier -> the kept findings, over the same cases).
+ */
+function ModeComparison({ single, multi }: { single: PublishedEvalResults; multi: PublishedEvalResults }) {
+  const provider = PROVIDER_NAMES[single.config.provider] ?? single.config.provider;
+  const { model } = single.config;
+  const columns = [single, multi];
+  const verification = multi.totals.verification;
+  const suiteDiffers = single.suite.digest !== multi.suite.digest;
+  const ruleDiffers =
+    single.matching.version !== multi.matching.version ||
+    single.matching.lineTolerance !== multi.matching.lineTolerance;
+  const partial = columns.some((result) => !result.complete);
+
+  const rows: { label: string; values: [ReactNode, ReactNode] }[] = [
+    { label: 'Precision', values: [formatRate(single.totals.precision), formatRate(multi.totals.precision)] },
+    { label: 'Recall', values: [formatRate(single.totals.recall), formatRate(multi.totals.recall)] },
+    { label: 'F1', values: [formatRate(single.totals.f1), formatRate(multi.totals.f1)] },
+    {
+      label: 'Clean cases with false positives',
+      values: [cleanCases(single.totals.clean), cleanCases(multi.totals.clean)],
+    },
+    {
+      label: 'Cost per review',
+      values: [formatUsd(single.totals.costPerReviewUsd), formatUsd(multi.totals.costPerReviewUsd)],
+    },
+    { label: 'Latency p50 / p95', values: [formatLatency(single.totals), formatLatency(multi.totals)] },
+    {
+      label: 'Precision before → after the verifier',
+      values: [<NoVerifier key="single" />, beforeAfter(verification?.precisionBefore, multi.totals.precision)],
+    },
+    {
+      label: 'Recall before → after the verifier',
+      values: [<NoVerifier key="single" />, beforeAfter(verification?.recallBefore, multi.totals.recall)],
+    },
+  ];
+
+  return (
+    <Card
+      role="article"
+      data-testid="eval-comparison"
+      aria-label={`${provider} ${model}: single-agent and multi-agent`}
+      className="gap-5"
+    >
+      <CardHeader className="gap-3">
+        <CardTitle className="text-lg">
+          <h3>
+            {provider} <span className="font-mono">{model}</span>: single-agent and multi-agent
+          </h3>
+        </CardTitle>
+        <CardDescription>
+          The same model on the same benchmark, reviewed by one agent and by specialists followed by a verifier. Each
+          column is one published run; its card below has the details.
+        </CardDescription>
+        {suiteDiffers && (
+          <Note>These two runs reviewed different versions of the suite, so their numbers do not compare directly.</Note>
+        )}
+        {ruleDiffers && (
+          <Note>These two runs were scored under different matching rules, so their numbers do not compare directly.</Note>
+        )}
+        {partial && (
+          <Note>
+            A partial run covers only the cases that ran before it stopped, so its numbers do not compare directly with
+            the other column.
+          </Note>
+        )}
+      </CardHeader>
+      <CardContent>
+        <div className="overflow-x-auto rounded-lg border border-border">
+          <table className="w-full min-w-[32rem] text-left text-sm">
+            <caption className="sr-only">
+              Single-agent and multi-agent results for {provider} {model}
+            </caption>
+            <thead className="bg-muted/40 text-xs text-muted-foreground">
+              <tr>
+                <th scope="col" className="px-3 py-2 font-medium">Metric</th>
+                {columns.map((result) => (
+                  <th key={result.id} scope="col" className="px-3 py-2 text-right font-medium">
+                    {MODE_LABELS[result.config.mode]}
+                    {!result.complete && ' (partial)'}
+                    <span className="block font-normal">
+                      <time dateTime={result.createdAt}>{dateFormat.format(new Date(result.createdAt))}</time>
+                    </span>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.label} className="border-t border-border">
+                  <th scope="row" className="px-3 py-2 font-normal">{row.label}</th>
+                  {row.values.map((value, column) => (
+                    <td key={column} className="px-3 py-2 text-right tabular-nums">{value}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function NoVerifier() {
+  return <span className="text-muted-foreground">no verifier</span>;
+}
+
+/** `before → after`, both 3-dp rates (n/a when undefined); n/a when the result has no verification totals. */
+function beforeAfter(before: number | null | undefined, after: number | null): string {
+  if (before === undefined) return 'n/a';
+  return `${formatRate(before)} → ${formatRate(after)}`;
+}
+
+function cleanCases(clean: PublishedEvalResults['totals']['clean']): string {
+  return clean.cases === 0 ? 'no clean case ran' : `${clean.withFalsePositives} of ${clean.cases}`;
+}
+
+function formatLatency(totals: PublishedEvalResults['totals']): string {
+  return totals.latencyMs ? `${formatSeconds(totals.latencyMs.p50)} / ${formatSeconds(totals.latencyMs.p95)}` : 'n/a';
 }
 
 function ResultCard({ result, suiteDigest }: { result: PublishedEvalResults; suiteDigest: string }) {
@@ -115,7 +274,12 @@ function ResultCard({ result, suiteDigest }: { result: PublishedEvalResults; sui
     result.matching.version !== MATCHING_RULE_VERSION || result.matching.lineTolerance !== LINE_TOLERANCE;
 
   return (
-    <Card role="article" data-testid="eval-result" aria-label={`${provider} ${config.model}`} className="gap-5">
+    <Card
+      role="article"
+      data-testid="eval-result"
+      aria-label={`${provider} ${config.model} (${config.mode})`}
+      className="gap-5"
+    >
       <CardHeader className="gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline">{config.mode}</Badge>
@@ -169,10 +333,7 @@ function ResultCard({ result, suiteDigest }: { result: PublishedEvalResults; sui
             value={formatUsd(totals.costUsd)}
             caption={`budget ${budgetFormat.format(config.budgetUsd)}`}
           />
-          <Stat
-            label="Latency p50 / p95"
-            value={totals.latencyMs ? `${formatSeconds(totals.latencyMs.p50)} / ${formatSeconds(totals.latencyMs.p95)}` : 'n/a'}
-          />
+          <Stat label="Latency p50 / p95" value={formatLatency(totals)} />
           <Stat label="Errors" value={String(totals.errors)} caption={`of ${totals.casesRun} reviews run`} />
           <Stat
             label="Clean-case false positives"
@@ -186,6 +347,8 @@ function ResultCard({ result, suiteDigest }: { result: PublishedEvalResults; sui
           findings over {totals.casesRun} reviews. Metered at {usdFormat.format(result.price.inputPerMTok)} input /{' '}
           {usdFormat.format(result.price.outputPerMTok)} output per million tokens (prices as of {result.price.asOf}).
         </p>
+
+        {totals.verification && <VerificationLine verification={totals.verification} />}
 
         <div className="grid gap-6 md:grid-cols-2">
           <RecallTable
@@ -214,6 +377,18 @@ function ResultCard({ result, suiteDigest }: { result: PublishedEvalResults; sui
         </details>
       </CardContent>
     </Card>
+  );
+}
+
+/** What the merge step and the verifier changed in a multi-agent run, and its scores before the verifier. */
+function VerificationLine({ verification }: { verification: EvalVerificationTotals }) {
+  return (
+    <p className="text-sm text-muted-foreground" data-testid="eval-verification">
+      Verifier: the specialists reported {verification.reported} findings, {verification.merged} were merged as
+      duplicates and the verifier dropped {verification.dropped}. Before the verifier, over the same cases: precision{' '}
+      {formatRate(verification.precisionBefore)}, recall {formatRate(verification.recallBefore)}, F1{' '}
+      {formatRate(verification.f1Before)}.
+    </p>
   );
 }
 

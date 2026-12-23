@@ -159,8 +159,11 @@ describe('/evals page', () => {
     expect(results).toHaveTextContent('ANTHROPIC_API_KEY or OPENAI_API_KEY set');
     expect(results).toHaveTextContent('EVAL_BUDGET_USD caps spend (default $10)');
     expect(results).toHaveTextContent('Mock runs are simulated and never shown here');
-    expect(results.textContent).not.toMatch(/\d\.\d|Precision|Recall|F1|Cost per review/);
+    expect(results).toHaveTextContent('Add --mode multi-agent to benchmark the multi-agent reviewer');
+    expect(results.textContent).not.toMatch(/\d\.\d|Precision|Recall|F1|Cost per review|→/);
     expect(screen.queryByTestId('eval-result')).toBeNull();
+    expect(screen.queryByTestId('eval-comparison')).toBeNull();
+    expect(screen.queryByTestId('eval-verification')).toBeNull();
     // No percentage or rate anywhere on the page.
     expect(container.textContent).not.toMatch(/%/);
   });
@@ -228,6 +231,11 @@ describe('/evals page', () => {
       expect(cells).toHaveTextContent(row.source);
     }
     expect(within(prices).queryByText('*')).toBeNull();
+
+    const multiAgent = within(methodology).getByTestId('multi-agent-methodology');
+    expect(within(methodology).getByRole('heading', { level: 3, name: 'Multi-agent mode' })).toBeInTheDocument();
+    expect(within(multiAgent).getAllByRole('listitem')).toHaveLength(4);
+    expect(multiAgent).toHaveTextContent('Sandbox proofs are off in evals');
   });
 });
 

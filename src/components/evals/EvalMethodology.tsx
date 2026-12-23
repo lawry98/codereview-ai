@@ -1,13 +1,19 @@
 /**
  * The /evals methodology: how the benchmark scores a review, what the metrics mean, how cost, budget and latency are
- * measured. Every rule value is rendered from the constants the scorer, the cost formula and the budget guard use
- * (`evals/rules.ts`, `llm/pricing.ts`, `evals/budget.ts`), so this text cannot drift from the code. It shows no
- * results: prices and limits only.
+ * measured, and how the multi-agent mode reviews a case. Every rule value is rendered from the constants the scorer,
+ * the cost formula, the budget guard and the multi-agent pipeline use (`evals/rules.ts`, `llm/pricing.ts`,
+ * `evals/budget.ts`, `agent/specialists.ts`, `agent/merge.ts`, `agent/verify-protocol.ts`, `agent/types.ts`), so this
+ * text cannot drift from the code. It shows no results: prices and limits only, and no claim about which mode does
+ * better (that is for a published run to show).
  *
  * Server component; SDK-free imports only.
  */
 import type { ReactNode } from 'react';
 
+import { MERGE_LINE_TOLERANCE } from '@/core/agent/merge';
+import { SPECIALISTS, splitRunLimits } from '@/core/agent/specialists';
+import { DEFAULT_AGENT_LIMITS } from '@/core/agent/types';
+import { MAX_VERIFIER_EXCERPT_CHARS, VERIFIER_EXCERPT_CONTEXT_LINES } from '@/core/agent/verify-protocol';
 import { DEFAULT_EVAL_BUDGET_USD, EVAL_BUDGET_ENV_VAR } from '@/core/evals/budget';
 import { COMPATIBLE_CATEGORY_PAIRS, LINE_TOLERANCE, MATCHING_RULE_VERSION } from '@/core/evals/rules';
 import { PRICE_TABLE } from '@/core/llm/pricing';
@@ -36,6 +42,20 @@ const budgetFormat = new Intl.NumberFormat('en-US', {
 
 /** Price rows of the real providers; the Mock row is free and Mock runs are never published. */
 const PRICE_ROWS = PRICE_TABLE.filter((row) => row.provider !== 'mock');
+
+const countFormat = new Intl.NumberFormat('en-US');
+
+/** The run's limits as evals use them (the defaults; no sandbox stage), and each specialist's share. */
+const RUN_LIMITS = DEFAULT_AGENT_LIMITS;
+const SPLIT = splitRunLimits(RUN_LIMITS, SPECIALISTS.length, { sandbox: false });
+
+function seconds(ms: number): string {
+  return `${countFormat.format(Math.round(ms / 1000))} s`;
+}
+
+function lines(count: number): string {
+  return `${count} line${count === 1 ? '' : 's'}`;
+}
 
 export default function EvalMethodology() {
   return (
@@ -159,6 +179,65 @@ export default function EvalMethodology() {
           that finished; p50 and p95 are nearest-rank percentiles. Cases run one at a time through the same agent and
           limits the app uses, so the numbers describe the product as shipped.
         </p>
+      </Block>
+
+      <Block title="Multi-agent mode">
+        <div className="space-y-2" data-testid="multi-agent-methodology">
+          <p>
+            A run is single-agent (one agent loop reviews the pull request; the default) or multi-agent (
+            <code className="font-mono text-foreground">npm run eval -- --live --mode multi-agent</code>). The mode is
+            part of each published result, and when both modes of one model are published the Results section shows them
+            side by side. In multi-agent mode {SPECIALISTS.length} specialist reviewers run in parallel on the same pull
+            request, each with a fixed focus and the categories it may report:
+          </p>
+          <ul className="list-disc space-y-1 pl-5">
+            {SPECIALISTS.map((specialist) => (
+              <li key={specialist.id} data-testid={`specialist-${specialist.id}`}>
+                <strong className="text-foreground">{specialist.label}</strong>:{' '}
+                {specialist.categories.map((category) => CATEGORY_CONFIG[category].label).join(', ')}
+              </li>
+            ))}
+          </ul>
+          <p>
+            Tokens, wall time, file reads and findings are limited per run in both modes, not per specialist. With the
+            limits the evals use, a run may use {countFormat.format(RUN_LIMITS.maxTotalTokens)} tokens and{' '}
+            {seconds(RUN_LIMITS.maxWallTimeMs)} of wall time, make {countFormat.format(RUN_LIMITS.maxFileReads)} file
+            reads and report {RUN_LIMITS.maxFindings} findings in total.
+            Each specialist stops at {countFormat.format(SPLIT.specialist.maxTotalTokens)} tokens or after{' '}
+            {seconds(SPLIT.specialistWallMs)}; the verifier uses the tokens the specialists left and the rest of the wall
+            time. Steps ({RUN_LIMITS.maxSteps}) and tool calls ({RUN_LIMITS.maxToolCalls}) are counted per specialist.
+          </p>
+          <p>
+            When every specialist has finished, duplicates are merged: findings are taken by severity (most severe
+            first), then id, and a
+            finding is merged into an already kept one when it is on the same file, its lines overlap the kept
+            finding&apos;s lines widened by{' '}
+            <strong className="text-foreground" data-testid="merge-line-tolerance">
+              ±{lines(MERGE_LINE_TOLERANCE)}
+            </strong>{' '}
+            on both sides, and their categories are compatible (the pairs above).
+          </p>
+          <p>
+            A verifier then checks each remaining finding: one model call per finding, without tools, shown the finding,
+            the cited lines with up to {lines(VERIFIER_EXCERPT_CONTEXT_LINES)} of context on each side (at most{' '}
+            {countFormat.format(MAX_VERIFIER_EXCERPT_CHARS)} characters) and the file&apos;s diff near them. It keeps a
+            finding only when the code shown supports the issue at the cited lines, and drops it when the file or line is
+            wrong, the described defect is not there, the claim depends on code the excerpt does not show, or it is a
+            style nit reported as a defect. When the verifier gives no usable answer (its time or tokens are spent, its
+            output is invalid or the provider fails), the finding is kept and marked not verified.
+          </p>
+          <p>
+            A multi-agent run is scored on the findings the verifier kept, with the same matching rule and metrics. Its
+            result also records how many findings the specialists reported, how many were merged as duplicates and how
+            many the verifier dropped, and the precision, recall and F1 of the merged findings before the verifier, over
+            the same cases, so before and after compare directly. The verifier can remove false positives, and it can
+            also remove correct findings, which lowers recall; only a published run shows which happened.
+          </p>
+          <p>
+            Sandbox proofs are off in evals: no test is written or run, and proofs are not part of the score. Every
+            specialist and verifier call goes through the same budget guard and is metered at the same prices.
+          </p>
+        </div>
       </Block>
 
       <Block title="Nothing is made up">

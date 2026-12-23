@@ -10,6 +10,10 @@
  *   and rebuilds the published index; a `--case` subset goes to `evals/local/`.
  * - The results directory is chosen from the data by `writeEvalResults` (simulated or subset -> local), so no option
  *   here can put Mock output where it would be published.
+ * - `--mode single-agent|multi-agent` (default single-agent) picks the reviewer under test; multi-agent runs the
+ *   specialists in parallel, then the verifier, with no sandbox. The mode is in the config id, so in the file name and
+ *   in the published index. An invalid mode exits 1 before anything runs, without echoing the value. Every guard
+ *   above (budget, price, `--live`, fail closed) applies unchanged in both modes.
  *
  * Exit codes: 0 complete, 1 usage or configuration error (nothing run, or results not written), 2 stopped early
  * (budget or abort) with partial results written.
@@ -18,6 +22,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
+import { SPECIALISTS } from "../agent/specialists";
 import { getConfig, secretValues, type Env } from "../config";
 import { ConfigError, CoreError } from "../errors";
 import { createProvider as createConfiguredProvider, type CreateProviderOptions } from "../llm";
@@ -33,7 +38,7 @@ import {
   type WriteEvalResultsOptions,
 } from "./results-fs";
 import { runEvalSuite } from "./run";
-import { EVAL_COMMIT_PATTERN, type EvalCaseResult, type EvalResults } from "./schema";
+import { EVAL_COMMIT_PATTERN, EVAL_MODES, type EvalCaseResult, type EvalMode, type EvalResults } from "./schema";
 
 /** Exit codes of `npm run eval`. */
 export const EVAL_EXIT_CODES = Object.freeze({ complete: 0, usage: 1, stopped: 2 });
@@ -45,12 +50,29 @@ export const SIMULATED_NOTICE =
 /** Printed when `--live` resolves to the Mock provider. */
 export const LIVE_NEEDS_KEY_MESSAGE = "--live needs ANTHROPIC_API_KEY or OPENAI_API_KEY";
 
-export const EVAL_USAGE = `Usage: npm run eval [-- [--live] [--case <id>]...]
+/** The default `--mode` (DECISIONS P4-plan-01: evals default to single-agent). */
+export const DEFAULT_EVAL_MODE: EvalMode = "single-agent";
+
+/** Printed for an invalid or repeated `--mode`; never echoes the value given. */
+export const INVALID_MODE_MESSAGE = `--mode must be given at most once, as one of: ${EVAL_MODES.join(", ")}.`;
+
+/** One line describing how `mode` reviews a case (header and usage). */
+export function describeEvalMode(mode: EvalMode): string {
+  return mode === "multi-agent"
+    ? `${SPECIALISTS.length} specialists in parallel: ${SPECIALISTS.map((specialist) => specialist.label).join(", ")}; ` +
+        "merge; then a verifier per finding; sandbox off"
+    : "one agent loop";
+}
+
+export const EVAL_USAGE = `Usage: npm run eval [-- [--live] [--mode <mode>] [--case <id>]...]
 
 Runs the eval suite (demo/examples + evals/cases) through the review agent and scores its findings.
 
   --live         Use the configured AI provider (ANTHROPIC_API_KEY or OPENAI_API_KEY; AI_PROVIDER,
                  ANTHROPIC_MODEL and OPENAI_MODEL apply). Spends real tokens, capped by ${EVAL_BUDGET_ENV_VAR}.
+  --mode <mode>  single-agent (default; one agent loop) or multi-agent (${SPECIALISTS.length} specialists in parallel, merge,
+                 then a verifier per finding; sandbox off). The mode is part of the results file name and of the
+                 published config id.
   --case <id>    Run only this case (repeatable). A subset is written to evals/local/ and never published.
   --help         Show this help.
 
@@ -93,26 +115,37 @@ class UsageError extends Error {}
 
 interface ParsedArgs {
   live: boolean;
+  mode: EvalMode;
   caseIds: string[];
   help: boolean;
 }
 
+function isEvalMode(value: string): value is EvalMode {
+  return (EVAL_MODES as readonly string[]).includes(value);
+}
+
 function parseCommandArgs(argv: readonly string[]): ParsedArgs {
+  let values;
   try {
-    const { values } = parseArgs({
+    ({ values } = parseArgs({
       args: [...argv],
       options: {
         live: { type: "boolean", default: false },
+        mode: { type: "string", multiple: true },
         case: { type: "string", multiple: true },
         help: { type: "boolean", default: false },
       },
       strict: true,
       allowPositionals: false,
-    });
-    return { live: values.live, caseIds: [...new Set(values.case ?? [])], help: values.help };
+    }));
   } catch (error) {
     throw new UsageError(error instanceof Error ? error.message : String(error));
   }
+  // Fixed text: the value given is never echoed. A repeated --mode is refused rather than resolved silently.
+  const modes = values.mode ?? [DEFAULT_EVAL_MODE];
+  const mode = modes[0];
+  if (modes.length !== 1 || mode === undefined || !isEvalMode(mode)) throw new UsageError(INVALID_MODE_MESSAGE);
+  return { live: values.live, mode, caseIds: [...new Set(values.case ?? [])], help: values.help };
 }
 
 /** Repository root (this file lives in `src/core/evals/`). */
@@ -183,6 +216,7 @@ export function formatCaseLine(result: EvalCaseResult): string {
 
 function headerLines(
   provider: LLMProvider,
+  mode: EvalMode,
   price: ModelPrice,
   budgetUsd: number,
   selected: readonly EvalCase[],
@@ -197,6 +231,7 @@ function headerLines(
   lines.push(
     `Eval run ${provider.simulated ? "SIMULATED" : "LIVE"}: ${provider.id}/${provider.model}` +
       (provider.simulated ? "" : " (real tokens are spent)"),
+    `  mode: ${mode} (${describeEvalMode(mode)})`,
     `  cases: ${scope}`,
     `  budget: ${usd(budgetUsd, 2)} (${EVAL_BUDGET_ENV_VAR})`,
     `  price: ${priceLine(price)}`,
@@ -210,7 +245,8 @@ function summaryLines(results: EvalResults): string[] {
   const { totals } = results;
   const lines = [
     "",
-    `Summary (${results.simulated ? "SIMULATED" : "LIVE"}, ${results.config.provider}/${results.config.model})`,
+    `Summary (${results.simulated ? "SIMULATED" : "LIVE"}, ${results.config.provider}/${results.config.model}, ` +
+      `${results.config.mode})`,
     `  precision ${rate(totals.precision)}  recall ${rate(totals.recall)}  F1 ${rate(totals.f1)}  ` +
       `(tp ${totals.tp}, fp ${totals.fp}, fn ${totals.fn}, neutral ${totals.neutral})`,
     `  clean cases: ${totals.clean.cases} run, ${totals.clean.withFalsePositives} with false positives ` +
@@ -220,6 +256,15 @@ function summaryLines(results: EvalResults): string[] {
       `latency p50 ${ms(totals.latencyMs?.p50 ?? null)}, p95 ${ms(totals.latencyMs?.p95 ?? null)}`,
     `  total spend: ${usd(totals.costUsd, 6)} of ${usd(results.config.budgetUsd, 2)} budget`,
   ];
+  const { verification } = totals;
+  if (verification) {
+    lines.push(
+      `  verifier: ${plural(verification.reported, "finding")} reported, ${verification.merged} merged as ` +
+        `duplicates, ${verification.dropped} dropped by the verifier; before the verifier: precision ` +
+        `${rate(verification.precisionBefore)}  recall ${rate(verification.recallBefore)}  F1 ` +
+        `${rate(verification.f1Before)}`,
+    );
+  }
   if (results.stoppedReason !== null) {
     lines.push(
       `  stopped early (${results.stoppedReason}): ${plural(totals.casesSkipped, "case")} skipped; ` +
@@ -295,7 +340,7 @@ export async function runEvalCommand(options: RunEvalCommandOptions): Promise<nu
 
   const subset = args.caseIds.length > 0;
   const suite = summarizeSuite(cases);
-  for (const line of headerLines(provider, price, budgetUsd, selected, suite.caseCount, subset)) out(line);
+  for (const line of headerLines(provider, args.mode, price, budgetUsd, selected, suite.caseCount, subset)) out(line);
 
   let results: EvalResults;
   try {
@@ -306,6 +351,7 @@ export async function runEvalCommand(options: RunEvalCommandOptions): Promise<nu
       price,
       budgetUsd,
       subset,
+      mode: args.mode,
       signal,
       commit: await resolveCommit(options.gitCommit),
       onCase: (result) => out(formatCaseLine(result)),
