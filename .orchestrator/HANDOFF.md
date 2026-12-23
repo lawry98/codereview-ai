@@ -1,24 +1,22 @@
 # HANDOFF (orchestrator resume note)
-- Current phase: 4 (Multi-agent and verification). 20 tasks P4-T01..T20 (plan dbe7a8b).
-- Phase 4 starting sha: ea4d7f8
-- Last pushed sha: ea4d7f8 (Phases 0-3 complete, gates green, 1865 tests)
-- Done: Phases 0-3; P4-T01..T20 + P4-FIX-01 (last T20 7dfead6; shas in STATE)
-- P4 batches (max 3): B1 {T01,T04,T07} → B2 {T02,T03,T08} → B3 {T05,T09,T11} → B4 {T14,T06,T10} → B5 {T15,T12,T16} → B6 {T13,T18,T17} → T19 → T20 → GATE
-- P4 defaults: API/evals single-agent (mode: multi-agent opt-in); demo recordings re-recorded multi-agent Mock (T18); Mock test-writer declines (no fake sandbox output); SANDBOX_PROVIDER off here
-- In flight: P4 PHASE GATE round 1
+- Current phase: 5 (Distribution). 15 tasks P5-T01..T15 (plan bff4cb8).
+- Phase 5 starting sha: 4509819
+- Last pushed sha: 4509819 (Phases 0-4 complete, gates green, 2763 tests)
+- Done: Phases 0, 1, 2, 3, 4 (per-task commits in STATE.md)
+- P5 batches: B1 {T01,T02,T03} → B2 {T04,T05,T06} → B3 {T07,T10,T13} → B4 {T08,T11,T12} → B5 {T09,T14} → T15 → GATE
+- P5 decisions: local path never a ReviewTarget (reviewSource + createLocalSource outside barrel); one RunReport shape for CLI/MCP/App; webhook single-agent, no sandbox; /api/mcp Bearer MCP_AUTH_TOKEN or open+credits; CLI exits 0/1 fail-on/2 usage/3 run error; new deps only @modelcontextprotocol/sdk (T10), tsup (T14 dev); build = next build && build:bins
+- In flight: P5 batch 1 {T01,T02,T03}
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
-- Open risks: no AI key → recordings mock "simulated", eval results pending (P3-F01); no VERCEL_TOKEN (P0-F01); docker daemon down (P4: test Docker adapter with mocks + FOLLOWUP); GitHub proxy only lawry98/codereview-ai; live GitHub from node needs NODE_USE_ENV_PROXY=1
-- Core: reviewTarget/parseReviewTargetInput ({url}|{demo}); createExampleSource/createDemoSource (slug never in model prompt; label = PR title); runs/ recording+share+replay; credits.ts; byok.ts; evals/ (rules, pricing, schema, match, cases, budget, run, results-fs, published, cli)
-- Events: src/core/events.ts single typed stream; PLAN lists "verdict" and "sandbox result" event types for P4
-- Store + fallback cookie secret live on globalThis (Next bundles route handlers/pages separately)
-- Eval bias guard (run.test.ts) loops all 40 cases; any new model-facing prompt (specialists/verifier) must keep slugs/answer keys out
-- Eval harness: runEvalSuite wraps provider once with createBudgetedProvider; P4 multi-agent must route ALL model calls through the passed provider so budget + metering still hold
+- Open risks: no AI key → recordings Mock "simulated", eval results pending (P3-F01, P4-F03); no VERCEL_TOKEN (P0-F01); docker daemon down → sandbox off (P4-F01/F02); GitHub proxy only lawry98/codereview-ai; live GitHub from node needs NODE_USE_ENV_PROXY=1
+- Core entry: reviewTarget(input, {mode?, sandbox?, ...}) single|multi-agent; parseReviewTargetInput ({url}|{demo}); runs/ recording+share(getRun)+replay+sanitize (cut-prefix redaction); credits.ts; byok.ts; evals/; sandbox/ (detect/resolveSandbox, docker, vercel, prove)
+- Barrel src/core/index.ts is server-only (contains Node-only sandbox adapters); no client component may import @/core at runtime
+- Store + fallback cookie secret on globalThis (Next bundles route handlers/pages separately)
+- Eval bias guard loops all 40 cases (single + multi-agent); new prompts must keep slugs/answer keys out
 - Any case edit changes suite digest → rerun `npm run eval:index` (drift test)
-- demo/ and evals/ excluded from tsc + eslint
-- Servers: free port; kill next-server child by PID too. vitest.setup blocks unstubbed fetch. Stale .next/types can break typecheck after route changes → rebuild
-- Parallel tasks: each uses own scratch subdirectory; avoid file overlap
-- Do not run `npx prettier` (repo has no Prettier; rewraps to 80 cols)
+- demo/ and evals/ excluded from tsc + eslint; do not run `npx prettier` (repo has none)
+- Servers: free port; kill next-server child by PID. vitest.setup blocks unstubbed fetch and forces SANDBOX_PROVIDER=off. Stale .next/types can break typecheck → rebuild. Worktrees can't build (Turbopack rejects symlinked node_modules)
+- Parallel tasks: own scratch subdirectory; no file overlap
 - GATE: npm run lint && npm run typecheck && npm test && npm run build
-- P4 watch: callers wrapping a source with no budget disable maxFileReads (cachedSource first wrapper wins); PR code runs only in sandbox, no secrets in its env; sandbox off cleanly when neither Docker nor Vercel Sandbox available
+- P5 notes: one engine in src/core (webhook, MCP, CLI all call reviewTarget; no duplicated review logic); only the GitHub App writes to GitHub (posting its review); webhook verifies signatures, responds fast, uses after(); registering/installing app, publishing npm/MCP registries/Marketplace = FOLLOWUPs; one package, bins via tsup; MCP stdio + Streamable HTTP /api/mcp; CLI `codereview <pr-url|repo-url|path>` --provider --json --fail-on; everything works with zero secrets (Mock)
 - next start warns with output: standalone; final verifier may need node .next/standalone/server.js

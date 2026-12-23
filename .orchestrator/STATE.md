@@ -1,7 +1,7 @@
 live_provider: no
 live_spend_usd: 0
 deployed_url: none
-current_phase: 4
+current_phase: 5
 env: GITHUB_TOKEN yes; VERCEL_TOKEN no; UPSTASH no; docker CLI yes, daemon not running; ffmpeg 6.1.1 yes
 
 # Tasks
@@ -110,4 +110,9 @@ P4-T19 | done | 1 | c7e3f3e | home switch + gallery badge
 P4-FIX-01 | done | 1 | da65fa8 | cut-prefix redaction + recap after redaction
 P4-BV7 | done | 1 | 93abf28 | barrel consts; model field recap leftover (P4-BV7-03)
 P4-T20 | done | 1 | 7dfead6 | docs + P4-F01..F05
-P4-gate | in-progress | 0 | - | round 1
+P4-gate | done | 1 | 4509819 | pushed; vitest.setup forces SANDBOX_PROVIDER=off
+P5-plan | done | 1 | bff4cb8 | 15 tasks, 4 waves, 20 decisions
+P5-T01 | implemented | 1 | - | awaiting BV1; T08 must export githubAppStatus + new types
+P5-T02 | implemented | 1 | - | awaiting BV1; RunReport.runId exists → MCP/CLI share id key must differ (e.g. shareId)
+P5-T03 | implemented | 1 | - | awaiting BV1; T13: use (await source.info()).label
+P5-BV1 | in-progress | 0 | - | verify T01+T02+T03
