@@ -144,4 +144,5 @@ P6-T03 | done | 1 | 8657154 | VIDEO_SCRIPT 284 words 1:59
 P6-T04 | done | 1 | a6a6d33 | README front page + WEB_APP.md; Mermaid renders (v10/v13); DEPLOYMENT sandbox fact fixed
 P6-BV2 | done | 1 | 55d03ab | Mermaid render-checked
 P6-T05 | done | 1 | dc1431c | repo-docs guard test (22 tests) + P6-F01/F02
-P6-gate | in-progress | 0 | - | round 1
+P6-gate | done | 1 | 0b8b703 | pushed; console.error spy restore fix
+FINAL | in-progress | 0 | - | final verifier

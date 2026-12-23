@@ -1,9 +1,9 @@
 # HANDOFF (orchestrator resume note)
 - Current phase: 6 (Show it off). 5 tasks P6-T01..T05 (plan ba2c6d5): B1 {T01 recorder, T02 writeup+bullets} → B2 {T03 video script, T04 README} → T05 guard test + FOLLOWUPS → GATE
 - Phase 6 starting sha: c81eebb
-- Last pushed sha: ab50d18 (Phases 0-5 + next 16.4.5 + lockfile audit fix; prod audit clean)
-- Done: Phases 0-5; P6-T01..T05 + FIX-01 (last T05 dc1431c; shas in STATE)
-- In flight: P6 PHASE GATE round 1; then FINAL VERIFIER
+- Last pushed sha: 0b8b703 (Phases 0-6 complete, gates green, 3266 tests)
+- Done: Phases 0-6 (P6-gate 0b8b703); note stray /server.pid outside repo (deletion was blocked; tell user)
+- In flight: FINAL VERIFIER (REPORT.md, commit, push)
 - Live spend: $0 (live_provider: no) → no real eval numbers anywhere: README eval table "pending", resume bullets use placeholders, writeup "results pending"
 - Open risks: no AI key (P3-F01, P4-F03); no VERCEL_TOKEN → deployed_url none (P0-F01); docker daemon down; GitHub App not registered (P5-F01)
 - Phase 6 notes: GIF from Playwright replaying a bundled recording (/r/demo-<slug>?speed=2), ffmpeg → docs/demo.gif < 8 MB (ffmpeg 6.1.1 present; Playwright + Chromium preinstalled, do not `playwright install`); silent screen footage committed only if small (or gitignored + FOLLOWUP); VIDEO_SCRIPT 2-min script + shot list; WRITEUP 800-1200 words (problem, architecture, eval method, results=pending, lessons); RESUME_BULLETS 3-5 with placeholders for metrics; README: GIF, what it does, Mermaid architecture, eval table pending, quick starts (web, CLI, MCP, GitHub App); everything labels simulated recordings as simulated
