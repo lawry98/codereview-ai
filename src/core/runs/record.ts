@@ -7,7 +7,7 @@
  * Server-only (runs the agent and reads the bundled demo catalog). No filesystem access: callers write the result.
  */
 import { reviewTarget } from "../agent/review-target";
-import type { AgentLimits } from "../agent/types";
+import type { AgentLimits, ReviewMode } from "../agent/types";
 import { type CoreConfig, getConfig, secretValues } from "../config";
 import { CoreError, InputError } from "../errors";
 import type { RunEvent } from "../events";
@@ -28,14 +28,21 @@ export interface RecordRunOptions {
   fetch?: typeof fetch;
   /** Overrides of the agent limits (never above the hard caps), e.g. a token cap from a spend guard. */
   limits?: Partial<AgentLimits> | null;
+  /**
+   * Review mode passed to `reviewTarget` (`undefined`/`null` -> its default, `single-agent`). No sandbox is ever
+   * passed: a multi-agent recording runs specialists, merge and verifier only and ends with `done.sandbox: "off"`, so
+   * it holds no proof and no `sandbox_result` (P4-plan-10).
+   */
+  mode?: ReviewMode | null;
 }
 
 /**
- * Runs `reviewTarget(input)` with `provider`, capturing every event, and returns the sanitized recording (`expiresAt:
- * null`; `target` and `label` from the run's outcome; `provider`, `model` and `simulated` equal the `done` event's).
+ * Runs `reviewTarget(input)` with `provider` in `options.mode` (no sandbox), capturing every event, and returns the
+ * sanitized recording (`expiresAt: null`; `target` and `label` from the run's outcome; `provider`, `model` and
+ * `simulated` equal the `done` event's).
  *
- * Throws `InputError` for an invalid `id` (before anything runs) or input, and rethrows the run's error when it ends
- * in an `error` event: a failed run is never recorded.
+ * Throws `InputError` for an invalid `id` (before anything runs), input or mode, and rethrows the run's error when it
+ * ends in an `error` event: a failed run is never recorded.
  */
 export async function recordRun(input: unknown, options: RecordRunOptions): Promise<RunRecording> {
   const { provider, id } = options;
@@ -52,6 +59,7 @@ export async function recordRun(input: unknown, options: RecordRunOptions): Prom
     config,
     fetch: options.fetch,
     limits: options.limits,
+    mode: options.mode,
   });
 
   // reviewTarget throws after an `error` event; this guards the contract rather than trusting it.

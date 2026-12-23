@@ -42,6 +42,7 @@ const SQL: DemoExampleSummary = {
   ],
   recordingId: 'demo-ts-sql-injection',
   recordingSimulated: true,
+  recordingMode: 'multi-agent',
 };
 
 const GO: DemoExampleSummary = {
@@ -65,6 +66,7 @@ const GO: DemoExampleSummary = {
   ],
   recordingId: null,
   recordingSimulated: null,
+  recordingMode: null,
 };
 
 const RECORDED_LIVE: DemoExampleSummary = {
@@ -73,6 +75,7 @@ const RECORDED_LIVE: DemoExampleSummary = {
   title: 'Bearer-token auth middleware',
   recordingId: 'demo-js-jwt-decode',
   recordingSimulated: false,
+  recordingMode: 'single-agent',
 };
 
 function renderGallery(overrides: Partial<DemoExamplesProps> = {}) {

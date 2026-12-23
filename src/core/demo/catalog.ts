@@ -5,6 +5,7 @@
  * Server-only (the JSON holds full examples and answer keys): reach it through the barrel. Client code gets
  * `DemoExampleSummary` objects from the API, which carry no file contents, diffs or evidence.
  */
+import type { ReviewMode } from "../events";
 import { FINDING_CATEGORIES } from "../review/schema";
 import type { RunRecording } from "../runs/recording";
 import catalogJson from "./catalog.generated.json";
@@ -30,6 +31,15 @@ export function getDemoCatalog(): DemoCatalog {
   return cached;
 }
 
+/**
+ * The review mode a recording shows: its `done.mode`, else `single-agent` (runs from before review modes carry none,
+ * and a recording that ends in an `error` has no `done`).
+ */
+function recordingMode(recording: RunRecording): ReviewMode {
+  const last = recording.events[recording.events.length - 1];
+  return (last?.type === "done" ? last.mode : undefined) ?? "single-agent";
+}
+
 function summarise(example: DemoExample, recordings: readonly RunRecording[]): DemoExampleSummary {
   const { bugs } = example.answerKey;
   const present = new Set(bugs.map((bug) => bug.category));
@@ -53,13 +63,18 @@ function summarise(example: DemoExample, recordings: readonly RunRecording[]): D
     })),
     recordingId: recording?.id ?? null,
     recordingSimulated: recording?.simulated ?? null,
+    recordingMode: recording === null ? null : recordingMode(recording),
   };
+}
+
+/** Gallery entries for every example of `catalog`, in catalog order (pure; `listDemoExamples` uses the bundled one). */
+export function summariseDemoCatalog(catalog: DemoCatalog): DemoExampleSummary[] {
+  return catalog.examples.map((example) => summarise(example, catalog.recordings));
 }
 
 /** Gallery entries for every example, sorted by slug: no file contents, diffs or evidence. */
 export function listDemoExamples(): DemoExampleSummary[] {
-  const { examples, recordings } = getDemoCatalog();
-  return examples.map((example) => summarise(example, recordings));
+  return summariseDemoCatalog(getDemoCatalog());
 }
 
 /** The full example (head tree, changed files, diff, answer key) as a fresh copy, or null for an unknown slug. */

@@ -113,6 +113,7 @@ const EXAMPLE: DemoExampleSummary = {
   ],
   recordingId: 'demo-ts-sql-injection',
   recordingSimulated: true,
+  recordingMode: 'multi-agent',
 };
 
 const UNRECORDED_EXAMPLE: DemoExampleSummary = {
@@ -125,6 +126,7 @@ const UNRECORDED_EXAMPLE: DemoExampleSummary = {
   bugCount: 0,
   recordingId: null,
   recordingSimulated: null,
+  recordingMode: null,
 };
 
 const RECORDING: RunRecording = RunRecordingSchema.parse({

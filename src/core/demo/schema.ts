@@ -11,6 +11,7 @@
  */
 import { z } from "zod";
 
+import { REVIEW_MODES } from "../events";
 import { FINDING_CATEGORIES, LANGUAGE_IDS, SEVERITIES } from "../review/schema";
 import { RunRecordingSchema } from "../runs/recording";
 import { MAX_SOURCE_PATH_LENGTH } from "../source/paths";
@@ -179,6 +180,11 @@ export const DemoExampleSummarySchema = z.strictObject({
   recordingId: z.string().nullable(),
   /** Whether that recording is a simulated (Mock) run; null without a recording. */
   recordingSimulated: z.boolean().nullable(),
+  /**
+   * Review mode of that recording: its `done.mode`, or `single-agent` when the run predates modes (no `done.mode`);
+   * null without a recording. The bundled recordings are multi-agent Mock runs (P4-plan-01).
+   */
+  recordingMode: z.enum(REVIEW_MODES).nullable(),
 });
 
 /** Problems with a catalog's cross references: duplicate slugs, recordings without an example. */

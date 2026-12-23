@@ -1,10 +1,14 @@
 /**
- * Records the bundled demo runs (`npm run record [-- --slug <slug>]... [--live] [--max-tokens <n>]`).
+ * Records the bundled demo runs (`npm run record [-- --slug <slug>]... [--mode <mode>] [--live] [--max-tokens <n>]`).
  *
  * For each demo example (all of them, or each `--slug`), runs the real review agent on the example through
- * `recordRun({ demo: slug })`, writes `demo/recordings/<slug>.json` (id and run id `demo-<slug>`), then regenerates
- * `src/core/demo/catalog.generated.json` (and each `pr.diff`) with the same builder as `npm run demo:catalog`.
+ * `recordRun({ demo: slug }, { mode })`, writes `demo/recordings/<slug>.json` (id and run id `demo-<slug>`), then
+ * regenerates `src/core/demo/catalog.generated.json` (and each `pr.diff`) with the same builder as
+ * `npm run demo:catalog`.
  *
+ * - `--mode multi-agent` (default, P4-plan-01): four specialists in parallel, merge, then the verifier. No sandbox is
+ *   ever used, so every recording ends with `done.sandbox: "off"` and holds no proof (P4-plan-10). `--mode
+ *   single-agent`: the one-loop review (the `/api/review` default).
  * - Default: the Mock provider. No key, no network, no cost; every recording is `simulated: true` and every surface
  *   labels it "Simulated". Mock runs are deterministic, so a file whose run is unchanged apart from timestamps is
  *   kept as it is (no diff churn).
@@ -38,7 +42,7 @@ import {
   writeDemoArtifacts,
 } from "../src/core/demo/fs";
 import { demoRecordingId } from "../src/core/demo/schema";
-import type { RunEvent } from "../src/core/events";
+import { REVIEW_MODES, type ReviewMode, type RunEvent } from "../src/core/events";
 import { createProvider } from "../src/core/llm";
 import type { TokenUsage } from "../src/core/llm/types";
 import { isSameRecordedRun, recordRun } from "../src/core/runs/record";
@@ -52,9 +56,13 @@ import {
 /** Default spend guard for `--live`: total tokens across all runs of one invocation. */
 const DEFAULT_LIVE_MAX_TOKENS = 600_000;
 
-const USAGE = `Usage: npm run record [-- --slug <slug>]... [--live] [--max-tokens <n>]
+/** Mode of the bundled recordings (P4-plan-01: the replays are the zero-key showcase of the multi-agent review). */
+const DEFAULT_RECORD_MODE: ReviewMode = "multi-agent";
+
+const USAGE = `Usage: npm run record [-- --slug <slug>]... [--mode <mode>] [--live] [--max-tokens <n>]
 
   --slug <slug>     Record only this example (repeatable). Default: every example.
+  --mode <mode>     ${REVIEW_MODES.join(" or ")} (default ${DEFAULT_RECORD_MODE}). Never uses a sandbox.
   --live            Use the configured AI provider (needs ANTHROPIC_API_KEY or OPENAI_API_KEY). Spends real tokens.
   --max-tokens <n>  Spend guard for --live: total tokens across all runs (default ${DEFAULT_LIVE_MAX_TOKENS}).
   --help            Show this help.`;
@@ -63,6 +71,7 @@ class UsageError extends Error {}
 
 interface Options {
   slugs: string[];
+  mode: ReviewMode;
   live: boolean;
   maxTokens: number;
 }
@@ -74,6 +83,7 @@ function parseOptions(argv: string[]): Options | null {
       args: argv,
       options: {
         slug: { type: "string", multiple: true },
+        mode: { type: "string", default: DEFAULT_RECORD_MODE },
         live: { type: "boolean", default: false },
         "max-tokens": { type: "string" },
         help: { type: "boolean", default: false },
@@ -94,11 +104,14 @@ function parseOptions(argv: string[]): Options | null {
     }
   }
 
+  const mode = REVIEW_MODES.find((candidate) => candidate === values.mode);
+  if (mode === undefined) throw new UsageError(`--mode must be ${REVIEW_MODES.join(" or ")}.`);
+
   const slugs = [...new Set(values.slug ?? [])];
   for (const slug of slugs) {
     if (!isDemoSlug(slug)) throw new UsageError(`Unknown demo example "${slug}" (see demo/examples/).`);
   }
-  return { slugs, live: values.live, maxTokens };
+  return { slugs, mode, live: values.live, maxTokens };
 }
 
 /** Input + output + cache tokens: what `AgentLimits.maxTotalTokens` counts. */
@@ -160,9 +173,11 @@ async function main(): Promise<number> {
   const guarded = !provider.simulated;
   console.log(
     guarded
-      ? `Recording ${slugs.length} example(s) LIVE with ${provider.id}/${provider.model}: real tokens are spent ` +
+      ? `Recording ${slugs.length} example(s) LIVE (${options.mode}, no sandbox) with ` +
+          `${provider.id}/${provider.model}: real tokens are spent ` +
           `(spend guard: ${options.maxTokens} tokens in total, --max-tokens).`
-      : `Recording ${slugs.length} example(s) with the Mock provider (simulated, no key, no cost).`,
+      : `Recording ${slugs.length} example(s) (${options.mode}, no sandbox) with the Mock provider ` +
+          `(simulated, no key, no cost).`,
   );
 
   await mkdir(DEFAULT_DEMO_RECORDINGS_ROOT, { recursive: true });
@@ -179,7 +194,10 @@ async function main(): Promise<number> {
     const limits = guarded ? { maxTotalTokens: Math.min(DEFAULT_AGENT_LIMITS.maxTotalTokens, remaining) } : null;
 
     try {
-      const recording = await recordRun({ demo: slug }, { provider, id: demoRecordingId(slug), config, limits });
+      const recording = await recordRun(
+        { demo: slug },
+        { provider, id: demoRecordingId(slug), config, limits, mode: options.mode },
+      );
       const done = doneEvent(recording);
       const tokens = totalTokens(done.usage);
       if (guarded) spent += tokens;
@@ -187,6 +205,9 @@ async function main(): Promise<number> {
       if (recording.simulated !== provider.simulated) {
         throw new Error(`simulated is ${recording.simulated}, but the provider's is ${provider.simulated}.`);
       }
+      const recordedMode = done.mode ?? "single-agent";
+      if (recordedMode !== options.mode) throw new Error(`the run is ${recordedMode}, not ${options.mode}.`);
+      if ((done.sandbox ?? "off") !== "off") throw new Error(`the run used a sandbox (${done.sandbox}).`);
       const bytes = recordingByteLength(recording);
       if (bytes > MAX_RECORDING_BYTES) {
         throw new Error(`the recording is ${bytes} bytes: at most ${MAX_RECORDING_BYTES} are allowed.`);
@@ -208,7 +229,8 @@ async function main(): Promise<number> {
       console.log(
         `  ${slug}: ${done.steps ?? "?"} step(s), ${done.findingCount} finding(s), ${tokens} tokens ` +
           `(in ${done.usage.inputTokens} / out ${done.usage.outputTokens}${estimate}), ` +
-          `stop: ${done.stopReason ?? "?"}, simulated: ${recording.simulated} -> demo/recordings/${slug}.json ` +
+          `stop: ${done.stopReason ?? "?"}, mode: ${recordedMode}, simulated: ${recording.simulated} ` +
+          `-> demo/recordings/${slug}.json ` +
           `(${unchanged ? "unchanged" : "written"})`,
       );
     } catch (error) {

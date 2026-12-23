@@ -11,6 +11,7 @@ const SUMMARY_KEYS = [
   'categories',
   'languages',
   'recordingId',
+  'recordingMode',
   'recordingSimulated',
   'slug',
   'summary',

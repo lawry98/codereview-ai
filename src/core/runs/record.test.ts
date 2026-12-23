@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 
+import { SPECIALIST_IDS } from "../agent/specialists";
+import type { ReviewMode } from "../agent/types";
+import { FINDING_VERDICT_FORMAT } from "../agent/verify-protocol";
 import { getConfig, MIN_DEMO_SIGNING_SECRET_LENGTH } from "../config";
 import { InputError, ProviderError } from "../errors";
 import type { RunEvent } from "../events";
 import { createMockProvider, MOCK_MODEL } from "../llm/mock";
 import { MOCK_SUMMARY_PREFIX } from "../llm/mock-agent";
-import type { ChatResponse, LLMProvider } from "../llm/types";
+import type { ChatRequest, ChatResponse, LLMProvider } from "../llm/types";
 import { reviewTarget } from "../agent/review-target";
+import { SANDBOX_PLAN_FORMAT } from "../sandbox/protocol";
 import { isSameRecordedRun, recordRun } from "./record";
 import { createRunRecorder, MAX_RECORDING_BYTES, parseRecording, recordingByteLength } from "./recording";
 import { REDACTED } from "./sanitize";
@@ -43,6 +47,28 @@ function leakingProvider(secret: string): LLMProvider {
 function lastEvent(events: readonly RunEvent[]): RunEvent | undefined {
   return events[events.length - 1];
 }
+
+/** The default Mock, also keeping every request it is sent (`chat` and `stream`). */
+function countingProvider(): LLMProvider & { requests: ChatRequest[] } {
+  const mock = createMockProvider();
+  const requests: ChatRequest[] = [];
+  return {
+    id: mock.id,
+    model: mock.model,
+    simulated: mock.simulated,
+    requests,
+    chat: (req, opts) => {
+      requests.push(req);
+      return mock.chat(req, opts);
+    },
+    stream: (req, opts) => {
+      requests.push(req);
+      return mock.stream(req, opts);
+    },
+  };
+}
+
+const MULTI_AGENT_SUMMARY_PREFIX = "Simulated multi-agent review:";
 
 describe("recordRun", () => {
   it("records a demo run with the Mock as a valid, simulated, sanitized recording", async () => {
@@ -136,6 +162,91 @@ describe("recordRun", () => {
     await expect(
       recordRun({ demo: "nope" }, { provider: createMockProvider(), id: ID, config }),
     ).rejects.toBeInstanceOf(InputError);
+  });
+
+  it("records a multi-agent Mock run with no sandbox when mode is multi-agent", async () => {
+    const provider = countingProvider();
+    const recording = await recordRun({ demo: SLUG }, { provider, id: ID, config, mode: "multi-agent" });
+
+    expect(parseRecording(recording)).toEqual(recording);
+    expect(recording).toMatchObject({ id: ID, provider: "mock", model: MOCK_MODEL, simulated: true });
+    expect(recording.events.every((event) => event.runId === ID)).toBe(true);
+    const done = lastEvent(recording.events);
+    expect(done?.type).toBe("done");
+    if (done?.type !== "done") return;
+    expect(done).toMatchObject({ mode: "multi-agent", sandbox: "off", simulated: true });
+    expect(done.summary.startsWith(MULTI_AGENT_SUMMARY_PREFIX)).toBe(true);
+
+    // Every specialist ran in its own lane, the verifier judged each merged finding, and nothing ran in a sandbox.
+    const agents = new Set(recording.events.flatMap((event) => (event.type === "step_started" ? [event.agent] : [])));
+    for (const id of SPECIALIST_IDS) expect(agents.has(id), id).toBe(true);
+    const findings = recording.events.flatMap((event) => (event.type === "finding" ? [event.finding] : []));
+    const verdicts = recording.events.flatMap((event) => (event.type === "verdict" ? [event] : []));
+    expect(findings.length).toBeGreaterThan(0);
+    expect(verdicts.map((verdict) => verdict.findingId).sort()).toEqual(findings.map((finding) => finding.id).sort());
+    const dropped = verdicts.filter((verdict) => verdict.decision === "dropped").length;
+    expect(done.findingCount).toBe(findings.length - dropped);
+    expect(recording.events.some((event) => event.type === "sandbox_result")).toBe(false);
+    expect(provider.requests.some((req) => req.responseFormat?.name === FINDING_VERDICT_FORMAT)).toBe(true);
+    expect(provider.requests.some((req) => req.responseFormat?.name === SANDBOX_PLAN_FORMAT)).toBe(false);
+    expect(recordingByteLength(recording)).toBeLessThan(MAX_RECORDING_BYTES);
+  });
+
+  it("passes the mode through: the stream is the one reviewTarget emits in that mode", async () => {
+    // Wall-clock fields aside (`ts`, `done.durationMs`), the recorded events are exactly the run's.
+    const stable = (events: readonly RunEvent[]): string =>
+      JSON.stringify(
+        events.map((event) => ({ ...event, ts: null, ...(event.type === "done" ? { durationMs: 0 } : {}) })),
+      );
+
+    for (const mode of ["multi-agent", "single-agent"] as const) {
+      const direct = createRunRecorder();
+      await reviewTarget(
+        { demo: SLUG },
+        { provider: createMockProvider(), emit: direct.sink, runId: ID, config, mode },
+      );
+      const recording = await recordRun({ demo: SLUG }, { provider: createMockProvider(), id: ID, config, mode });
+      expect(stable(recording.events), mode).toBe(stable(direct.events()));
+    }
+  });
+
+  it("defaults to the single-agent review: no mode, null and single-agent record the same run", async () => {
+    const byDefault = await recordRun({ demo: SLUG }, { provider: createMockProvider(), id: ID, config });
+    const done = lastEvent(byDefault.events);
+    expect(done?.type).toBe("done");
+    expect(done).not.toHaveProperty("mode");
+    expect(done).not.toHaveProperty("sandbox");
+    expect(byDefault.events.some((event) => event.type === "step_started" && event.agent !== undefined)).toBe(false);
+
+    for (const mode of [null, "single-agent"] as const) {
+      const recording = await recordRun({ demo: SLUG }, { provider: createMockProvider(), id: ID, config, mode });
+      expect(isSameRecordedRun(byDefault, recording), String(mode)).toBe(true);
+    }
+    const multi = await recordRun(
+      { demo: SLUG },
+      { provider: createMockProvider(), id: ID, config, mode: "multi-agent" },
+    );
+    expect(isSameRecordedRun(byDefault, multi)).toBe(false);
+  });
+
+  it("records the same multi-agent run twice apart from wall-clock time", async () => {
+    for (const slug of [SLUG, "go-path-traversal"]) {
+      const id = `demo-${slug}`;
+      const record = () =>
+        recordRun({ demo: slug }, { provider: createMockProvider(), id, config, mode: "multi-agent" });
+      const [first, second] = [await record(), await record()];
+      expect(isSameRecordedRun(first, second), slug).toBe(true);
+    }
+  });
+
+  it("rejects an invalid mode before calling the provider, and records nothing", async () => {
+    for (const mode of ["multi", "", 2]) {
+      const provider = countingProvider();
+      await expect(
+        recordRun({ demo: SLUG }, { provider, id: ID, config, mode: mode as unknown as ReviewMode }),
+      ).rejects.toBeInstanceOf(InputError);
+      expect(provider.requests, String(mode)).toHaveLength(0);
+    }
   });
 
   it("rejects an invalid id before running anything", async () => {

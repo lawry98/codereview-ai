@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { SPECIALIST_IDS } from "../agent/specialists";
 import { InputError } from "../errors";
 import { createRunEmitter } from "../events";
 import {
@@ -19,7 +20,14 @@ import { getRun } from "../runs/share";
 import { createMemoryStore } from "../store/memory";
 import catalogJson from "./catalog.generated.json";
 import { buildDemoCatalog, buildDemoExample, serializeDemoCatalog } from "./build";
-import { getBundledRecording, getDemoCatalog, getDemoExample, isDemoSlug, listDemoExamples } from "./catalog";
+import {
+  getBundledRecording,
+  getDemoCatalog,
+  getDemoExample,
+  isDemoSlug,
+  listDemoExamples,
+  summariseDemoCatalog,
+} from "./catalog";
 import {
   DEFAULT_DEMO_CATALOG_PATH,
   DEFAULT_DEMO_EXAMPLES_ROOT,
@@ -113,6 +121,35 @@ describe("catalog lookups", () => {
     expect(recording).not.toBeNull();
     expect(summary?.recordingId).toBe("demo-ts-sql-injection");
     expect(summary?.recordingSimulated).toBe(recording?.simulated);
+    expect(summary?.recordingMode).toBe("multi-agent");
+  });
+
+  it("derives recordingMode from the recording's done event: single-agent without done.mode, null without one", () => {
+    const { examples } = getDemoCatalog();
+    const [first, second] = examples;
+    const legacy = simulatedRecording(demoRecordingId(first.slug));
+    const done = legacy.events[legacy.events.length - 1];
+    expect(done.type === "done" && done.mode).toBeUndefined();
+    const multi: RunRecording = {
+      ...legacy,
+      id: demoRecordingId(second.slug),
+      events: legacy.events.map((event) =>
+        event.type === "done" ? { ...event, mode: "multi-agent", sandbox: "off" } : event,
+      ),
+    };
+    const catalog = buildDemoCatalog(examples, [legacy, multi]);
+    expect(DemoCatalogSchema.parse(catalog)).toEqual(catalog);
+
+    const summaries = summariseDemoCatalog(catalog);
+    for (const summary of summaries) expect(DemoExampleSummarySchema.parse(summary)).toEqual(summary);
+    const modes = new Map(summaries.map((summary) => [summary.slug, summary.recordingMode]));
+    expect(modes.get(first.slug)).toBe("single-agent");
+    expect(modes.get(second.slug)).toBe("multi-agent");
+    expect(summaries.filter((summary) => summary.recordingId === null)).toHaveLength(examples.length - 2);
+    for (const summary of summaries) {
+      if (summary.recordingId === null) expect(summary.recordingMode, summary.slug).toBeNull();
+    }
+    expect(summariseDemoCatalog(getDemoCatalog())).toEqual(listDemoExamples());
   });
 
   it("returns full examples as copies, and null for unknown slugs", () => {
@@ -216,6 +253,7 @@ describe("bundled recordings", () => {
       const recording = getBundledRecording(demoRecordingId(summary.slug));
       expect(summary.recordingId, summary.slug).toBe(demoRecordingId(summary.slug));
       expect(summary.recordingSimulated, summary.slug).toBe(recording?.simulated);
+      expect(summary.recordingMode, summary.slug).toBe("multi-agent");
     }
   });
 
@@ -240,15 +278,21 @@ describe("bundled recordings", () => {
       }
 
       const findings = recording.events.flatMap((event) => (event.type === "finding" ? [event.finding] : []));
-      expect(findings.length, id).toBe(done.findingCount);
       for (const finding of findings) {
         expect(finding.file, `${id}: finding ${finding.id}`).not.toBeNull();
         expect(Object.keys(example.files), `${id}: finding ${finding.id}`).toContain(finding.file);
       }
 
       const json = JSON.stringify(recording);
+      // Answer-key prose (JSON-escaped, as it would appear in the serialised recording) never reaches a recording.
+      // Evidence strings are excerpts of the head files the reviewer reads, so they are not answer-key text.
+      const escaped = (text: string): string => JSON.stringify(text).slice(1, -1);
       for (const bug of example.answerKey.bugs) {
-        expect(json, `${id}: ${bug.id} explanation`).not.toContain(bug.explanation);
+        expect(json, `${id}: ${bug.id} title`).not.toContain(escaped(bug.title));
+        expect(json, `${id}: ${bug.id} explanation`).not.toContain(escaped(bug.explanation));
+      }
+      for (const zone of example.answerKey.neutral ?? []) {
+        expect(json, `${id}: ${zone.id} reason`).not.toContain(escaped(zone.reason));
       }
       expect(redactText(json, []), `${id} holds a key-shaped string`).toBe(json);
       expect(recordingByteLength(recording), id).toBeLessThanOrEqual(MAX_RECORDING_BYTES);
@@ -257,6 +301,40 @@ describe("bundled recordings", () => {
       const total = replayDelays(recording.events).reduce((sum, delay) => sum + delay, 0);
       expect(total, id).toBeLessThanOrEqual(DEFAULT_REPLAY_PACING.maxTotalMs);
       expect(DEFAULT_REPLAY_PACING.maxTotalMs).toBeLessThanOrEqual(60_000);
+    }
+  });
+
+  it("show the multi-agent review with no sandbox: four specialist lanes, one verdict per finding", () => {
+    for (const recording of getDemoCatalog().recordings) {
+      const id = recording.id;
+      const done = recording.events[recording.events.length - 1];
+      expect(done.type, id).toBe("done");
+      if (done.type !== "done") continue;
+      expect(done.mode, id).toBe("multi-agent");
+      expect(done.sandbox, id).toBe("off");
+      if (recording.provider === "mock") {
+        // The Mock's multi-agent summary stays labelled simulated (P4-plan-08).
+        expect(done.summary.startsWith("Simulated multi-agent review:"), id).toBe(true);
+      }
+
+      const agents = new Set(recording.events.flatMap((event) => (event.type === "step_started" ? [event.agent] : [])));
+      for (const specialist of SPECIALIST_IDS) expect(agents.has(specialist), `${id}: ${specialist}`).toBe(true);
+
+      // No sandbox ran: no sandbox step and no sandbox output (the Mock prover declines, and recordings pass none).
+      expect(recording.events.some((event) => event.type === "sandbox_result"), id).toBe(false);
+      expect(
+        recording.events.some((event) => event.type === "step_started" && event.kind === "sandbox"),
+        id,
+      ).toBe(false);
+
+      const findings = recording.events.flatMap((event) => (event.type === "finding" ? [event.finding] : []));
+      const verdicts = recording.events.flatMap((event) => (event.type === "verdict" ? [event] : []));
+      const findingIds = findings.map((finding) => finding.id);
+      expect(new Set(findingIds).size, id).toBe(findingIds.length);
+      // Every finding gets exactly one verdict, and every verdict is about a reported finding.
+      expect([...verdicts.map((verdict) => verdict.findingId)].sort(), id).toEqual([...findingIds].sort());
+      const dropped = verdicts.filter((verdict) => verdict.decision === "dropped").length;
+      expect(done.findingCount, id).toBe(findings.length - dropped);
     }
   });
 });
