@@ -1,6 +1,9 @@
+import { generateKeyPairSync } from "node:crypto";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  ConfigError,
   type CoreConfig,
   DEFAULT_ANTHROPIC_MODEL,
   DEFAULT_DEMO_DAILY_LIMIT,
@@ -21,6 +24,8 @@ const sandboxOverride = vi.hoisted(() => ({
   current: null as null | ((config: Pick<CoreConfig, "sandbox">) => Promise<SandboxAvailability>),
   calls: [] as Pick<CoreConfig, "sandbox">[],
 }));
+// When set, `createProvider` throws it: a ConfigError raised after `getConfig` succeeded.
+const providerFailure = vi.hoisted(() => ({ current: null as Error | null }));
 
 vi.mock("@/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/core")>();
@@ -29,6 +34,10 @@ vi.mock("@/core", async (importOriginal) => {
     resolveSandbox: (config: Pick<CoreConfig, "sandbox">) => {
       sandboxOverride.calls.push(config);
       return sandboxOverride.current ? sandboxOverride.current(config) : actual.resolveSandbox(config);
+    },
+    createProvider: (...args: Parameters<typeof actual.createProvider>) => {
+      if (providerFailure.current) throw providerFailure.current;
+      return actual.createProvider(...args);
     },
   };
 });
@@ -45,6 +54,20 @@ const SECRETS = {
 const UPSTASH_URL = "https://health-test-db-4.upstash.io";
 // Built at runtime so the repo never holds a credential-shaped literal (P2 rule).
 const VERCEL_TOKEN = ["vercel", "health", "test", "token", "9Kd2Lm4Np6"].join("_");
+// GitHub App and MCP credentials, runtime-only (P5 rules): a generated RSA key and `join`-built secrets.
+const APP_PRIVATE_KEY = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+  privateKeyEncoding: { type: "pkcs1", format: "pem" },
+  publicKeyEncoding: { type: "spki", format: "pem" },
+}).privateKey;
+const APP_KEY_LINES = APP_PRIVATE_KEY.split("\n").filter((line) => line !== "" && !line.startsWith("-----"));
+const APP_ENV = {
+  GITHUB_APP_ID: "736251",
+  GITHUB_APP_PRIVATE_KEY: APP_PRIVATE_KEY,
+  GITHUB_APP_WEBHOOK_SECRET: ["health", "webhook", "secret", "Hw4".repeat(5)].join("-"),
+} as const;
+const MCP_TOKEN = ["health", "mcp", "token", "Mt8".repeat(10)].join("-");
+const SHORT_MCP_TOKEN = ["short", "mcp", "Mt8"].join("-");
 
 /** Every variable the route reads; each test starts with all of them unset, whatever the host environment has. */
 const ENV_VARS = [
@@ -65,10 +88,20 @@ const ENV_VARS = [
   "VERCEL_TOKEN",
   "VERCEL_ORG_ID",
   "VERCEL_PROJECT_ID",
+  "GITHUB_APP_ID",
+  "GITHUB_APP_PRIVATE_KEY",
+  "GITHUB_APP_WEBHOOK_SECRET",
+  "GITHUB_APP_REVIEW_MODE",
+  "GITHUB_APP_DAILY_LIMIT",
+  "MCP_AUTH_TOKEN",
+  "PUBLIC_BASE_URL",
 ] as const;
 
 /** What the body reports when no sandbox can be used. */
 const NO_SANDBOX = { available: false, kind: null } as const;
+/** What the body reports with no App credentials and no MCP token (zero-secret mode). */
+const NO_APP = { configured: false } as const;
+const MCP_CREDITS = { auth: "credits" } as const;
 
 /** Counts read straight from the generated catalog file, independently of the route's use of the barrel. */
 function expectedDemo(): { examples: number; recordings: number; simulatedRecordings: number } {
@@ -115,6 +148,7 @@ beforeEach(() => {
   resetSandboxDetection();
   sandboxOverride.current = null;
   sandboxOverride.calls = [];
+  providerFailure.current = null;
 });
 
 afterEach(() => {
@@ -145,6 +179,8 @@ describe("GET /api/health", () => {
       credits: { ...DEFAULT_CREDITS, signingSecret: "ephemeral" },
       shareTtlDays: DEFAULT_SHARE_TTL_DAYS,
       sandbox: NO_SANDBOX,
+      githubApp: NO_APP,
+      mcp: MCP_CREDITS,
     });
   });
 
@@ -165,6 +201,8 @@ describe("GET /api/health", () => {
       credits: { ...DEFAULT_CREDITS, signingSecret: "configured" },
       shareTtlDays: DEFAULT_SHARE_TTL_DAYS,
       sandbox: NO_SANDBOX,
+      githubApp: NO_APP,
+      mcp: MCP_CREDITS,
     });
     expectNoSecrets(res.text, [UPSTASH_URL]);
   });
@@ -227,6 +265,8 @@ describe("GET /api/health", () => {
       credits: null,
       shareTtlDays: null,
       sandbox: null,
+      githubApp: null,
+      mcp: null,
       error: expect.stringContaining("DEMO_SIGNING_SECRET"),
     });
     expectNoSecrets(res.text, [shortSecret]);
@@ -275,6 +315,8 @@ describe("GET /api/health", () => {
       credits: null,
       shareTtlDays: null,
       sandbox: null,
+      githubApp: null,
+      mcp: null,
       error: expect.stringContaining("ANTHROPIC_API_KEY"),
     });
     expectNoSecrets(res.text, [UPSTASH_URL]);
@@ -301,6 +343,79 @@ describe("GET /api/health", () => {
       error: expect.stringContaining("UPSTASH_REDIS_REST_URL"),
     });
     expectNoSecrets(res.text, [badUrl, "pass-health-test-5"]);
+  });
+});
+
+describe("GET /api/health GitHub App and MCP", () => {
+  it("reports a configured GitHub App without any App value or variable name", async () => {
+    setEnv(APP_ENV);
+
+    const res = await callHealth();
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: "ok", githubApp: { configured: true }, mcp: MCP_CREDITS });
+    expect(Object.keys((res.body as { githubApp: object }).githubApp)).toEqual(["configured"]);
+    expectNoSecrets(res.text, [...Object.values(APP_ENV), ...APP_KEY_LINES]);
+    expect(res.text).not.toMatch(/GITHUB_APP|PRIVATE KEY/);
+  });
+
+  it.each([
+    ["no App variable", {}],
+    ["the App id missing", { ...APP_ENV, GITHUB_APP_ID: "" }],
+    ["an invalid private key", { ...APP_ENV, GITHUB_APP_PRIVATE_KEY: "not-a-pem-health-key" }],
+    ["the webhook secret missing", { ...APP_ENV, GITHUB_APP_WEBHOOK_SECRET: " " }],
+  ])("reports an unconfigured GitHub App for %s, without naming what is missing", async (_name, vars) => {
+    setEnv(vars);
+
+    const res = await callHealth();
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: "ok", githubApp: NO_APP });
+    expect(res.text).not.toMatch(/GITHUB_APP|missing/i);
+    expectNoSecrets(res.text, [...Object.values(APP_ENV), ...APP_KEY_LINES, "not-a-pem-health-key"]);
+  });
+
+  it.each([
+    ["token", { MCP_AUTH_TOKEN: MCP_TOKEN }],
+    ["credits", {}],
+    ["credits", { MCP_AUTH_TOKEN: "   " }],
+    ["misconfigured", { MCP_AUTH_TOKEN: SHORT_MCP_TOKEN }],
+  ] as const)("reports the MCP auth mode %s, never the token", async (auth, vars) => {
+    setEnv(vars);
+
+    const res = await callHealth();
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: "ok", mcp: { auth } });
+    expect(Object.keys((res.body as { mcp: object }).mcp)).toEqual(["auth"]);
+    expectNoSecrets(res.text, [MCP_TOKEN, SHORT_MCP_TOKEN]);
+    expect(res.text).not.toContain("MCP_AUTH_TOKEN");
+  });
+
+  it("reports App and MCP state in a degraded body when the configuration was read", async () => {
+    setEnv({ ...APP_ENV, MCP_AUTH_TOKEN: MCP_TOKEN });
+    providerFailure.current = new ConfigError("AI_PROVIDER health-test provider failure.");
+
+    const res = await callHealth();
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      status: "degraded",
+      provider: null,
+      githubApp: { configured: true },
+      mcp: { auth: "token" },
+      error: "AI_PROVIDER health-test provider failure.",
+    });
+    expectNoSecrets(res.text, [...Object.values(APP_ENV), ...APP_KEY_LINES, MCP_TOKEN]);
+  });
+
+  it("reports App and MCP as null when the configuration cannot be read", async () => {
+    setEnv({ ...APP_ENV, MCP_AUTH_TOKEN: MCP_TOKEN, DEMO_SIGNING_SECRET: "short-health-app-9" });
+
+    const res = await callHealth();
+
+    expect(res.body).toMatchObject({ status: "degraded", githubApp: null, mcp: null });
+    expectNoSecrets(res.text, [...Object.values(APP_ENV), ...APP_KEY_LINES, MCP_TOKEN, "short-health-app-9"]);
   });
 });
 

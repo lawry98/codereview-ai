@@ -1,0 +1,15 @@
+# GitHub App manifest for codereview-ai (GitHub App manifest / Probot app.yml field names).
+# Before registering, replace <your-deployment> with the host serving this app, and rename the App if the name is
+# taken. Least privilege: one COMMENT review per pull request head commit; nothing else is read or written.
+name: codereview-ai
+description: AI code review for pull requests. Posts one COMMENT review per head commit; never approves or blocks.
+url: https://github.com/lawry98/codereview-ai
+hook_attributes:
+  url: https://<your-deployment>/api/github/webhook
+public: false
+default_events:
+  - pull_request
+default_permissions:
+  contents: read
+  metadata: read
+  pull_requests: write
