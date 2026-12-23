@@ -9,3 +9,6 @@
 - Open risks: no AI key → adapters tested with fakes only; no VERCEL_TOKEN → deploy FOLLOWUP P0-F01; docker daemon down → P4 sandbox via mocks; GITHUB_TOKEN is set (Octokit live reads possible)
 - Notes: client components import from @/core/review/schema (barrel pulls SDKs); getStore() can throw ConfigError; inputTokens excludes cache in both adapters; SSE route should set own maxDuration (P0-gate-01); CI runs only on master push + PRs
 - GATE: npm run lint && npm run typecheck && npm test && npm run build
+- P1-T07 notes (from T05): search_code must map InputError (bad query) + SourceError → ok:false; '.'/'' are invalid_path, null = root; read_file numbers lines by split('\n') stripping trailing '\r'
+- P1-T07 notes (from T06): reuse availableAgentTools(hasDiff) from agent/prompt.ts. P1-T10: barrel may add untrusted helpers + agent prompt builders
+- P1-T04 notes (from T03): wrap Octokit calls as throw toSourceError(e, { authenticated, signal }); 403 w/o rate-limit → auth

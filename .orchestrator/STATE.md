@@ -19,11 +19,11 @@ P0-T09 | done | 1 | e742b9b | health, deploy workflow, docs
 P0-gate | done | 1 | c7ac14e | green, pushed
 P1-plan | done | 1 | a743e74 | 14 tasks; fixtures from lawry98/codereview-ai PR #1 (proxy limit)
 P1-T01 | done | 1 | cad792b | deps octokit+tsx, SourceError, done.stopReason
-P1-T02 | in-progress | 0 | - |
-P1-T03 | todo | 0 | - |
+P1-T02 | done | 1 | ee78f6c | source/agent types + path guard
+P1-T03 | in-progress | 0 | - |
 P1-T04 | todo | 0 | - |
-P1-T05 | todo | 0 | - |
-P1-T06 | todo | 0 | - |
+P1-T05 | in-progress | 0 | - |
+P1-T06 | in-progress | 0 | - |
 P1-T07 | todo | 0 | - |
 P1-T08 | todo | 0 | - |
 P1-T09 | todo | 0 | - |
