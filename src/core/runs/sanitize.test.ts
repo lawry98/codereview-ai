@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 
+import { MAX_TOOL_INPUT_STRING_CHARS, summariseToolInput } from "../agent/tools";
 import { InputError } from "../errors";
 import {
   createRunEmitter,
+  MAX_SANDBOX_OUTPUT_CHARS,
+  MAX_SANDBOX_TEST_CODE_CHARS,
   MAX_TOOL_RESULT_SUMMARY_CHARS,
+  MAX_VERDICT_REASON_CHARS,
   RunEventSchema,
+  truncateText,
   type RunEvent,
   type RunEventInput,
 } from "../events";
@@ -13,12 +18,15 @@ import { reviewCode } from "../review/review-code";
 import { createRunRecorder, parseRecording, type RunRecording } from "./recording";
 import {
   createRedactingSink,
+  MIN_CUT_PREFIX_LENGTH,
+  MIN_CUT_SECRET_LENGTH,
   MIN_SECRET_LENGTH,
   REDACTED,
   redactSecrets,
   redactText,
   sanitizeRecording,
   SECRET_PATTERNS,
+  TRUNCATION_MARKER,
 } from "./sanitize";
 
 // Credential-shaped strings are assembled at runtime so the repository never contains a literal key.
@@ -391,5 +399,238 @@ describe("sanitizeRecording", () => {
   it("throws InputError when redaction would leave an invalid recording", () => {
     const recording = toRecording(stamp(leakyRun("nothing-secret")));
     expect(() => sanitizeRecording(recording, { secrets: [recording.events[1].ts] })).toThrow(InputError);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Secrets cut by core's truncation (P4-FIX-01): core caps event texts before the route's redaction runs, so only the
+// start of a key can be left in an event.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** A visitor key that matches no `SECRET_PATTERNS` entry: only the exact-value layers can catch it. */
+const CUT_KEY = ["visitor", "key", "Qw7Er9Ty3Ui5Op1As", "Zx2Cv4Bn6"].join("_");
+
+/** Readable text in front of a secret, `length` characters long. */
+const lead = (length: number) => "Checked the cited lines and the config. ".repeat(120).slice(0, length);
+
+/** `secret` behind text, cut by core's `truncateText` at `cap` so that exactly its first `kept` characters survive. */
+const cutBehind = (secret: string, kept: number, cap: number) =>
+  truncateText(`${lead(cap - 1 - kept)}${secret} and the rest of the text`, cap);
+
+describe("redactText with secrets cut by truncation", () => {
+  const secrets = [SERVER_SECRET, CUT_KEY, ANTHROPIC_KEY];
+
+  it("uses core's truncation marker and documented thresholds", () => {
+    expect(TRUNCATION_MARKER).toBe("\u2026");
+    expect(truncateText("abcdef", 4)).toBe(`abc${TRUNCATION_MARKER}`);
+    expect(MIN_CUT_SECRET_LENGTH).toBe(12);
+    expect(MIN_CUT_PREFIX_LENGTH).toBe(8);
+  });
+
+  const boundaries = (secret: string) =>
+    [8, 9, 10, 12, 16, 22, secret.length - 1, secret.length].map((kept) => [secret.slice(0, 6), kept, secret] as const);
+
+  it.each([...boundaries(SERVER_SECRET), ...boundaries(CUT_KEY), ...boundaries(ANTHROPIC_KEY)])(
+    "redacts the start of %s... left by a cut after %i characters, with the marker",
+    (_name, kept, secret) => {
+      const text = cutBehind(secret, kept, 120);
+      expect(text).toBe(`${lead(119 - kept)}${secret.slice(0, kept)}${TRUNCATION_MARKER}`);
+      const redacted = redactText(text, secrets);
+      expect(redacted).toBe(`${lead(119 - kept)}${REDACTED}${TRUNCATION_MARKER}`);
+      expect(redacted).not.toContain(secret.slice(0, MIN_CUT_PREFIX_LENGTH));
+    },
+  );
+
+  it.each([...boundaries(SERVER_SECRET), ...boundaries(CUT_KEY), ...boundaries(ANTHROPIC_KEY)])(
+    "redacts the start of %s... left by a cut after %i characters, without a marker",
+    (_name, kept, secret) => {
+      // A raw cut, as the sandbox adapters make at their byte caps.
+      const text = `${lead(40)}${secret}`.slice(0, 40 + kept);
+      const redacted = redactText(text, secrets);
+      expect(redacted).toBe(`${lead(40)}${REDACTED}`);
+      expect(redacted).not.toContain(secret.slice(0, MIN_CUT_PREFIX_LENGTH));
+    },
+  );
+
+  it("leaves overlaps shorter than the minimum start alone", () => {
+    for (const kept of [1, 4, MIN_CUT_PREFIX_LENGTH - 1]) {
+      for (const secret of secrets) {
+        const marked = cutBehind(secret, kept, 80);
+        expect(redactText(marked, secrets), `${kept} + marker`).toBe(marked);
+        const raw = `${lead(40)}${secret.slice(0, kept)}`;
+        expect(redactText(raw, secrets), `${kept} raw`).toBe(raw);
+      }
+    }
+  });
+
+  it("only redacts cut starts of secrets of at least the minimum length", () => {
+    const below = "tiny-secret"; // 11 characters: exact redaction only
+    expect(below.length).toBe(MIN_CUT_SECRET_LENGTH - 1);
+    expect(redactText(`a ${below.slice(0, 10)}${TRUNCATION_MARKER}`, [below])).toBe(
+      `a ${below.slice(0, 10)}${TRUNCATION_MARKER}`,
+    );
+    expect(redactText(`a ${below.slice(0, 9)}`, [below])).toBe(`a ${below.slice(0, 9)}`);
+    expect(redactText(`a ${below} b`, [below])).toBe(`a ${REDACTED} b`);
+
+    const atLimit = "short-secret"; // 12 characters
+    expect(atLimit.length).toBe(MIN_CUT_SECRET_LENGTH);
+    expect(redactText(`a ${atLimit.slice(0, 8)}${TRUNCATION_MARKER}`, [atLimit])).toBe(
+      `a ${REDACTED}${TRUNCATION_MARKER}`,
+    );
+    expect(redactText(`a ${atLimit.slice(0, 7)}${TRUNCATION_MARKER}`, [atLimit])).toBe(
+      `a ${atLimit.slice(0, 7)}${TRUNCATION_MARKER}`,
+    );
+  });
+
+  it("leaves the start of a secret alone where no cut follows it", () => {
+    const start = SERVER_SECRET.slice(0, 13); // "correct-horse"
+    expect(redactText(`${start} is a well-known phrase`, [SERVER_SECRET])).toBe(`${start} is a well-known phrase`);
+    expect(redactText(`${start}${TRUNCATION_MARKER}x`, [SERVER_SECRET])).toBe(`${REDACTED}${TRUNCATION_MARKER}x`);
+  });
+
+  it("redacts cut starts inside a cut JSON preview and keeps every marker", () => {
+    const text =
+      `{"query":"token ${SERVER_SECRET.slice(0, 17)}${TRUNCATION_MARKER}","path":"src/${TRUNCATION_MARKER}",` +
+      `"note":"${CUT_KEY.slice(0, 9)}${TRUNCATION_MARKER}${TRUNCATION_MARKER}","more":"${CUT_KEY.slice(0, 12)}`;
+    expect(redactText(text, secrets)).toBe(
+      `{"query":"token ${REDACTED}${TRUNCATION_MARKER}","path":"src/${TRUNCATION_MARKER}",` +
+        `"note":"${REDACTED}${TRUNCATION_MARKER}${TRUNCATION_MARKER}","more":"${REDACTED}`,
+    );
+  });
+
+  it("redacts the longest cut start whole, even when a shorter secret lies inside it", () => {
+    const long = "alpha-bravo-charlie-delta-echo";
+    const inside = "bravo-charlie";
+    expect(redactText(`see ${long.slice(0, 22)}${TRUNCATION_MARKER}`, [inside, long])).toBe(
+      `see ${REDACTED}${TRUNCATION_MARKER}`,
+    );
+    const release = "release-token-0123456789abcdef";
+    const token = "token-0123456789abcdef";
+    expect(redactText(`v=${release.slice(0, 19)}${TRUNCATION_MARKER}`, [token, release])).toBe(
+      `v=${REDACTED}${TRUNCATION_MARKER}`,
+    );
+  });
+
+  it("still redacts whole secrets and patterns elsewhere in the text, and is stable", () => {
+    const text = `key ${SERVER_SECRET}, ${GITHUB_TOKEN} then ${CUT_KEY.slice(0, 12)}${TRUNCATION_MARKER}`;
+    const redacted = redactText(text, [`  ${CUT_KEY}\n`, SERVER_SECRET]);
+    expect(redacted).toBe(`key ${REDACTED}, ${REDACTED} then ${REDACTED}${TRUNCATION_MARKER}`);
+    expect(redactText(redacted, [CUT_KEY, SERVER_SECRET])).toBe(redacted);
+    expect(redactText(text, [CUT_KEY, SERVER_SECRET])).toBe(redacted);
+  });
+
+  it("applies to every string redactSecrets walks", () => {
+    const value = {
+      list: [`a ${CUT_KEY.slice(0, 10)}${TRUNCATION_MARKER}`, `b ${CUT_KEY.slice(0, 7)}${TRUNCATION_MARKER}`],
+      nested: { text: `c ${SERVER_SECRET.slice(0, 20)}` },
+      [CUT_KEY.slice(0, 12)]: 1,
+    };
+    expect(redactSecrets(value, [CUT_KEY, SERVER_SECRET])).toEqual({
+      list: [`a ${REDACTED}${TRUNCATION_MARKER}`, `b ${CUT_KEY.slice(0, 7)}${TRUNCATION_MARKER}`],
+      nested: { text: `c ${REDACTED}` },
+      [CUT_KEY.slice(0, 12)]: 1, // keys are kept, as before
+    });
+  });
+});
+
+describe("secrets cut by core truncation, through the sink and the sanitizer", () => {
+  /** A run in which every text core caps holds `secret`, cut so that only its first `kept` characters survive. */
+  function cutRun(secret: string, kept: number): RunEventInput[] {
+    const behind = (cap: number) => `${lead(cap - 1 - kept)}${secret} and the rest of the text`;
+    const many = Array.from({ length: 60 }, (_, index) => `${lead(31 - kept)}${secret} ${index}`);
+    return [
+      { type: "step_started", stepId: "s1", label: "Step 1", kind: "tool" },
+      {
+        type: "tool_call",
+        stepId: "s1",
+        callId: "c1",
+        name: "finish",
+        input: summariseToolInput("finish", { summary: behind(MAX_TOOL_INPUT_STRING_CHARS), overallScore: 4 }),
+      },
+      // Too large for a structured copy: the event carries a cut string of the compact JSON instead.
+      { type: "tool_call", stepId: "s1", callId: "c2", name: "search_code", input: summariseToolInput("x", { many }) },
+      {
+        type: "tool_result",
+        stepId: "s1",
+        callId: "c1",
+        name: "finish",
+        ok: true,
+        summary: truncateText(behind(MAX_TOOL_RESULT_SUMMARY_CHARS), MAX_TOOL_RESULT_SUMMARY_CHARS),
+      },
+      {
+        type: "verdict",
+        findingId: "f1",
+        decision: "dropped",
+        reason: truncateText(behind(MAX_VERDICT_REASON_CHARS), MAX_VERDICT_REASON_CHARS),
+        stage: "verify",
+      },
+      {
+        type: "sandbox_result",
+        findingId: "f1",
+        phase: "repro",
+        passed: false,
+        exitCode: 1,
+        output: truncateText(behind(MAX_SANDBOX_OUTPUT_CHARS), MAX_SANDBOX_OUTPUT_CHARS),
+        durationMs: 3,
+        language: "typescript",
+        testCode: truncateText(behind(MAX_SANDBOX_TEST_CODE_CHARS), MAX_SANDBOX_TEST_CODE_CHARS),
+      },
+      // A raw cut without a marker.
+      { type: "error", code: "provider_auth", message: `${lead(30)}${secret}`.slice(0, 30 + kept), retryable: false },
+    ];
+  }
+
+  const KEPT = [8, 9, 10, 15, 22, CUT_KEY.length - 1];
+
+  it.each(KEPT)("never forwards %i surviving key characters from a BYOK stream", (kept) => {
+    const forwarded: RunEvent[] = [];
+    const original = stamp(cutRun(CUT_KEY, kept), createRedactingSink((event) => forwarded.push(event), [CUT_KEY]));
+
+    // Core's caps cut the key in every event above; the raw events still carry its start.
+    expect(JSON.stringify(original)).toContain(CUT_KEY.slice(0, kept));
+    expect(JSON.stringify(original)).not.toContain(CUT_KEY);
+
+    // Nothing was dropped, every event is valid and within its caps, and no 8-character start survived.
+    expect(forwarded.map((event) => event.seq)).toEqual(original.map((event) => event.seq));
+    for (const event of forwarded) expect(RunEventSchema.parse(event)).toEqual(event);
+    expect(JSON.stringify(forwarded)).not.toContain(CUT_KEY.slice(0, MIN_CUT_PREFIX_LENGTH));
+
+    // The marker stays whole: the characters before it make room when `[REDACTED]` is longer than the cut start.
+    const verdict = forwarded.find((event) => event.type === "verdict");
+    const cap = MAX_VERDICT_REASON_CHARS;
+    expect(verdict?.type === "verdict" && verdict.reason).toHaveLength(Math.min(cap, cap - kept + REDACTED.length));
+    expect(verdict?.type === "verdict" && verdict.reason.endsWith(`${REDACTED}${TRUNCATION_MARKER}`)).toBe(true);
+    const proof = forwarded.find((event) => event.type === "sandbox_result");
+    expect(proof?.type === "sandbox_result" && proof.output.endsWith(`${REDACTED}${TRUNCATION_MARKER}`)).toBe(true);
+    expect(proof?.type === "sandbox_result" && proof.testCode?.endsWith(`${REDACTED}${TRUNCATION_MARKER}`)).toBe(true);
+    const finish = forwarded.find((event) => event.type === "tool_call" && event.name === "finish");
+    expect(finish).toMatchObject({ input: { summary: expect.stringMatching(/\[REDACTED\]\u2026$/) } });
+  });
+
+  it.each(KEPT)("never saves %i surviving key characters in a sanitized run", (kept) => {
+    const events = stamp(cutRun(CUT_KEY, kept));
+    const sanitized = sanitizeRecording(toRecording(events), { secrets: [CUT_KEY, SERVER_SECRET] });
+
+    expect(sanitized.events).toHaveLength(events.length);
+    expect(parseRecording(sanitized)).toEqual(sanitized);
+    expect(JSON.stringify(sanitized)).not.toContain(CUT_KEY.slice(0, MIN_CUT_PREFIX_LENGTH));
+    const forwarded: RunEvent[] = [];
+    for (const event of events) createRedactingSink((e) => forwarded.push(e), [CUT_KEY])(event);
+    expect(sanitized.events).toEqual(forwarded);
+  });
+
+  it("re-caps a redacted field by cutting its end when no trailing [REDACTED] can make room", () => {
+    const forwarded: RunEvent[] = [];
+    const secret = "pw-12345";
+    const reason = `${secret}${"r".repeat(MAX_VERDICT_REASON_CHARS - secret.length)}`;
+    stamp(
+      [{ type: "verdict", findingId: "f1", decision: "kept", reason }],
+      createRedactingSink((event) => forwarded.push(event), [secret]),
+    );
+    expect(forwarded).toHaveLength(1);
+    const [event] = forwarded;
+    expect(event.type === "verdict" && event.reason).toBe(
+      truncateText(`${REDACTED}${reason.slice(secret.length)}`, MAX_VERDICT_REASON_CHARS),
+    );
   });
 });

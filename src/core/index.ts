@@ -304,12 +304,15 @@ export {
 } from "./runs/recording";
 export {
   createRedactingSink,
+  MIN_CUT_PREFIX_LENGTH,
+  MIN_CUT_SECRET_LENGTH,
   MIN_SECRET_LENGTH,
   REDACTED,
   redactSecrets,
   redactText,
   sanitizeRecording,
   SECRET_PATTERNS,
+  TRUNCATION_MARKER,
   type SecretList,
   type SecretPattern,
 } from "./runs/sanitize";

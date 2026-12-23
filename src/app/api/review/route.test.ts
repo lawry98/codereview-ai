@@ -38,6 +38,7 @@ import notFoundJson from '@/core/github/__fixtures__/not-found.json';
 import prJson from '@/core/github/__fixtures__/pr-1.json';
 import repoJson from '@/core/github/__fixtures__/repo.json';
 import { createFixtureFetch, type GitHubFixture } from '@/core/github/fixtures';
+import { MAX_TOOL_INPUT_STRING_CHARS } from '@/core/agent/tools';
 import { FINDING_VERDICT_FORMAT } from '@/core/agent/verify-protocol';
 import { MOCK_SUMMARY_PREFIX } from '@/core/llm/mock-agent';
 import { SANDBOX_PLAN_FORMAT } from '@/core/sandbox/protocol';
@@ -226,6 +227,40 @@ function keyEchoingProvider(apiKey: string, { tool = 'finish', field = 'summary'
     model: 'byok-test-model',
     simulated: true,
     chat: async (request, options) => echo(await mock.chat(request, options)),
+    stream: (request, options) => mock.stream(request, options),
+  };
+}
+
+/**
+ * A provider built from the visitor's key whose final summary puts the key where core cuts the `finish` tool_call
+ * input (strings are capped at `MAX_TOOL_INPUT_STRING_CHARS`, ending with "…"), so only its first `kept` characters
+ * reach the event, and the route's exact-value redaction alone would miss them. Mock-backed otherwise.
+ */
+function keyCutProvider(apiKey: string, kept: number): LLMProvider {
+  const mock = createMockProvider();
+  const lead = 'Reviewed the change and the cited lines. '.repeat(10).slice(0, MAX_TOOL_INPUT_STRING_CHARS - 1 - kept);
+  const summary = `${lead}${apiKey} is the key in use.`;
+  const cut = (call: ChatResponse['toolCalls'][number]) =>
+    call.name === 'finish' && typeof call.input === 'object' && call.input !== null
+      ? { ...call, input: { ...call.input, summary } }
+      : call;
+  return {
+    id: 'anthropic',
+    model: 'byok-test-model',
+    simulated: true,
+    chat: async (request, options) => {
+      const response = await mock.chat(request, options);
+      return {
+        ...response,
+        toolCalls: response.toolCalls.map(cut),
+        message: {
+          ...response.message,
+          content: response.message.content.map((part) =>
+            part.type === 'tool_call' ? { ...part, call: cut(part.call) } : part
+          ),
+        },
+      };
+    },
     stream: (request, options) => mock.stream(request, options),
   };
 }
@@ -650,6 +685,39 @@ describe('POST /api/review with a personal API key (BYOK)', () => {
     expect(console.error).toHaveBeenCalledWith('Review run failed:', 'provider_auth');
     expect(consoleDump()).not.toContain(BYOK_KEY);
   });
+
+  it.each([8, 13, BYOK_KEY.length - 1])(
+    'never streams or saves the start of a key that core cut after %i characters',
+    async (kept) => {
+      providerOverride.current = (options) => keyCutProvider(options.apiKey ?? '', kept);
+      const store = routeStore();
+      // Any surviving start of the key of 8 characters or more contains this.
+      const keyStart = BYOK_KEY.slice(0, 8);
+
+      const response = await post({ demo: DEMO_SLUG, byok: { provider: 'anthropic', apiKey: BYOK_KEY } });
+      expect(response.status).toBe(200);
+      const id = shareIdOf(response);
+      const { text, events } = await readStream(response);
+      expectWellFormed(events);
+      expect(text).not.toContain(keyStart);
+
+      // Core cut the summary in the `finish` tool_call right after `kept` key characters; they became [REDACTED].
+      const finish = events.find((event) => event.type === 'tool_call' && event.name === 'finish');
+      const cutSummary = finish?.type === 'tool_call' ? (finish.input as { summary?: unknown }).summary : undefined;
+      expect(cutSummary).toEqual(expect.stringMatching(/^Reviewed the change/));
+      expect(cutSummary).toEqual(expect.stringMatching(/\[REDACTED\]\u2026$/));
+      // The `done` summary is not cut: the whole key was redacted there.
+      const done = events.at(-1);
+      expect(done).toMatchObject({ type: 'done', provider: 'anthropic', stopReason: 'finished' });
+      expect(done?.type === 'done' && done.summary).toContain(`${REDACTED} is the key in use.`);
+
+      const raw = JSON.stringify(await store.get(runKey(id)));
+      expect(raw).toContain(REDACTED);
+      expect(raw).not.toContain(keyStart);
+      expect((await storedRun(id))?.events).toEqual(events);
+      expect(consoleDump()).not.toContain(keyStart);
+    }
+  );
 
   it.each([
     ['a key with whitespace', { provider: 'anthropic', apiKey: `${BYOK_KEY} extra` }],

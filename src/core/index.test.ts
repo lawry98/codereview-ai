@@ -139,6 +139,9 @@ describe("core public API", () => {
     expect(core.RECORDING_ID_PATTERN.test("demo-ts-sql-injection")).toBe(true);
     expect(core.REDACTED).toBe("[REDACTED]");
     expect(core.MIN_SECRET_LENGTH).toBe(8);
+    expect(core.MIN_CUT_SECRET_LENGTH).toBe(12);
+    expect(core.MIN_CUT_PREFIX_LENGTH).toBe(8);
+    expect(core.TRUNCATION_MARKER).toBe(core.truncateText("abc", 2).slice(-1));
     expect(core.SECRET_PATTERNS.length).toBeGreaterThanOrEqual(8);
     expect(core.RunRecordingSchema.safeParse({}).success).toBe(false);
 
