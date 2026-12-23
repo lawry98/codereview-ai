@@ -12,6 +12,7 @@ import {
 } from "../llm/mock";
 import type { ChatRequest, ChatResponse, LLMProvider, Message, ToolCall, UserPart } from "../llm/types";
 import type { Finding } from "../review/schema";
+import { cachedSource } from "../source/cache";
 import { createMemorySource } from "../source/memory";
 import type { ChangedFile, CodeSource } from "../source/types";
 import { createFindingCollector, scoreFromFindings } from "./findings";
@@ -64,6 +65,22 @@ function prSource(files: Record<string, string> = FILES, changedFiles: ChangedFi
     files,
     changedFiles,
   });
+}
+
+/** Wraps a source, recording every path whose read reaches it. */
+function countingSource(inner: CodeSource) {
+  const reads: string[] = [];
+  const source: CodeSource = {
+    kind: inner.kind,
+    info: (options) => inner.info(options),
+    changedFiles: (options) => inner.changedFiles(options),
+    listFiles: (options) => inner.listFiles(options),
+    readFile: (path, options) => {
+      reads.push(path);
+      return inner.readFile(path, options);
+    },
+  };
+  return { source, reads };
 }
 
 let callCounter = 0;
@@ -497,6 +514,46 @@ describe("runAgentReview", () => {
     expect(outcome.result.findings).toHaveLength(1);
   });
 
+  it("answers reads beyond maxFileReads with error results, keeps rereads free and still finishes", async () => {
+    const { source, reads } = countingSource(prSource());
+    const { outcome, events, mock } = await run({
+      source,
+      limits: { maxFileReads: 2 },
+      script: [
+        tools(readFile("src/a.ts"), readFile("src/util.ts"), readFile("src/inject.ts")),
+        tools(readFile("src/a.ts"), call("search_code", { query: "export", path: null })),
+        tools(call("report_finding", finding()), finish()),
+      ],
+    });
+    expectValidStream(events);
+    expect(reads).toEqual(["src/a.ts", "src/util.ts"]);
+    expect(mock.requests[0].system).toContain("can read at most 2 distinct files");
+
+    const results = events.filter((event): event is RunEventOf<"tool_result"> => event.type === "tool_result");
+    expect(results.map((event) => [event.name, event.ok])).toEqual([
+      ["read_file", true],
+      ["read_file", true],
+      ["read_file", false],
+      ["read_file", true],
+      ["search_code", true],
+      ["report_finding", true],
+      ["finish", true],
+    ]);
+    expect(results[2].summary).toBe(
+      "Could not read src/inject.ts: This review has used its budget of 2 file reads; work with the files already read.",
+    );
+    expect(lastToolResults(mock.requests[1])[2]).toMatchObject({
+      isError: true,
+      content: "Error: This review has used its budget of 2 file reads; work with the files already read.",
+    });
+    const search = lastToolResults(mock.requests[2])[1];
+    expect(search.content).toContain("The run's file-read budget is used up");
+    expect(results[4].summary).toMatch(/file-read budget used up\)$/);
+
+    expect(doneEvent(events)).toMatchObject({ stopReason: "finished", findingCount: 1 });
+    expect(outcome.stopReason).toBe("finished");
+  });
+
   it("stops when the summed input, output and cache tokens reach maxTotalTokens", async () => {
     const { events, mock } = await run({
       limits: { maxTotalTokens: 1_000 },
@@ -738,6 +795,26 @@ describe("runAgentLoop", () => {
       model: MOCK_MODEL,
     });
     expect(b).toMatchObject({ summary: "Correctness: one problem.", overallScore: 7, stopReason: "finished" });
+  });
+
+  it("lets parallel loops on one cached source share its file-read budget", async () => {
+    const emitter = createRunEmitter("run-budget", () => {});
+    const { source: counted, reads } = countingSource(prSource());
+    const source = cachedSource(counted, { maxFileReads: 1 });
+    const collector = createFindingCollector({ maxFindings: 10, isKnownFile: () => true });
+    // The loops' own limits allow 200 reads, but the shared cached source keeps its budget of 1.
+    const limits = resolveAgentLimits();
+    const first = createMockProvider({ script: [tools(readFile("src/a.ts")), tools(finish())] });
+    const second = createMockProvider({ script: [tools(readFile("src/util.ts")), tools(finish())] });
+
+    await runAgentLoop({ provider: first, source, emitter, findings: collector, limits, stepPrefix: "a:" });
+    await runAgentLoop({ provider: second, source, emitter, findings: collector, limits, stepPrefix: "b:" });
+    expect(reads).toEqual(["src/a.ts"]);
+    expect(lastToolResults(first.requests[1])[0].isError).toBeFalsy();
+    expect(lastToolResults(second.requests[1])[0]).toMatchObject({
+      isError: true,
+      content: "Error: This review has used its budget of 1 file reads; work with the files already read.",
+    });
   });
 
   it("reports refused calls in toolCalls and null summary/score when finish never ran", async () => {

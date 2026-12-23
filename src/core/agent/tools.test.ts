@@ -5,6 +5,7 @@ import { z } from "zod";
 import { SourceError } from "../errors";
 import { MAX_TOOL_RESULT_SUMMARY_CHARS } from "../events";
 import type { Finding } from "../review/schema";
+import { cachedSource } from "../source/cache";
 import { createMemorySource } from "../source/memory";
 import type { ChangedFile, CodeSource } from "../source/types";
 import { createFindingCollector } from "./findings";
@@ -429,6 +430,80 @@ describe("executeAgentTool: read_file", () => {
     expect(result.content).not.toMatch(LONE_SURROGATE);
     expectBalancedFences(result.content);
     expect(result.summary).toBe("Read min.js line 1 of 1 (cut, output limit)");
+  });
+});
+
+/** A cached memory source over `FILES` with a file-read budget, counting the reads that reach the source. */
+function budgetedSource(maxFileReads: number) {
+  const inner = createMemorySource({ info: { label: "o/r#1" }, files: FILES, changedFiles: CHANGED });
+  const reads: string[] = [];
+  const counted: CodeSource = {
+    ...inner,
+    kind: inner.kind,
+    readFile: (path, options) => {
+      reads.push(path);
+      return inner.readFile(path, options);
+    },
+  };
+  return { source: cachedSource(counted, { maxFileReads }), reads };
+}
+
+const BUDGET_USED = "The run's file-read budget is used up";
+
+describe("executeAgentTool: file-read budget", () => {
+  it("returns a read over the budget as an ok:false result and keeps files already read free", async () => {
+    const { source, reads } = budgetedSource(1);
+    const { run } = setup({ source });
+    expect((await run("read_file", { path: "src/b.ts", startLine: null, endLine: null })).ok).toBe(true);
+
+    const refused = await run("read_file", { path: "src/a.ts", startLine: null, endLine: null });
+    expect(refused).toEqual({
+      ok: false,
+      content: "Error: This review has used its budget of 1 file reads; work with the files already read.",
+      summary: "Could not read src/a.ts: This review has used its budget of 1 file reads; work with the files already read.",
+    });
+    expect((await run("read_file", { path: "src/b.ts", startLine: 1, endLine: 1 })).ok).toBe(true);
+    expect(reads).toEqual(["src/b.ts"]);
+  });
+
+  it("says when the budget cut a search with no matches instead of a bare 'No matches'", async () => {
+    const { source, reads } = budgetedSource(1);
+    const { run } = setup({ source });
+    await run("read_file", { path: "src/b.ts", startLine: null, endLine: null });
+
+    const none = await run("search_code", { query: "no such text", path: null });
+    expect(none).toEqual({
+      ok: true,
+      summary: "No matches (file-read budget used up)",
+      content:
+        "No matches (searched 1 file, skipped 1). The run's file-read budget is used up, so 4 files could not be read and were not searched; only files already read can still be searched. Work with the files already read.",
+    });
+    expect(reads).toEqual(["src/b.ts"]);
+  });
+
+  it("adds the budget note to a search that found matches", async () => {
+    const { source, reads } = budgetedSource(1);
+    const result = await setup({ source }).run("search_code", { query: "EVAL(", path: null });
+    expect(result.ok).toBe(true);
+    expect(result.summary).toBe("1 match in 1 file (file-read budget used up)");
+    expect(result.content).toContain("src/a.ts:3: eval(input);");
+    expect(result.content).toContain(`(${BUDGET_USED}, so 4 files could not be read and were not searched;`);
+    expect(result.content).not.toContain("src/b.ts");
+    expect(reads).toEqual(["src/a.ts"]);
+  });
+
+  it("keeps the budget note when the output limit cuts the matches", async () => {
+    const files = Object.fromEntries(Array.from({ length: 4 }, (_, index) => [`f${index}.ts`, "hit\n".repeat(20)]));
+    const inner = createMemorySource({ info: { label: "o/r" }, files });
+    const source = cachedSource(inner, { maxFileReads: 2 });
+    const result = await setup({ source, changedFiles: null, limits: { maxToolResultChars: 600 } }).run(
+      "search_code",
+      { query: "hit", path: null },
+    );
+    expect(result.content.length).toBeLessThanOrEqual(600);
+    expect(result.content).toContain("Output limit of 600 characters reached");
+    expect(result.content).toContain(`(${BUDGET_USED}, so 2 files could not be read`);
+    expect(result.summary).toMatch(/file-read budget used up\)$/);
   });
 });
 

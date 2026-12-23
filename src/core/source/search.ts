@@ -3,9 +3,11 @@
  *
  * The query comes from the model, so it is never compiled as a regular expression: matching is a case-insensitive
  * substring test per line. Work is bounded by `maxSearchFiles` file reads, `maxFileBytes` per file (checked from the
- * listed size, before reading) and `maxMatches` results. Only paths the source lists are read.
+ * listed size, before reading) and `maxMatches` results. Only paths the source lists are read. Reads refused by the
+ * run's file-read budget (`cachedSource`'s `maxFileReads`) are counted in `filesOverBudget`, so callers can say so.
  */
 import { InputError, SourceError } from "../errors";
+import { isFileReadBudgetError } from "./cache";
 import { isPathWithin, isProbablyBinary, isSearchablePath, normaliseSourcePath } from "./paths";
 import type { CodeSource, FileContent, SourceFile } from "./types";
 
@@ -49,6 +51,11 @@ export interface SearchResult {
   filesScanned: number;
   /** Files under `path` skipped: not searchable by path, over `maxFileBytes`, binary, or unreadable. */
   filesSkipped: number;
+  /**
+   * Files left unread because the run's file-read budget is used up (`FileReadBudgetError`); not in `filesSkipped`.
+   * Files already read earlier in the run are still searched (cache hits are free).
+   */
+  filesOverBudget: number;
   /** True when more matches exist than returned, or files were left unread because of `maxSearchFiles`. */
   truncated: boolean;
 }
@@ -102,7 +109,8 @@ function scanOrder(listed: SourceFile[], changedPaths: string[]): SourceFile[] {
 /**
  * Searches `source` for `query`. Throws `InputError` for a bad query and `SourceError('invalid_path')` for a bad
  * `path`; errors from `info`-level calls (`listFiles`, `changedFiles`) propagate. A `SourceError` reading one file
- * skips that file; any other error (including an abort) rejects the search.
+ * skips that file (a refused read over the file-read budget counts in `filesOverBudget`; the scan goes on, since
+ * cached files are still readable); any other error (including an abort) rejects the search.
  */
 export async function searchSource(
   source: CodeSource,
@@ -130,6 +138,7 @@ export async function searchSource(
 
   const matches: SearchMatch[] = [];
   let filesScanned = 0;
+  let filesOverBudget = 0;
   let truncated = false;
   let next = 0;
 
@@ -167,7 +176,8 @@ export async function searchSource(
       if (!outcome.ok) {
         signal?.throwIfAborted();
         if (!(outcome.error instanceof SourceError)) throw outcome.error;
-        filesSkipped++;
+        if (isFileReadBudgetError(outcome.error)) filesOverBudget++;
+        else filesSkipped++;
       } else if (isProbablyBinary(outcome.file.content)) {
         filesSkipped++;
       } else {
@@ -180,5 +190,5 @@ export async function searchSource(
     }
   }
 
-  return { matches, filesScanned, filesSkipped, truncated };
+  return { matches, filesScanned, filesSkipped, filesOverBudget, truncated };
 }

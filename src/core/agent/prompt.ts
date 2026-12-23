@@ -62,8 +62,8 @@ const SEVERITY_GUIDE: Record<Severity, string> = {
 export interface AgentSystemPromptOptions {
   /** True when the target has a diff (a pull request with changed files); offers and starts with `get_pr_diff`. */
   hasDiff: boolean;
-  /** The run's limits; the prompt states the step, tool-call and finding budget. */
-  limits: Pick<AgentLimits, "maxSteps" | "maxToolCalls" | "maxFindings">;
+  /** The run's limits; the prompt states the step, tool-call, file-read and finding budget. */
+  limits: Pick<AgentLimits, "maxSteps" | "maxToolCalls" | "maxFindings" | "maxFileReads">;
   /**
    * (P4 specialists) What this reviewer concentrates on, e.g. "security: injection, auth, secrets". Written by core,
    * never by users; blank values are ignored.
@@ -113,7 +113,7 @@ export function buildAgentSystemPrompt({ hasDiff, limits, focus }: AgentSystemPr
 Call finish exactly once, at the end, with a 1-3 sentence summary of the code quality and the main problems, and an overallScore from 1 to 10 (1 = critical issues, 10 = excellent code). The review ends after that turn; findings must be reported before or with finish.`,
 
     `## Budget
-You have at most ${limits.maxSteps} replies (steps) and ${limits.maxToolCalls} tool calls, and you can report at most ${limits.maxFindings} findings. Prioritise the most important problems and leave room to call finish; if the run hits a limit before finish, it stops with only the findings already reported.`,
+You have at most ${limits.maxSteps} replies (steps) and ${limits.maxToolCalls} tool calls, and you can report at most ${limits.maxFindings} findings. The whole review can read at most ${limits.maxFileReads} distinct files: every file read_file or search_code reads counts once, and reading a file again is free; once the budget is used, only files already read can be read or searched. Prioritise the most important problems and leave room to call finish; if the run hits a limit before finish, it stops with only the findings already reported.`,
   ];
 
   const trimmedFocus = focus?.trim();

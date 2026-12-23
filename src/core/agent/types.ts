@@ -43,6 +43,11 @@ export interface AgentLimits {
   maxFindings: number;
   /** Text files one `search_code` call may scan. */
   maxSearchFiles: number;
+  /**
+   * Distinct files the whole run may load from its source (each a GitHub request); rereading a file already read is
+   * free. Enforced by `cachedSource`, so parallel loops sharing one cached source share the budget.
+   */
+  maxFileReads: number;
   /** `maxTokens` sent with each provider call. */
   maxOutputTokensPerTurn: number;
 }
@@ -59,6 +64,7 @@ export const DEFAULT_AGENT_LIMITS: Readonly<AgentLimits> = Object.freeze({
   maxToolResultChars: 24_000,
   maxFindings: 30,
   maxSearchFiles: 60,
+  maxFileReads: 200,
   maxOutputTokensPerTurn: 16_000,
 });
 
@@ -72,6 +78,7 @@ export const HARD_AGENT_LIMITS: Readonly<AgentLimits> = Object.freeze({
   maxToolResultChars: 48_000,
   maxFindings: 60,
   maxSearchFiles: 120,
+  maxFileReads: 400,
   maxOutputTokensPerTurn: 32_000,
 });
 

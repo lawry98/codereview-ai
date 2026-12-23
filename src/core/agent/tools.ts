@@ -459,15 +459,26 @@ async function runSearchCode(
   const searched = `searched ${plural(result.filesScanned, "file")}${
     result.filesSkipped > 0 ? `, skipped ${result.filesSkipped}` : ""
   }`;
+  const overBudget =
+    result.filesOverBudget > 0
+      ? `The run's file-read budget is used up, so ${plural(result.filesOverBudget, "file")} could not be read and ${
+          result.filesOverBudget === 1 ? "was" : "were"
+        } not searched; only files already read can still be searched. Work with the files already read.`
+      : null;
   const stoppedEarly = result.truncated
     ? "The search stopped early (match or file limit), so more matches may exist; narrow it with a more specific query or a path prefix."
     : null;
+  const caveats = [overBudget, stoppedEarly].filter((text): text is string => text !== null);
 
   if (matches.length === 0) {
     return {
       ok: true,
-      content: clip(`No matches (${searched}).${stoppedEarly ? ` ${stoppedEarly}` : ""}`, max),
-      summary: result.truncated ? "No matches (search stopped early)" : "No matches",
+      content: clip([`No matches (${searched}).`, ...caveats].join(" "), max),
+      summary: overBudget
+        ? "No matches (file-read budget used up)"
+        : result.truncated
+          ? "No matches (search stopped early)"
+          : "No matches",
     };
   }
 
@@ -485,8 +496,9 @@ async function runSearchCode(
       parts.push(
         `(Output limit of ${max} characters reached: showing ${shown} of ${matches.length} matches. Narrow the search with a more specific query or a path prefix.)`,
       );
-    } else if (stoppedEarly) {
-      parts.push(`(${stoppedEarly})`);
+      if (overBudget) parts.push(`(${overBudget})`);
+    } else {
+      for (const caveat of caveats) parts.push(`(${caveat})`);
     }
     return parts.join("\n");
   };
@@ -496,6 +508,7 @@ async function runSearchCode(
   const notes: string[] = [];
   if (fitted.shown < matches.length) notes.push(`${fitted.shown} shown, output limit`);
   if (result.truncated) notes.push("more not shown");
+  if (overBudget) notes.push("file-read budget used up");
   return { ok: true, content: fitted.content, summary: notes.length ? `${headline} (${notes.join("; ")})` : headline };
 }
 

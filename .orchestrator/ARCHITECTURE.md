@@ -82,7 +82,9 @@ interface CodeSource { readonly kind: 'github_pr'|'github_repo'|'memory';       
 - `createGitHubSource(target, { client, maxFileBytes })`: PR = pulls.get + pulls.listFiles (paginated, <= 300) + git.getTree
   (head sha, recursive) + repos.getContent (raw, ref = head sha); repo = repos.get + repos.getCommit(ref ?? default branch)
   -> sha, then tree/content. Reads only paths in the tree, size checked from the tree first, NUL bytes -> `binary`.
-- `cachedSource(source)` memoises calls per run (failures evicted). `searchSource(source, { query, path }, limits)`: literal,
+- `cachedSource(source, { maxFileReads? })` memoises calls per run (failures evicted); cache misses of `readFile` count
+  against `maxFileReads`, and past it uncached reads reject with `FileReadBudgetError` (`source_unavailable`, not
+  retryable) without calling the source (P1-FIX-01). `searchSource(source, { query, path }, limits)`: literal,
   case-insensitive (no user regex), changed files first, <= `maxSearchFiles` text files, <= 50 matches; any source kind.
 - Fixtures `{ recordedAt, entries: [{ method, path, status, headers (allowlist), body | bodyText }] }` replay through
   `createFixtureFetch`; `npm run fixtures:github` records them via the real source with GITHUB_TOKEN and refuses to write a
@@ -108,7 +110,7 @@ type AgentOutcome = Omit<ReviewOutcome, 'result'> & { result: ReviewResultWithId
   deadline])` -> append assistant message verbatim -> run tool calls in order (unknown tool / bad input -> `isError` result)
   -> one user message answering every call. Text-only turn -> one nudge; a second -> `no_tool_call`.
 - `DEFAULT_AGENT_LIMITS = { maxSteps: 20, maxToolCalls: 60, maxTotalTokens: 400_000, maxWallTimeMs: 240_000, maxFileBytes:
-  200_000, maxToolResultChars: 24_000, maxFindings: 30, maxSearchFiles: 60, maxOutputTokensPerTurn: 16_000 }`;
+  200_000, maxToolResultChars: 24_000, maxFindings: 30, maxSearchFiles: 60, maxFileReads: 200, maxOutputTokensPerTurn: 16_000 }`;
   `resolveAgentLimits(overrides)` lets callers lower them, never exceed `HARD_AGENT_LIMITS` (2x defaults).
 - A limit stop still ends with `done` (findings kept; if finish was never called: summary "Review stopped early (<reason>)
   ...", score `scoreFromFindings`). Source/provider errors and aborts -> `error` event, then rethrow (like `reviewCode`).

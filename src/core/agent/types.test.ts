@@ -48,8 +48,11 @@ describe("agent limits", () => {
       maxToolResultChars: 24_000,
       maxFindings: 30,
       maxSearchFiles: 60,
+      maxFileReads: 200,
       maxOutputTokensPerTurn: 16_000,
     });
+    expect(HARD_AGENT_LIMITS.maxFileReads).toBe(400);
+    expect(AGENT_LIMIT_NAMES).toContain("maxFileReads");
   });
 
   it("caps every limit at twice its default", () => {
@@ -92,6 +95,16 @@ describe("resolveAgentLimits", () => {
     expect(resolveAgentLimits({ maxSteps: 41 }).maxSteps).toBe(40);
     expect(resolveAgentLimits({ maxTotalTokens: 10_000_000 }).maxTotalTokens).toBe(800_000);
     expect(resolveAgentLimits({ maxWallTimeMs: Number.POSITIVE_INFINITY }).maxWallTimeMs).toBe(480_000);
+  });
+
+  it("resolves the file-read budget like the other limits", () => {
+    expect(resolveAgentLimits().maxFileReads).toBe(200);
+    expect(resolveAgentLimits({ maxFileReads: 25.7 }).maxFileReads).toBe(25);
+    expect(resolveAgentLimits({ maxFileReads: 400 }).maxFileReads).toBe(400);
+    expect(resolveAgentLimits({ maxFileReads: 5_000 }).maxFileReads).toBe(400);
+    expect(resolveAgentLimits({ maxFileReads: Number.POSITIVE_INFINITY }).maxFileReads).toBe(400);
+    expect(resolveAgentLimits({ maxFileReads: 0 }).maxFileReads).toBe(200);
+    expect(resolveAgentLimits({ maxFileReads: "9" } as unknown as Partial<AgentLimits>).maxFileReads).toBe(200);
   });
 
   it.each([0, -1, -0.5, Number.NaN, Number.NEGATIVE_INFINITY, 0.9])("falls back to the default for %s", (value) => {

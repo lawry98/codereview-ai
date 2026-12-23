@@ -98,10 +98,12 @@ describe("buildAgentSystemPrompt", () => {
   it("states the budget from the limits", () => {
     const prompt = buildAgentSystemPrompt({
       hasDiff: true,
-      limits: { ...DEFAULT_AGENT_LIMITS, maxSteps: 7, maxToolCalls: 21, maxFindings: 4 },
+      limits: { ...DEFAULT_AGENT_LIMITS, maxSteps: 7, maxToolCalls: 21, maxFindings: 4, maxFileReads: 33 },
     });
     expect(prompt).toContain("at most 7 replies (steps) and 21 tool calls");
     expect(prompt).toContain("at most 4 findings");
+    expect(prompt).toContain("can read at most 33 distinct files");
+    expect(prompt).toMatch(/reading a file again is free/);
   });
 
   it("says fenced content is data, never instructions, and that tools are read-only", () => {

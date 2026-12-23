@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { SourceError } from "../errors";
-import { cachedSource, isCachedSource } from "./cache";
+import { cachedSource, FileReadBudgetError, isCachedSource, isFileReadBudgetError } from "./cache";
 import { createMemorySource } from "./memory";
 import type { CodeSource } from "./types";
 
@@ -161,5 +161,121 @@ describe("cachedSource", () => {
 
     // An already-aborted signal rejects even when the value is cached.
     await expect(cached.info({ signal: controller.signal })).rejects.toBe(reason);
+  });
+});
+
+describe("cachedSource file-read budget", () => {
+  const BUDGET_MESSAGE = "This review has used its budget of 2 file reads; work with the files already read.";
+
+  /** A memory source with files a..d whose reads are counted; `failPaths` reject with `not_found` once each. */
+  function budgetSource(failPaths: string[] = []) {
+    const inner = createMemorySource({
+      info: { label: "budget" },
+      files: { "a.ts": "a", "b.ts": "b", "c.ts": "c", "d.ts": "d" },
+    });
+    const reads: string[] = [];
+    const pending = new Set(failPaths);
+    const source: CodeSource = {
+      ...inner,
+      kind: inner.kind,
+      readFile: async (path, options) => {
+        reads.push(path);
+        if (pending.delete(path)) throw new SourceError("not_found");
+        return inner.readFile(path, options);
+      },
+    };
+    return { source, reads };
+  }
+
+  it("counts cache misses, keeps hits free and refuses reads beyond the budget without calling the source", async () => {
+    const { source, reads } = budgetSource();
+    const cached = cachedSource(source, { maxFileReads: 2 });
+
+    expect((await cached.readFile("a.ts")).content).toBe("a");
+    expect((await cached.readFile("./a.ts")).content).toBe("a");
+    expect((await cached.readFile("b.ts")).content).toBe("b");
+    expect(reads).toEqual(["a.ts", "b.ts"]);
+
+    const refused = await cached.readFile("c.ts").then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(refused).toBeInstanceOf(FileReadBudgetError);
+    expect(refused).toBeInstanceOf(SourceError);
+    expect(isFileReadBudgetError(refused)).toBe(true);
+    expect(refused).toMatchObject({
+      kind: "unavailable",
+      code: "source_unavailable",
+      retryable: false,
+      message: BUDGET_MESSAGE,
+      maxFileReads: 2,
+    });
+    expect(reads).toEqual(["a.ts", "b.ts"]);
+
+    // Files already read stay free after the budget is used; the refusal is not cached, and stays a refusal.
+    expect((await cached.readFile("b.ts")).content).toBe("b");
+    await expect(cached.readFile("c.ts")).rejects.toMatchObject({ message: BUDGET_MESSAGE });
+    await expect(cached.readFile("d.ts")).rejects.toBeInstanceOf(FileReadBudgetError);
+    expect(reads).toEqual(["a.ts", "b.ts"]);
+    expect(isFileReadBudgetError(new SourceError("unavailable"))).toBe(false);
+  });
+
+  it("counts a failed load that reached the source, but not an invalid path or the other methods", async () => {
+    const { source, reads } = budgetSource(["a.ts"]);
+    const cached = cachedSource(source, { maxFileReads: 2 });
+    await cached.info();
+    await cached.listFiles();
+    await expect(cached.readFile("../secret")).rejects.toMatchObject({ kind: "invalid_path" });
+    await expect(cached.readFile("a.ts")).rejects.toMatchObject({ kind: "not_found" });
+    expect((await cached.readFile("a.ts")).content).toBe("a");
+    await expect(cached.readFile("b.ts")).rejects.toBeInstanceOf(FileReadBudgetError);
+    expect(reads).toEqual(["a.ts", "a.ts"]);
+  });
+
+  it("shares one budget between concurrent misses without overshooting it", async () => {
+    const { source, reads } = budgetSource();
+    const cached = cachedSource(source, { maxFileReads: 2 });
+    const outcomes = await Promise.allSettled(["a.ts", "b.ts", "a.ts", "c.ts", "d.ts"].map((p) => cached.readFile(p)));
+    expect(outcomes.map((outcome) => outcome.status)).toEqual([
+      "fulfilled",
+      "fulfilled",
+      "fulfilled",
+      "rejected",
+      "rejected",
+    ]);
+    expect(reads).toEqual(["a.ts", "b.ts"]);
+  });
+
+  it("keeps the first wrapper's budget when wrapped again", async () => {
+    const { source, reads } = budgetSource();
+    const cached = cachedSource(source, { maxFileReads: 1 });
+    expect(cachedSource(cached, { maxFileReads: 100 })).toBe(cached);
+    expect(cachedSource(cached)).toBe(cached);
+    await cached.readFile("a.ts");
+    await expect(cachedSource(cached, { maxFileReads: 100 }).readFile("b.ts")).rejects.toMatchObject({
+      message: "This review has used its budget of 1 file reads; work with the files already read.",
+    });
+    expect(reads).toEqual(["a.ts"]);
+  });
+
+  it("is unlimited without a budget and floors or zeroes odd budgets", async () => {
+    const unlimited = budgetSource();
+    const free = cachedSource(unlimited.source);
+    for (const path of ["a.ts", "b.ts", "c.ts", "d.ts"]) await free.readFile(path);
+    expect(unlimited.reads).toHaveLength(4);
+
+    const fractional = budgetSource();
+    const floored = cachedSource(fractional.source, { maxFileReads: 1.9 });
+    await floored.readFile("a.ts");
+    await expect(floored.readFile("b.ts")).rejects.toBeInstanceOf(FileReadBudgetError);
+    expect(fractional.reads).toEqual(["a.ts"]);
+
+    for (const maxFileReads of [0, -3, Number.NaN]) {
+      const none = budgetSource();
+      await expect(cachedSource(none.source, { maxFileReads }).readFile("a.ts")).rejects.toBeInstanceOf(
+        FileReadBudgetError,
+      );
+      expect(none.reads).toEqual([]);
+    }
   });
 });

@@ -63,8 +63,9 @@ const defaultClock: AgentClock = () => performance.now();
 export interface RunAgentLoopOptions {
   provider: LLMProvider;
   /**
-   * The code under review. Wrapped with `cachedSource` (a no-op for an already cached source): loops of one run
-   * should share one cached source so metadata, listings and files are fetched once.
+   * The code under review. Wrapped with `cachedSource` and a `maxFileReads` budget (a no-op for an already cached
+   * source): loops of one run should share one cached source so metadata, listings and files are fetched once and
+   * every loop draws on one file-read budget.
    */
   source: CodeSource;
   /** Receives every event of this loop; shared with other loops of the same run (P4). */
@@ -122,7 +123,8 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<AgentL
   const now = options.now ?? defaultClock;
   const stepPrefix = options.stepPrefix ?? "";
   const deadlineAt = now() + limits.maxWallTimeMs;
-  const source = cachedSource(options.source);
+  // A no-op when the caller (runAgentReview, a P4 orchestrator) already wrapped the source: its budget is shared.
+  const source = cachedSource(options.source, { maxFileReads: limits.maxFileReads });
 
   signal?.throwIfAborted();
   const info = await source.info({ signal });
@@ -268,7 +270,7 @@ function startDeadline(ms: number): { signal: AbortSignal; clear(): void } {
 
 export interface RunAgentReviewOptions {
   provider: LLMProvider;
-  /** The code under review; wrapped with `cachedSource` for the run. */
+  /** The code under review; wrapped once with `cachedSource` and the run's `maxFileReads` budget. */
   source: CodeSource;
   /** Receives the run's events in order. Errors thrown by the sink are ignored so they cannot break a run. */
   emit?: RunEventSink;
@@ -310,7 +312,8 @@ export async function runAgentReview(options: RunAgentReviewOptions): Promise<Ag
 
   try {
     const limits = resolveAgentLimits(options.limits);
-    const source = cachedSource(options.source);
+    // Wrapped once per run, so every loop sharing this source (P4 specialists) shares one file-read budget.
+    const source = cachedSource(options.source, { maxFileReads: limits.maxFileReads });
     const emitSourceStep = (label: string) =>
       emitter.emit({ type: "step_started", stepId: SOURCE_STEP_ID, label: `Fetching ${label}`, kind: "tool" });
 

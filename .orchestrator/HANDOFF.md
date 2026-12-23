@@ -3,7 +3,7 @@
 - Phase 1 starting sha: c7ac14e
 - Last pushed sha: c7ac14e (Phase 0 complete)
 - Done: P1-T01..T14 (last commit dd1e7a5)
-- In flight: P1 PHASE GATE round 1
+- In flight: P1-FIX-01 solo → gate round 2
 - Next: Phase 2 planner
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)

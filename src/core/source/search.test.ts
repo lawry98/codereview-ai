@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { InputError, SourceError } from "../errors";
+import { cachedSource } from "./cache";
 import { createMemorySource, type MemorySourceOptions } from "./memory";
 import {
   DEFAULT_MAX_SEARCH_MATCHES,
@@ -71,6 +72,7 @@ describe("searchSource", () => {
       ],
       filesScanned: 1,
       filesSkipped: 0,
+      filesOverBudget: 0,
       truncated: false,
     });
   });
@@ -136,7 +138,13 @@ describe("searchSource", () => {
     const result = await searchSource(source, { query: "nothing" }, { ...LIMITS, maxSearchFiles });
     expect(reads).toHaveLength(maxSearchFiles);
     expect(reads).toEqual(Object.keys(files).slice(0, maxSearchFiles));
-    expect(result).toEqual({ matches: [], filesScanned: maxSearchFiles, filesSkipped: 0, truncated: true });
+    expect(result).toEqual({
+      matches: [],
+      filesScanned: maxSearchFiles,
+      filesSkipped: 0,
+      filesOverBudget: 0,
+      truncated: true,
+    });
 
     const all = await searchSource(source, { query: "nothing" }, { ...LIMITS, maxSearchFiles: 100 });
     expect(all.truncated).toBe(false);
@@ -176,6 +184,30 @@ describe("searchSource", () => {
     const result = await searchSource(source, { query: "hit" }, LIMITS);
     expect(result.matches).toEqual([{ path: "b.ts", line: 1, text: "hit" }]);
     expect(result.filesSkipped).toBe(1);
+  });
+
+  it("counts reads refused by the file-read budget separately and still searches files already read", async () => {
+    const { source, reads } = recordingSource(memory({ "a.ts": "hit", "b.ts": "hit", "c.ts": "hit", "d.ts": "miss" }));
+    const cached = cachedSource(source, { maxFileReads: 2 });
+    await cached.readFile("c.ts");
+
+    const result = await searchSource(cached, { query: "hit" }, LIMITS);
+    // a.ts uses the last unit of budget; b.ts and d.ts are refused; c.ts was read before, so it is free.
+    expect(reads).toEqual(["c.ts", "a.ts"]);
+    expect(result).toEqual({
+      matches: [
+        { path: "a.ts", line: 1, text: "hit" },
+        { path: "c.ts", line: 1, text: "hit" },
+      ],
+      filesScanned: 2,
+      filesSkipped: 0,
+      filesOverBudget: 2,
+      truncated: false,
+    });
+
+    const again = await searchSource(cached, { query: "hit", path: "b.ts" }, LIMITS);
+    expect(again).toEqual({ matches: [], filesScanned: 0, filesSkipped: 0, filesOverBudget: 1, truncated: false });
+    expect(reads).toEqual(["c.ts", "a.ts"]);
   });
 
   it("skips binary content even when the source returns it", async () => {
