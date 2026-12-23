@@ -7,7 +7,7 @@ env: GITHUB_TOKEN yes; VERCEL_TOKEN no; UPSTASH no; docker CLI yes, daemon not r
 # Tasks
 ID | status | attempts | commit | note
 P0-plan | done | 1 | b397ca1 | 9 tasks, 12 decisions
-P0-T01 | todo | 0 | - | deps, vitest, npm test, CI
+P0-T01 | done | 1 | 316a9c7 | deps, vitest, CI; babel override in package.json (keep)
 P0-T02 | todo | 0 | - | core contracts
 P0-T03 | todo | 0 | - | mock provider + structured helper
 P0-T04 | todo | 0 | - | anthropic adapter
