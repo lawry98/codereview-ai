@@ -1,7 +1,23 @@
 import { describe, expect, it } from "vitest";
 
-import { ReviewResultSchema } from "../review/schema";
-import { buildMockReview, createMockProvider, estimateTokens, mockTextResponse, mockToolCallResponse } from "./mock";
+import {
+  buildVerifierSystemPrompt,
+  buildVerifierUserPrompt,
+  FINDING_VERDICT_FORMAT,
+  FindingVerdictSchema,
+  numberedExcerpt,
+} from "../agent/verify-protocol";
+import { ReviewResultSchema, type Finding } from "../review/schema";
+import {
+  buildMockReview,
+  createMockProvider,
+  estimateTokens,
+  mockRuleCategories,
+  mockTextResponse,
+  mockToolCallResponse,
+} from "./mock";
+import { MOCK_VERDICT_PREFIX } from "./mock-verify";
+import { generateStructured } from "./structured";
 import type { ChatRequest, ChatResponse, StreamEvent } from "./types";
 
 function fenced(code: string, language: string): ChatRequest {
@@ -226,5 +242,95 @@ describe("createMockProvider", () => {
       expect(events.flatMap((event) => (event.type === "text_delta" ? [event.text] : [])).join("")).toBe(chat.text);
       expect(last.response).toEqual(chat);
     });
+  });
+});
+
+const VERIFY_JS = [
+  "function run(input) {",
+  "  // eval(input) was here",
+  "  const result = eval(input);",
+  "  if (result == null) return 0;",
+  "}",
+].join("\n");
+
+/** A verifier request as agent/verify-protocol.ts builds it, for a finding in `path` at `line`. */
+function verifierRequest(line: number, category: Finding["category"], path = "src/run.js", code = VERIFY_JS): ChatRequest {
+  const finding: Finding = {
+    category,
+    severity: "warning",
+    file: path,
+    line,
+    endLine: null,
+    issue: "Problem on this line.",
+    suggestion: "Fix it.",
+    fixedCode: null,
+  };
+  return {
+    system: buildVerifierSystemPrompt(),
+    messages: [
+      {
+        role: "user",
+        content: buildVerifierUserPrompt({ finding, excerpt: { path, ...numberedExcerpt(code, line, null) }, hunk: null }),
+      },
+    ],
+    responseFormat: { name: FINDING_VERDICT_FORMAT, schema: FindingVerdictSchema },
+  };
+}
+
+describe("default verifier mode", () => {
+  it("answers finding_verdict requests with a simulated verdict from the real heuristic rules", async () => {
+    const provider = createMockProvider();
+    const verdict = async (req: ChatRequest) => FindingVerdictSchema.parse(JSON.parse((await provider.chat(req)).text));
+
+    const kept = await verdict(verifierRequest(3, "security"));
+    expect(kept.decision).toBe("kept");
+    expect(kept.reason.startsWith(`${MOCK_VERDICT_PREFIX} line 3 matches a security pattern`)).toBe(true);
+    // The same pattern only in a comment, a rule of an incompatible category, a rule for another language.
+    expect((await verdict(verifierRequest(2, "security"))).decision).toBe("dropped");
+    expect((await verdict(verifierRequest(3, "performance"))).decision).toBe("dropped");
+    expect((await verdict(verifierRequest(4, "best_practice"))).decision).toBe("kept");
+    expect((await verdict(verifierRequest(4, "best_practice", "src/run.py"))).decision).toBe("dropped");
+    expect(provider.requests).toHaveLength(5);
+  });
+
+  it("works end to end through generateStructured", async () => {
+    const result = await generateStructured({
+      provider: createMockProvider(),
+      schema: FindingVerdictSchema,
+      name: FINDING_VERDICT_FORMAT,
+      system: buildVerifierSystemPrompt(),
+      messages: verifierRequest(3, "bug").messages,
+      maxTokens: 1_024,
+    });
+    expect(result.attempts).toBe(1);
+    expect(result.value.decision).toBe("kept");
+    expect(result.model).toBe("mock-1");
+  });
+
+  it("dispatches on the format name only: without it the same prompt gets the snippet heuristic", async () => {
+    const plain: ChatRequest = { ...verifierRequest(3, "security"), responseFormat: undefined };
+    const response = await createMockProvider().chat(plain);
+    expect(ReviewResultSchema.safeParse(JSON.parse(response.text)).success).toBe(true);
+  });
+
+  it("lets a script take precedence over the verifier", async () => {
+    const provider = createMockProvider({ script: [mockTextResponse('{"decision":"dropped","reason":"Scripted."}')] });
+    expect(JSON.parse((await provider.chat(verifierRequest(3, "security"))).text)).toEqual({
+      decision: "dropped",
+      reason: "Scripted.",
+    });
+  });
+});
+
+describe("mockRuleCategories", () => {
+  it("returns the category of every rule for the language that matches the line", () => {
+    expect(mockRuleCategories("if (eval(x) == y) {}", "javascript")).toEqual(["security", "best_practice"]);
+    expect(mockRuleCategories("except:", "python")).toEqual(["bug"]);
+    expect(mockRuleCategories("return 1;", "javascript")).toEqual([]);
+  });
+
+  it("applies only language-agnostic rules when the language is unknown, as buildMockReview does", () => {
+    expect(mockRuleCategories("eval(x) == y", undefined)).toEqual([]);
+    expect(mockRuleCategories("SELECT * FROM t", undefined)).toEqual(["performance"]);
   });
 });

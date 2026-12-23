@@ -3,6 +3,9 @@
  *
  * - Scripted mode (`script`): returns the given responses in order, across `chat()` and `stream()` calls.
  *   Function entries are called with the request, so tests can assert on it or build the reply from it.
+ * - Default mode (no script), verifier requests (`responseFormat.name` is `FINDING_VERDICT_FORMAT`): the
+ *   deterministic Mock verifier of mock-verify.ts (re-runs the pattern heuristics on the cited lines; "Simulated
+ *   check ..." reasons).
  * - Default mode (no script), agent requests (`req.tools` includes `finish`): plays the deterministic agent policy
  *   of mock-agent.ts (diff or file list -> read -> report heuristic findings -> finish).
  * - Default mode, any other request: returns a `ReviewResult` JSON computed from the code in the request with simple
@@ -12,6 +15,7 @@
  * returns is simulated (`simulated: true`) and must be labelled that way by surfaces. It never makes network calls.
  */
 import { scoreFromFindings } from "../agent/findings";
+import { FINDING_VERDICT_FORMAT } from "../agent/verify-protocol";
 import type { FindingCategory, LanguageId, ReviewResult, Severity } from "../review/schema";
 import {
   estimateTokens,
@@ -20,6 +24,7 @@ import {
   mockAgentResponse,
   serializeRequest,
 } from "./mock-agent";
+import { mockVerifierResponse } from "./mock-verify";
 import type {
   ChatOptions,
   ChatRequest,
@@ -56,6 +61,7 @@ export function createMockProvider(options: MockProviderOptions = {}): MockProvi
     opts?.signal?.throwIfAborted();
     requests.push(req);
     if (!script) {
+      if (isVerifierRequest(req)) return mockVerifierResponse(req, { matchesRule: mockRuleCategories });
       return isAgentRequest(req) ? mockAgentResponse(req, { buildReview: buildMockReview }) : heuristicResponse(req);
     }
     const entry = script[cursor];
@@ -137,6 +143,11 @@ function splitIntoDeltas(text: string): string[] {
 // ---------------------------------------------------------------------------------------------------------
 // Default mode: agent policy dispatch and heuristic review
 // ---------------------------------------------------------------------------------------------------------
+
+/** Verifier calls ask for the `finding_verdict` structured output (agent/verify-protocol.ts). */
+function isVerifierRequest(req: ChatRequest): boolean {
+  return req.responseFormat?.name === FINDING_VERDICT_FORMAT;
+}
 
 /** Agent runs offer the agent tools, which always include `finish` (agent/tools.ts). */
 function isAgentRequest(req: ChatRequest): boolean {
@@ -352,6 +363,16 @@ function rulesFor(language: string | undefined): Rule[] {
   return RULES.filter(
     (rule) => !rule.languages || (language !== undefined && rule.languages.includes(language as LanguageId)),
   );
+}
+
+/**
+ * The categories of the heuristic rules for `language` that match `line`, in rule order (one entry per matching rule).
+ * Injected into the Mock verifier, so it re-checks findings with exactly the rules the Mock reviews with.
+ */
+export function mockRuleCategories(line: string, language: string | undefined): FindingCategory[] {
+  return rulesFor(language)
+    .filter((rule) => rule.test(line))
+    .map((rule) => rule.category);
 }
 
 /**
