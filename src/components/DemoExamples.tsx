@@ -23,7 +23,8 @@ import { SUPPORTED_LANGUAGES } from '@/types';
  * `useDemoExamples()` loads the summaries from `GET /api/demo/examples` and validates them; `DemoExamples` is
  * presentational, so the page decides what replaying or running an example does. Bundled recordings made without an
  * AI provider are Mock runs: their cards say "Simulated recording" so they are never mistaken for real AI results.
- * Example text comes from the catalog and is rendered as plain text.
+ * A recording of a multi-agent review (`recordingMode`) also gets a "Multi-agent" badge; the Simulated label is shown
+ * either way. Example text comes from the catalog and is rendered as plain text.
  */
 
 /** `GET DEMO_EXAMPLES_ENDPOINT`'s body. */
@@ -36,6 +37,10 @@ export const DEMO_EXAMPLES_MESSAGES = {
   empty: 'No demo examples are available yet.',
   noRecording: 'No recorded run yet: try it live instead.',
 } as const;
+
+/** Tooltip of the "Multi-agent" badge of a recording made in multi-agent mode. */
+export const MULTI_AGENT_RECORDING_TITLE =
+  'Recorded as a multi-agent review: four specialists reviewed in parallel, then a verifier checked each finding.';
 
 export interface DemoExamplesState {
   examples: DemoExampleSummary[];
@@ -170,6 +175,7 @@ function DemoExampleCard({ example, onReplay, onRunLive, disabled, liveActionHin
   const liveHintId = `${id}-live-hint`;
   const bugsId = `${id}-bugs`;
   const hasRecording = example.recordingId !== null;
+  const multiAgentRecording = hasRecording && example.recordingMode === 'multi-agent';
 
   return (
     <Card className="w-full gap-4">
@@ -224,6 +230,15 @@ function DemoExampleCard({ example, onReplay, onRunLive, disabled, liveActionHin
                 </Badge>
               ) : (
                 <span>No key or credits needed</span>
+              )}
+              {/* The space keeps the two labels apart in the button's accessible description. */}
+              {multiAgentRecording && (
+                <>
+                  {' '}
+                  <Badge variant="outline" title={MULTI_AGENT_RECORDING_TITLE}>
+                    Multi-agent
+                  </Badge>
+                </>
               )}
             </div>
           </div>

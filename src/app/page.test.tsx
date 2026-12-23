@@ -697,3 +697,207 @@ describe('Home page', () => {
     expect(screen.getByText(SUMMARY)).toBeInTheDocument();
   });
 });
+
+describe('Home page: multi-agent review', () => {
+  const MULTI_AGENT_NOTE =
+    'For live runs: four specialists review in parallel, then a verifier checks each finding. More thorough, but it ' +
+    'takes longer; same limits and still one free run. Sandbox proofs only when the server has a sandbox.';
+  const SIMULATED_RUN_NOTE = 'Produced by the deterministic Mock provider, not a real AI model.';
+
+  function multiAgentSwitch(): HTMLElement {
+    return screen.getByRole('switch', { name: 'Multi-agent review' });
+  }
+
+  function liveRunResponse(): Response {
+    return sseResponse(stamp([...STEPS, DONE]).map(encodeSseEvent));
+  }
+
+  /** Clicks "Run live" on the example card once no other live run is in flight, then waits for the request. */
+  async function runExampleLive(user: ReturnType<typeof userEvent.setup>, calls: number) {
+    const runLive = within(await exampleCard()).getByRole('button', { name: /Run live/ });
+    await waitFor(() => expect(runLive).toBeEnabled());
+    await user.click(runLive);
+    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(calls));
+  }
+
+  it('offers a labelled switch, off by default, with an honest one-line explanation', async () => {
+    render(<Home />);
+    await exampleCard();
+
+    const toggle = multiAgentSwitch();
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(toggle).toHaveAttribute('type', 'button');
+    expect(toggle).toHaveAccessibleDescription(MULTI_AGENT_NOTE);
+    // No measured claim (no percentages or "x times" figures) in the explanation.
+    expect(MULTI_AGENT_NOTE).not.toMatch(/\d+(\.\d+)?\s*(%|x\b|times)/);
+    expect(screen.getByText(MULTI_AGENT_NOTE)).toBeInTheDocument();
+  });
+
+  it('sends no mode by default and mode "multi-agent" once switched on, for gallery and URL runs', async () => {
+    const user = userEvent.setup();
+    apiMock.mockImplementation(async () => liveRunResponse());
+    render(<Home />);
+
+    // Default: the single-agent body, unchanged.
+    await runExampleLive(user, 1);
+    expect(sentBody(apiMock.mock.calls[0])).toEqual({ demo: 'ts-sql-injection' });
+
+    await user.click(multiAgentSwitch());
+    expect(multiAgentSwitch()).toHaveAttribute('aria-checked', 'true');
+    await runExampleLive(user, 2);
+    expect(sentBody(apiMock.mock.calls[1])).toEqual({ demo: 'ts-sql-injection', mode: 'multi-agent' });
+
+    // The same switch applies to URL runs, and the form shows the mode next to Review.
+    await openGithubMode(user);
+    expect(multiAgentSwitch()).toHaveAttribute('aria-checked', 'true');
+    const review = screen.getByRole('button', { name: 'Review' });
+    expect(review).toHaveAccessibleDescription('Runs as a multi-agent review.');
+    await waitFor(() => expect(review).toBeEnabled());
+    await user.type(urlInput(), PR_URL);
+    await user.click(review);
+    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(3));
+    expect(sentBody(apiMock.mock.calls[2])).toEqual({ url: PR_URL, mode: 'multi-agent' });
+
+    // Example chips too.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: /Example repo/ }));
+    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(4));
+    expect(sentBody(apiMock.mock.calls[3])).toEqual({
+      url: 'https://github.com/lawry98/codereview-ai',
+      mode: 'multi-agent',
+    });
+
+    // Switched off again: no mode, and the form drops its note.
+    await user.click(multiAgentSwitch());
+    expect(multiAgentSwitch()).toHaveAttribute('aria-checked', 'false');
+    expect(screen.queryByText('Runs as a multi-agent review.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Review' })).not.toHaveAccessibleDescription();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(5));
+    expect(sentBody(apiMock.mock.calls[4])).toEqual({ url: 'https://github.com/lawry98/codereview-ai' });
+    expect(apiMock.mock.calls.every(([input]) => requestUrl(input) === REVIEW_ENDPOINT)).toBe(true);
+  });
+
+  it('toggles from the keyboard and from its label', async () => {
+    const user = userEvent.setup();
+    render(<Home />);
+    await exampleCard();
+
+    const toggle = multiAgentSwitch();
+    toggle.focus();
+    expect(toggle).toHaveFocus();
+    await user.keyboard(' ');
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+    await user.click(screen.getByText('Multi-agent review', { selector: 'label' }));
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+
+    // Reachable with Tab from the control before it (the BYOK panel's toggle).
+    toggle.blur();
+    screen.getByRole('button', { name: /Use your own API key/ }).focus();
+    await user.tab();
+    expect(toggle).toHaveFocus();
+  });
+
+  it('is not persisted and does not apply to snippet analyses or replays', async () => {
+    const user = userEvent.setup();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    apiMock.mockResolvedValueOnce(
+      jsonResponse(
+        {
+          summary: 'Simulated review of the snippet.',
+          overallScore: 7,
+          improvedCode: null,
+          findings: [],
+          simulated: true,
+          provider: 'mock',
+          model: 'mock-reviewer',
+        },
+        200,
+      ),
+    );
+    const { unmount } = render(<Home />);
+    await exampleCard();
+    await user.click(multiAgentSwitch());
+
+    // A replay plays the recording: no review request, whatever the switch says; it stays labelled Simulated.
+    await user.click(within(await exampleCard()).getByRole('button', { name: /Watch recorded run/ }));
+    await user.click(await screen.findByRole('button', { name: 'Show full run' }));
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+    expect(screen.getByText('Recorded run')).toBeInTheDocument();
+    expect(screen.getByText(SIMULATED_RUN_NOTE)).toBeInTheDocument();
+    expect(apiMock).not.toHaveBeenCalled();
+
+    // Snippet mode has no switch and its body never carries a mode.
+    await user.click(screen.getByRole('button', { name: 'Paste code' }));
+    expect(screen.queryByRole('switch', { name: 'Multi-agent review' })).not.toBeInTheDocument();
+    await user.type(await screen.findByPlaceholderText(/Paste your JavaScript code here/), 'eval(input)');
+    await user.click(screen.getByRole('button', { name: /Analyze Code/ }));
+    expect(await screen.findByText('Simulated review of the snippet.')).toBeInTheDocument();
+    expect(sentBody(apiMock.mock.calls[0])).toEqual({ code: 'eval(input)', language: 'javascript' });
+
+    // Back in a live mode the choice is still on for this page view...
+    await user.click(screen.getByRole('button', { name: 'Try an example' }));
+    expect(multiAgentSwitch()).toHaveAttribute('aria-checked', 'true');
+    expect(setItem).not.toHaveBeenCalled();
+    expect(document.cookie).toBe('');
+    expect(window.location.search).toBe('');
+    setItem.mockRestore();
+
+    // ...but a fresh page starts single-agent again.
+    unmount();
+    render(<Home />);
+    await exampleCard();
+    expect(multiAgentSwitch()).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('sends the visitor key with a multi-agent run and still never renders or stores it', async () => {
+    const user = userEvent.setup();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    apiMock.mockImplementation(async () => liveRunResponse());
+    render(<Home />);
+
+    await applyKey(user);
+    await user.click(multiAgentSwitch());
+    await runExampleLive(user, 1);
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+
+    expect(sentBody(apiMock.mock.calls[0])).toEqual({
+      demo: 'ts-sql-injection',
+      byok: { provider: 'anthropic', apiKey: BYOK_KEY },
+      mode: 'multi-agent',
+    });
+    expect(document.body.innerHTML).not.toContain(BYOK_KEY);
+    expect(setItem).not.toHaveBeenCalled();
+    expect(document.cookie).not.toContain(BYOK_KEY);
+    setItem.mockRestore();
+  });
+
+  it('badges multi-agent recordings in the gallery', async () => {
+    render(<Home />);
+
+    const card = await exampleCard();
+    expect(within(card).getByText('Multi-agent')).toBeInTheDocument();
+    expect(within(card).getByText('Simulated recording')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: /Watch recorded run/ })).toHaveAccessibleDescription(
+      'Simulated recording Multi-agent',
+    );
+
+    const gallery = screen.getByRole('list', { name: 'Demo examples' });
+    const unrecorded = within(gallery).getByRole('heading', { name: UNRECORDED_EXAMPLE.title }).closest('li');
+    expect(unrecorded).not.toBeNull();
+    expect(within(unrecorded as HTMLElement).queryByText('Multi-agent')).not.toBeInTheDocument();
+  });
+
+  it('shows no badge for a single-agent recording', async () => {
+    examples = [{ ...EXAMPLE, recordingMode: 'single-agent' }];
+    render(<Home />);
+
+    const card = await exampleCard();
+    expect(within(card).queryByText('Multi-agent')).not.toBeInTheDocument();
+    expect(within(card).getByText('Simulated recording')).toBeInTheDocument();
+  });
+});

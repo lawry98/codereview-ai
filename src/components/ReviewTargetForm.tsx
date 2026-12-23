@@ -3,6 +3,7 @@
 import { useId, useState, type FormEvent } from 'react';
 import { FolderGit2, GitPullRequest, Loader2, Search, Square } from 'lucide-react';
 
+import type { ReviewMode } from '@/core/events';
 import { MAX_GITHUB_URL_LENGTH, parseGitHubUrl } from '@/core/github/url';
 import type { ReviewTarget } from '@/core/source/types';
 import { Button } from '@/components/ui/button';
@@ -10,10 +11,14 @@ import { cn } from '@/lib/utils';
 
 /**
  * The GitHub URL input of the home page. Validates locally with core `parseGitHubUrl` (the same rules the server
- * applies), so invalid input shows an inline message and never reaches the network.
+ * applies), so invalid input shows an inline message and never reaches the network. The review mode is the page's
+ * (its "Multi-agent review" switch); the form only notes it under Review and keeps no mode of its own.
  */
 
 export const REVIEW_URL_PLACEHOLDER = 'https://github.com/owner/repo/pull/123';
+
+/** Shown under the Review button (and read as its description) while the page's multi-agent switch is on. */
+export const MULTI_AGENT_FORM_NOTE = 'Runs as a multi-agent review.';
 
 export const EXAMPLE_TARGETS = [
   { label: 'Example PR', url: 'https://github.com/lawry98/codereview-ai/pull/1', icon: GitPullRequest },
@@ -26,6 +31,8 @@ export interface ReviewTargetFormProps {
   /** Called with the trimmed URL and its parsed target, only for valid input. */
   onSubmit: (url: string, target: ReviewTarget) => void;
   onCancel: () => void;
+  /** The page's review mode for the next run; defaults to single-agent. */
+  reviewMode?: ReviewMode;
 }
 
 type Validation = { ok: true; url: string; target: ReviewTarget } | { ok: false; message: string; reason: string | null };
@@ -42,12 +49,19 @@ function validate(value: string): Validation {
   }
 }
 
-export default function ReviewTargetForm({ running, onSubmit, onCancel }: ReviewTargetFormProps) {
+export default function ReviewTargetForm({
+  running,
+  onSubmit,
+  onCancel,
+  reviewMode = 'single-agent',
+}: ReviewTargetFormProps) {
   const [value, setValue] = useState('');
   const [invalid, setInvalid] = useState<{ message: string; reason: string | null } | null>(null);
   const inputId = useId();
   const errorId = `${inputId}-error`;
   const hintId = `${inputId}-hint`;
+  const modeId = `${inputId}-mode`;
+  const multiAgent = reviewMode === 'multi-agent';
 
   const submit = (raw: string) => {
     if (running) return;
@@ -115,7 +129,13 @@ export default function ReviewTargetForm({ running, onSubmit, onCancel }: Review
           )}
         />
         <div className="flex gap-2">
-          <Button type="submit" size="lg" disabled={running} className="flex-1 sm:flex-none sm:min-w-[140px]">
+          <Button
+            type="submit"
+            size="lg"
+            disabled={running}
+            aria-describedby={multiAgent ? modeId : undefined}
+            className="flex-1 sm:flex-none sm:min-w-[140px]"
+          >
             {running ? <Loader2 aria-hidden className="animate-spin" /> : <Search aria-hidden />}
             {running ? 'Reviewing…' : 'Review'}
           </Button>
@@ -127,6 +147,12 @@ export default function ReviewTargetForm({ running, onSubmit, onCancel }: Review
           )}
         </div>
       </div>
+
+      {multiAgent && (
+        <p id={modeId} className="text-xs text-muted-foreground">
+          {MULTI_AGENT_FORM_NOTE}
+        </p>
+      )}
 
       {invalid && (
         <div id={errorId} role="alert" className="space-y-0.5 text-sm text-destructive">

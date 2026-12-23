@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import DemoExamples, {
   DEMO_EXAMPLES_MESSAGES,
+  MULTI_AGENT_RECORDING_TITLE,
   useDemoExamples,
   type DemoExamplesProps,
 } from '@/components/DemoExamples';
@@ -156,11 +157,47 @@ describe('DemoExamples', () => {
 
     const simulated = within(card(SQL.title)).getByText('Simulated recording');
     expect(simulated).toBeInTheDocument();
+    // SQL is a multi-agent recording: its mode badge follows the Simulated label, which stays.
     expect(within(card(SQL.title)).getByRole('button', { name: 'Watch recorded run' })).toHaveAccessibleDescription(
-      'Simulated recording',
+      'Simulated recording Multi-agent',
     );
     expect(within(card(RECORDED_LIVE.title)).queryByText('Simulated recording')).not.toBeInTheDocument();
     expect(within(card(RECORDED_LIVE.title)).getByRole('button', { name: 'Watch recorded run' })).toBeEnabled();
+  });
+
+  it('shows a "Multi-agent" badge only for recordings made in multi-agent mode', () => {
+    const MULTI_LIVE: DemoExampleSummary = {
+      ...RECORDED_LIVE,
+      slug: 'py-pagination-off-by-one',
+      title: 'Paginated listing endpoint',
+      recordingId: 'demo-py-pagination-off-by-one',
+      recordingMode: 'multi-agent',
+    };
+    renderGallery({ examples: [SQL, GO, RECORDED_LIVE, MULTI_LIVE] });
+
+    const sqlBadge = within(card(SQL.title)).getByText('Multi-agent');
+    expect(sqlBadge).toHaveAttribute('title', MULTI_AGENT_RECORDING_TITLE);
+    expect(within(card(SQL.title)).getByText('Simulated recording')).toBeInTheDocument();
+
+    // A multi-agent recording from a real provider gets the badge but is never called simulated.
+    const multiLive = within(card(MULTI_LIVE.title));
+    expect(multiLive.getByText('Multi-agent')).toBeInTheDocument();
+    expect(multiLive.queryByText('Simulated recording')).not.toBeInTheDocument();
+    expect(multiLive.getByRole('button', { name: 'Watch recorded run' })).toHaveAccessibleDescription(
+      'No key or credits needed Multi-agent',
+    );
+
+    // Single-agent recordings and examples without a recording get no mode badge.
+    const single = within(card(RECORDED_LIVE.title));
+    expect(single.queryByText('Multi-agent')).not.toBeInTheDocument();
+    expect(single.getByRole('button', { name: 'Watch recorded run' })).toHaveAccessibleDescription(
+      'No key or credits needed',
+    );
+    const unrecorded = within(card(GO.title));
+    expect(unrecorded.queryByText('Multi-agent')).not.toBeInTheDocument();
+    expect(unrecorded.getByRole('button', { name: 'Watch recorded run' })).toHaveAccessibleDescription(
+      DEMO_EXAMPLES_MESSAGES.noRecording,
+    );
   });
 
   it('disables "Watch recorded run" with an explanation when the example has no recording', async () => {

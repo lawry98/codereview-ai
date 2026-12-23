@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { Byok } from '@/core/byok';
-import { isTerminalEvent, type RunEvent } from '@/core/events';
+import { isTerminalEvent, type ReviewMode, type RunEvent } from '@/core/events';
 import { RECORDING_ID_PATTERN, RunRecordingSchema, type RunRecording } from '@/core/runs/recording';
 import { replayDelays } from '@/core/runs/replay';
 import {
@@ -31,7 +31,8 @@ import { readRunEventStream, SseProtocolError } from '@/lib/sse';
  * `null` then.
  *
  * A personal API key (`byok`) is sent in the body of that one request and kept nowhere else: not in state, refs, Web
- * Storage or cookies.
+ * Storage or cookies. The review mode (`StartReviewOptions.mode`) is sent only for a multi-agent run, so a single-agent
+ * request body is exactly what it was before review modes existed.
  */
 
 export { REVIEW_ENDPOINT };
@@ -48,6 +49,12 @@ export type ReviewRunInput = string | { url: string } | { demo: string };
 export interface StartReviewOptions {
   /** A personal API key for this run only (skips demo credits). Sent in the request body, never kept. */
   byok?: Byok | null;
+  /**
+   * The review the server runs (not `ReviewRunState.mode`, which says live or replay). `"multi-agent"` adds
+   * `mode: "multi-agent"` to the body; anything else (absent, `null`, `"single-agent"`) sends no `mode`, which the
+   * server reads as single-agent.
+   */
+  mode?: ReviewMode | null;
 }
 
 export interface ReplayRunOptions {
@@ -181,7 +188,7 @@ export function useReviewRun(): UseReviewRun {
         credits: current.credits,
       }));
       // Sent right away: the body (and any personal key in it) is built inside `postReview` and never kept here.
-      const request = postReview(input, options.byok ?? null, run.signal);
+      const request = postReview(input, options.byok ?? null, options.mode ?? null, run.signal);
       void streamLiveRun(request, run);
     },
     [begin],
@@ -284,18 +291,27 @@ function statusAfter(event: RunEvent): ReviewRunStatus {
   return event.type === 'done' ? 'done' : event.type === 'error' ? 'error' : 'running';
 }
 
-/** The request body of a live run: only the target and, when given, the personal key. */
-function reviewRequestBody(input: ReviewRunInput, byok: Byok | null): ReviewRequestBody {
+/**
+ * The request body of a live run: the target, the personal key when given, and `mode` only for a multi-agent run
+ * (single-agent bodies stay `{ url }` / `{ demo }` [+ `byok`]).
+ */
+function reviewRequestBody(input: ReviewRunInput, byok: Byok | null, mode: ReviewMode | null): ReviewRequestBody {
   const target = typeof input === 'string' ? { url: input } : 'demo' in input ? { demo: input.demo } : { url: input.url };
-  return byok ? { ...target, byok: { provider: byok.provider, apiKey: byok.apiKey } } : target;
+  const body: ReviewRequestBody = byok ? { ...target, byok: { provider: byok.provider, apiKey: byok.apiKey } } : target;
+  return mode === 'multi-agent' ? { ...body, mode } : body;
 }
 
 /** POSTs the run; an `async` function so a synchronous throw from `fetch` becomes a rejection too. */
-async function postReview(input: ReviewRunInput, byok: Byok | null, signal: AbortSignal): Promise<Response> {
+async function postReview(
+  input: ReviewRunInput,
+  byok: Byok | null,
+  mode: ReviewMode | null,
+  signal: AbortSignal,
+): Promise<Response> {
   return fetch(REVIEW_ENDPOINT, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-    body: JSON.stringify(reviewRequestBody(input, byok)),
+    body: JSON.stringify(reviewRequestBody(input, byok, mode)),
     cache: 'no-store',
     signal,
   });

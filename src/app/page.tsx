@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { SupportedLanguage, AnalyzeResponse, MAX_CODE_LENGTH, SUPPORTED_LANGUAGES } from '@/types';
 import type { Byok } from '@/core/byok';
 import type { DemoExampleSummary } from '@/core/demo/schema';
+import type { ReviewMode } from '@/core/events';
 import { formatTargetLabel } from '@/core/github/url';
 import type { ReviewTarget } from '@/core/source/types';
 import LanguageSelector from '@/components/LanguageSelector';
@@ -45,6 +46,12 @@ const CREDITS_EXHAUSTED_CODE: CreditsErrorBody['code'] = 'credits_exhausted';
 
 const SIMULATED_NOTE = 'Produced by the deterministic Mock provider, not a real AI model.';
 
+/** Label and one-line explanation of the "Multi-agent review" switch (no measured claims: evals are pending). */
+const MULTI_AGENT_LABEL = 'Multi-agent review';
+const MULTI_AGENT_NOTE =
+  'For live runs: four specialists review in parallel, then a verifier checks each finding. More thorough, but it ' +
+  'takes longer; same limits and still one free run. Sandbox proofs only when the server has a sandbox.';
+
 /** The body of a snippet review: the code and, only when the visitor applied one, their own key. */
 function analyzeRequestBody(code: string, language: SupportedLanguage, byok: Byok | null) {
   return byok
@@ -63,6 +70,9 @@ function isCreditsExhaustedReply(data: unknown): data is CreditsErrorBody {
  * The visitor's own API key (BYOK) lives only in this page's state: it is passed to each live run or snippet review and
  * never written to storage, the URL or the DOM. `CreditsNotice` shows the free live runs left and is refreshed after
  * every live run or analysis.
+ *
+ * The "Multi-agent review" switch (off by default, page state only, never persisted) picks the review mode of the next
+ * live run, from a URL or a gallery "Run live"; replays and snippet analyses are unaffected.
  */
 export default function Home() {
   const [mode, setMode] = useState<InputMode>('examples');
@@ -70,6 +80,10 @@ export default function Home() {
   const demo = useDemoExamples();
   const { credits, refresh: refreshCredits } = useCredits();
   const [byok, setByok] = useState<Byok | null>(null);
+  const [reviewMode, setReviewMode] = useState<ReviewMode>('single-agent');
+  const multiAgentId = useId();
+  const multiAgentNoteId = `${multiAgentId}-note`;
+  const multiAgent = reviewMode === 'multi-agent';
   const [runLabel, setRunLabel] = useState<string | undefined>(undefined);
   // Bumped on every start so the timeline scrolls into view once it has rendered.
   const [runStarts, setRunStarts] = useState(0);
@@ -113,7 +127,7 @@ export default function Home() {
 
   const handleStartRun = (url: string, target: ReviewTarget) => {
     beginRun(formatTargetLabel(target));
-    run.start(url, { byok });
+    run.start(url, { byok, mode: reviewMode });
   };
 
   const handleReplayExample = (example: DemoExampleSummary) => {
@@ -124,7 +138,7 @@ export default function Home() {
 
   const handleRunExampleLive = (example: DemoExampleSummary) => {
     beginRun(example.title);
-    run.start({ demo: example.slug }, { byok });
+    run.start({ demo: example.slug }, { byok, mode: reviewMode });
   };
 
   // With no events, RunTimeline renders nothing useful, so failures before the stream (400/413/429/500 JSON replies,
@@ -205,6 +219,41 @@ export default function Home() {
       void refreshCredits();
     }
   };
+
+  // A native button with role="switch": Space and Enter toggle it, and the label names it.
+  const reviewModeSwitch = (
+    <div className="flex items-start gap-3 rounded-lg border border-border bg-muted/20 p-4">
+      <button
+        id={multiAgentId}
+        type="button"
+        role="switch"
+        aria-checked={multiAgent}
+        aria-describedby={multiAgentNoteId}
+        onClick={() => setReviewMode(multiAgent ? 'single-agent' : 'multi-agent')}
+        className={cn(
+          'mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent p-0.5 transition-colors',
+          'outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+          multiAgent ? 'bg-primary' : 'bg-input dark:bg-input/80'
+        )}
+      >
+        <span
+          aria-hidden
+          className={cn(
+            'pointer-events-none block h-3.5 w-3.5 rounded-full bg-background shadow-sm transition-transform',
+            multiAgent ? 'translate-x-4 dark:bg-primary-foreground' : 'translate-x-0 dark:bg-foreground'
+          )}
+        />
+      </button>
+      <div className="space-y-0.5">
+        <label htmlFor={multiAgentId} className="text-sm font-medium">
+          {MULTI_AGENT_LABEL}
+        </label>
+        <p id={multiAgentNoteId} className="text-sm text-muted-foreground">
+          {MULTI_AGENT_NOTE}
+        </p>
+      </div>
+    </div>
+  );
 
   const runPanel = (
     <>
@@ -310,6 +359,9 @@ export default function Home() {
             <ByokPanel value={byok} onChange={setByok} className="sm:max-w-md" />
           </section>
 
+          {/* Live runs only: snippet analyses have one review mode */}
+          {mode !== 'snippet' && reviewModeSwitch}
+
           {mode === 'examples' && (
             <>
               <div className="space-y-4">
@@ -337,7 +389,12 @@ export default function Home() {
 
           {mode === 'github' && (
             <>
-              <ReviewTargetForm running={runRunning} onSubmit={handleStartRun} onCancel={run.cancel} />
+              <ReviewTargetForm
+                running={runRunning}
+                onSubmit={handleStartRun}
+                onCancel={run.cancel}
+                reviewMode={reviewMode}
+              />
               {runPanel}
             </>
           )}

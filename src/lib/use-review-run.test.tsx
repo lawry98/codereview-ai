@@ -189,6 +189,50 @@ describe('useReviewRun: live runs', () => {
     expect(requestBody(3)).toEqual({ demo: 'sql-injection', byok: BYOK });
   });
 
+  it('sends mode only for a multi-agent run, leaving single-agent bodies unchanged', async () => {
+    fetchMock.mockImplementation(async () => sseResponse(LIVE_EVENTS.map(encodeSseEvent)));
+    const { result } = renderHook(() => useReviewRun());
+    const starts: Parameters<typeof result.current.start>[] = [
+      [PR_URL, { mode: 'multi-agent' }],
+      [{ demo: 'sql-injection' }, { mode: 'multi-agent' }],
+      [{ url: PR_URL }, { byok: BYOK, mode: 'multi-agent' }],
+      [{ demo: 'sql-injection' }, { mode: 'single-agent' }],
+      [{ demo: 'sql-injection' }, { mode: null }],
+      [{ demo: 'sql-injection' }, { mode: undefined }],
+      [{ demo: 'sql-injection' }, { byok: BYOK, mode: 'single-agent' }],
+    ];
+
+    for (const [input, options] of starts) {
+      act(() => result.current.start(input, options));
+      await waitFor(() => expect(result.current.status).toBe('done'));
+      // The run is still a live run; the review mode is not kept in state (nor is the key).
+      expect(result.current.mode).toBe('live');
+      expect(JSON.stringify(result.current)).not.toContain(BYOK.apiKey);
+    }
+
+    expect(requestBody(0)).toEqual({ url: PR_URL, mode: 'multi-agent' });
+    expect(requestBody(1)).toEqual({ demo: 'sql-injection', mode: 'multi-agent' });
+    expect(requestBody(2)).toEqual({ url: PR_URL, byok: BYOK, mode: 'multi-agent' });
+    for (const call of [3, 4, 5]) {
+      expect(requestBody(call)).toEqual({ demo: 'sql-injection' });
+      expect(requestBody(call)).not.toHaveProperty('mode');
+    }
+    expect(requestBody(6)).toEqual({ demo: 'sql-injection', byok: BYOK });
+    expect(requestBody(6)).not.toHaveProperty('mode');
+  });
+
+  it('shows the server message when a review mode is refused', async () => {
+    const message = 'Choose a review mode: single-agent or multi-agent.';
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: message }, 400));
+    const { result } = renderHook(() => useReviewRun());
+
+    act(() => result.current.start({ demo: 'sql-injection' }, { mode: 'multi-agent' }));
+
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    expect(result.current.error).toBe(message);
+    expect(result.current.events).toEqual([]);
+  });
+
   it('keeps the personal key out of state, Web Storage, cookies and error messages', async () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
     fetchMock
