@@ -1,13 +1,16 @@
 /**
  * Public API of the review engine. Surfaces (web app, GitHub App, MCP server, CLI) import from here only:
- * `reviewCode` for a snippet, `reviewTarget` for a GitHub pull request or repository URL or a bundled demo example.
+ * `reviewCode` for a snippet, `reviewTarget` for a GitHub pull request or repository URL or a bundled demo example
+ * (single-agent by default, `mode: "multi-agent"` opt-in, with an injected sandbox from `resolveSandbox`).
  *
- * Importing this module has no side effects (no config is read and no SDK client is built until used), but it
- * pulls in the provider SDKs and Octokit: server code only. Client components that need schemas or constants (e.g.
- * `LANGUAGE_IDS`, `MAX_CODE_LENGTH`, `RUN_STOP_REASONS`) should import the SDK-free modules directly
- * (`@/core/review/schema`, `@/core/events`, `@/core/source/types`, `@/core/agent/types`, `@/core/runs/recording`,
- * `@/core/byok`, `@/core/runs/replay`, `@/core/evals/{published,schema,rules}`, `@/core/llm/pricing`), and use
- * `import type` for types.
+ * Importing this module has no side effects (no config is read, no SDK client is built and no sandbox is detected
+ * until used), but it pulls in the provider SDKs, Octokit and the Node-only sandbox adapters (`node:child_process`
+ * for Docker; the Vercel Sandbox SDK is only ever loaded lazily, when that adapter is used): server code (Node
+ * runtime) only. Client components that need schemas or constants (e.g. `LANGUAGE_IDS`, `MAX_CODE_LENGTH`,
+ * `RUN_STOP_REASONS`) should import the SDK-free modules directly (`@/core/review/schema`, `@/core/events`,
+ * `@/core/source/types`, `@/core/agent/types`, `@/core/agent/specialists`, `@/core/sandbox/types`,
+ * `@/core/runs/recording`, `@/core/byok`, `@/core/runs/replay`, `@/core/evals/{published,schema,rules}`,
+ * `@/core/llm/pricing`), and use `import type` for types.
  */
 
 // Review engine
@@ -41,8 +44,11 @@ export {
   type Severity,
 } from "./review/schema";
 
-// Agent review of a GitHub pull request or repository (P1) or a demo example (P2)
+// Agent review of a GitHub pull request or repository (P1) or a demo example (P2), in either review mode (P4)
 export {
+  DEFAULT_REVIEW_MODE,
+  INVALID_REVIEW_MODE_MESSAGE,
+  parseReviewMode,
   parseReviewTargetInput,
   reviewTarget,
   ReviewTargetInputSchema,
@@ -86,6 +92,70 @@ export {
   buildAgentUserPrompt,
   type AgentSystemPromptOptions,
 } from "./agent/prompt";
+
+// Multi-agent review and verification (P4): specialists, run-limit split, merge, orchestrator
+export {
+  MERGE_STEP_ID,
+  MERGE_STEP_LABEL,
+  runMultiAgentReview,
+  type MultiAgentOutcome,
+  type MultiAgentVerdict,
+  type RunMultiAgentReviewOptions,
+} from "./agent/multi-agent";
+export {
+  isSpecialistId,
+  MULTI_AGENT_SHARES,
+  SPECIALIST_IDS,
+  specialistById,
+  SPECIALISTS,
+  splitRunLimits,
+  type RunLimitSplit,
+  type Specialist,
+  type SpecialistId,
+} from "./agent/specialists";
+export { mergeFindings, type MergeDuplicate, type MergeResult } from "./agent/merge";
+
+// Sandbox proofs (P4): contracts, proof flow, adapters and detection. `resolveSandbox` never throws; tests reset its
+// process-wide memo with `resetSandboxDetection`. The `npm run sandbox:check` command (`sandbox/check`) is
+// script-only and stays out of the barrel.
+export {
+  DEFAULT_SANDBOX_LIMITS,
+  GENERIC_SANDBOX_ERROR_MESSAGE,
+  isSandboxError,
+  SANDBOX_ERROR_KINDS,
+  SANDBOX_ERROR_MESSAGES,
+  SANDBOX_PROOF_STATUSES,
+  SANDBOX_RUNTIMES,
+  SandboxError,
+  sandboxErrorMessage,
+  sandboxProofStatus,
+  type Sandbox,
+  type SandboxAvailability,
+  type SandboxCallOptions,
+  type SandboxCommandResult,
+  type SandboxCreateOptions,
+  type SandboxErrorKind,
+  type SandboxFile,
+  type SandboxKind,
+  type SandboxLanguage,
+  type SandboxLimits,
+  type SandboxProof,
+  type SandboxProofStatus,
+  type SandboxProvider,
+  type SandboxRunOptions,
+  type SandboxRuntime,
+} from "./sandbox/types";
+export {
+  runSandboxProofs,
+  selectProofCandidates,
+  type ProofCandidate,
+  type ProofTokenPool,
+  type RunSandboxProofsOptions,
+  type SandboxProofsResult,
+} from "./sandbox/prove";
+export { resetSandboxDetection, resolveSandbox, type SandboxDetectionDeps } from "./sandbox/detect";
+export { createDockerSandboxProvider, type DockerSandboxProviderOptions } from "./sandbox/docker";
+export { createVercelSandboxProvider, type VercelSandboxProviderOptions } from "./sandbox/vercel";
 
 // Code sources (P1; demo target P2)
 export { createSourceForTarget, type CreateSourceOptions } from "./source/resolve";
@@ -173,12 +243,16 @@ export {
   DEFAULT_RATE_LIMIT_PER_DAY,
   DEFAULT_SHARE_TTL_DAYS,
   getConfig,
+  getSandboxConfig,
   MAX_SHARE_TTL_DAYS,
   MIN_DEMO_SIGNING_SECRET_LENGTH,
   PROVIDER_IDS,
+  SANDBOX_PROVIDER_SETTINGS,
   secretValues,
   type CoreConfig,
   type Env,
+  type SandboxConfig,
+  type SandboxProviderSetting,
   type StoreConfig,
 } from "./config";
 
@@ -391,13 +465,18 @@ export { getPublishedEvals } from "./evals/published";
 // Run events
 export {
   createRunEmitter,
+  DONE_SANDBOX_VALUES,
   isTerminalEvent,
+  REVIEW_MODES,
   RUN_EVENT_TYPES,
   RUN_EVENT_VERSION,
   RUN_STOP_REASONS,
   RunEventSchema,
+  SANDBOX_KINDS,
   STEP_KINDS,
   truncateText,
+  type DoneSandbox,
+  type ReviewMode,
   type RunEmitter,
   type RunEvent,
   type RunEventInput,

@@ -1,12 +1,17 @@
 /**
  * The single entry point for reviewing a GitHub pull request or repository, or a bundled demo example:
- * `{ url } | { demo }` -> target (`parseReviewTargetInput`) -> source -> one agent run. The web routes and later the
- * CLI, MCP server and GitHub App call `reviewTarget` (or `parseReviewTargetInput` to validate a body first); none of
- * them parses URLs, builds GitHub clients or drives the agent itself.
+ * `{ url } | { demo }` -> target (`parseReviewTargetInput`) -> source -> one run in the chosen review mode
+ * (`single-agent`, the default: `runAgentReview`; `multi-agent`: `runMultiAgentReview`, P4-plan-01). The web routes
+ * and later the CLI, MCP server and GitHub App call `reviewTarget` (or `parseReviewTargetInput` / `parseReviewMode` to
+ * validate a body first); none of them parses URLs, builds GitHub clients or drives the agents itself.
  *
- * Event contract: invalid input (bad body, URL that `parseGitHubUrl` rejects, unknown demo example, invalid
- * configuration) emits only one `error` event, like `reviewCode`; otherwise the stream is `runAgentReview`'s (source
- * step -> agent steps -> exactly one `done` or `error`). Errors are always rethrown after their event is emitted.
+ * Event contract: invalid input (bad body, URL that `parseGitHubUrl` rejects, unknown demo example, invalid mode,
+ * invalid configuration) emits only one `error` event, like `reviewCode`, before any source is built; otherwise the
+ * stream is the chosen run's (source step -> agent steps [-> merge -> verify -> sandbox proofs] -> exactly one `done`
+ * or `error`). Errors are always rethrown after their event is emitted.
+ *
+ * The sandbox is injected (`options.sandbox`, from `resolveSandbox` on the server): core never detects one here, and
+ * it is used only in `multi-agent` mode.
  */
 import { z } from "zod";
 
@@ -14,17 +19,25 @@ import { type CoreConfig, getConfig } from "../config";
 import { formatIssues, InputError, toErrorInfo } from "../errors";
 import { isDemoSlug } from "../demo/catalog";
 import { UNKNOWN_DEMO_MESSAGE } from "../demo/source";
-import { createRunEmitter, type RunEventSink } from "../events";
+import { createRunEmitter, REVIEW_MODES, type ReviewMode, type RunEventSink } from "../events";
 import { formatTargetLabel, MAX_GITHUB_URL_LENGTH, parseGitHubUrl } from "../github/url";
 import type { LLMProvider } from "../llm/types";
 import { createSourceForTarget } from "../source/resolve";
+import type { SandboxProvider } from "../sandbox/types";
 import { DemoTargetSchema, type ReviewTarget } from "../source/types";
+import { type MultiAgentOutcome, runMultiAgentReview } from "./multi-agent";
 import { type AgentClock, runAgentReview } from "./run-agent";
 import { type AgentLimits, type AgentOutcome, resolveAgentLimits } from "./types";
 
 const URL_REQUIRED_MESSAGE = "Enter a GitHub pull request or repository URL.";
 const DEMO_REQUIRED_MESSAGE = "Choose a demo example.";
 const BOTH_TARGETS_MESSAGE = "Send either a GitHub URL or a demo example, not both.";
+
+/** The review mode when none is given (P4-plan-01: single-agent by default, multi-agent is opt-in). */
+export const DEFAULT_REVIEW_MODE: ReviewMode = "single-agent";
+
+/** `InputError` message for a mode that is not one of `REVIEW_MODES` (the rejected value is never echoed). */
+export const INVALID_REVIEW_MODE_MESSAGE = `Choose a review mode: ${REVIEW_MODES.join(" or ")}.`;
 
 /**
  * Body accepted by `reviewTarget` (and `POST /api/review`): exactly one of `url` (checked by `parseGitHubUrl`) or
@@ -84,8 +97,32 @@ export function parseReviewTargetInput(input: unknown): ReviewTarget {
   return demo.data;
 }
 
+/**
+ * Validates an untrusted review mode: `undefined`/`null` -> `DEFAULT_REVIEW_MODE` (`single-agent`); one of
+ * `REVIEW_MODES` -> itself; anything else -> `InputError` (`INVALID_REVIEW_MODE_MESSAGE`, issue `mode: ...`). Pure.
+ */
+export function parseReviewMode(mode: unknown): ReviewMode {
+  if (mode === undefined || mode === null) return DEFAULT_REVIEW_MODE;
+  const valid = REVIEW_MODES.find((candidate) => candidate === mode);
+  if (valid === undefined) {
+    throw new InputError(INVALID_REVIEW_MODE_MESSAGE, { issues: [`mode: ${INVALID_REVIEW_MODE_MESSAGE}`] });
+  }
+  return valid;
+}
+
 export interface ReviewTargetOptions {
   provider: LLMProvider;
+  /**
+   * `single-agent` (default; also for `null`) or `multi-agent` (parallel specialists, merge, verifier and, with a
+   * `sandbox`, sandbox proofs). Validated at run time like the input: anything else ends the run with an `InputError`
+   * before any source is built.
+   */
+  mode?: ReviewMode | null;
+  /**
+   * The sandbox for multi-agent proofs, injected by the caller (`resolveSandbox`); `null`/absent: no proofs and
+   * `done.sandbox: "off"`. Ignored in single-agent mode.
+   */
+  sandbox?: SandboxProvider | null;
   /** Receives the run's events in order. Errors thrown by the sink are ignored so they cannot break a run. */
   emit?: RunEventSink;
   signal?: AbortSignal;
@@ -102,27 +139,33 @@ export interface ReviewTargetOptions {
 }
 
 /**
- * What `reviewTarget` returns: the agent run's outcome and the target the input resolved to. `label` is the display
- * label `formatTargetLabel(target)` (`o/r#12`, `demo/<slug>`), which for a demo differs from the slug-free label its
- * source shows the model.
+ * What `reviewTarget` returns: the run's outcome and the target the input resolved to. `label` is the display label
+ * `formatTargetLabel(target)` (`o/r#12`, `demo/<slug>`), which for a demo differs from the slug-free label its source
+ * shows the model. A single-agent outcome has no `mode` (unchanged since P1); a multi-agent one has `mode:
+ * "multi-agent"` plus `reported`, `verdicts`, `proofs` and `sandbox`, so `outcome.mode === "multi-agent"` narrows it.
  */
-export type ReviewTargetOutcome = AgentOutcome & { target: ReviewTarget };
+export type ReviewTargetOutcome = ((AgentOutcome & { mode?: undefined }) | MultiAgentOutcome) & {
+  target: ReviewTarget;
+};
 
 /**
- * Reviews the GitHub pull request or repository named by `input.url`, or the demo example named by `input.demo`, with
- * one agent. `input` is untrusted: it is validated by `parseReviewTargetInput` (`InputError` with `issues` on
- * failure), then the limits are resolved, the source is built (`createSourceForTarget`, token from
- * `config.github.token`) and `runAgentReview` runs with the target's display label. Throws the run's typed error
- * (`SourceError`, `ProviderError`, ...) after its `error` event.
+ * Reviews the GitHub pull request or repository named by `input.url`, or the demo example named by `input.demo`, in
+ * `options.mode` (default `single-agent`). `input` and `mode` are untrusted: they are validated by
+ * `parseReviewTargetInput` and `parseReviewMode` (`InputError` with `issues` on failure), then the limits are resolved,
+ * the source is built (`createSourceForTarget`, token from `config.github.token`) and `runAgentReview` (single-agent)
+ * or `runMultiAgentReview` (multi-agent, with `options.sandbox`) runs with the same run id, limits and the target's
+ * display label. Throws the run's typed error (`SourceError`, `ProviderError`, ...) after its `error` event.
  */
 export async function reviewTarget(input: unknown, options: ReviewTargetOptions): Promise<ReviewTargetOutcome> {
   const runId = options.runId ?? globalThis.crypto.randomUUID();
 
   let target: ReviewTarget;
+  let mode: ReviewMode;
   let limits: AgentLimits;
   let source: ReturnType<typeof createSourceForTarget>;
   try {
     target = parseReviewTargetInput(input);
+    mode = parseReviewMode(options.mode);
     limits = resolveAgentLimits(options.limits);
     const config = options.config ?? getConfig();
     source = createSourceForTarget(target, { config, fetch: options.fetch, maxFileBytes: limits.maxFileBytes });
@@ -131,10 +174,10 @@ export async function reviewTarget(input: unknown, options: ReviewTargetOptions)
     throw error;
   }
 
-  // runAgentReview owns the run from here, including its single terminal done/error event. The display label (shown
-  // in the source step) never reaches the model: the agent's prompt uses the source's own `info().label`.
+  // The chosen run owns the run from here, including its single terminal done/error event. The display label (shown
+  // in the source step) never reaches the model: the agents' prompts use the source's own `info().label`.
   const label = formatTargetLabel(target);
-  const outcome = await runAgentReview({
+  const run = {
     provider: options.provider,
     source,
     emit: options.emit,
@@ -143,7 +186,13 @@ export async function reviewTarget(input: unknown, options: ReviewTargetOptions)
     limits,
     label,
     now: options.now,
-  });
+  };
+  if (mode === "multi-agent") {
+    const outcome = await runMultiAgentReview({ ...run, sandbox: options.sandbox ?? null });
+    return { ...outcome, label, target };
+  }
+  // Single-agent: `options.sandbox` is ignored (no proofs without the verifier's kept set).
+  const outcome = await runAgentReview(run);
   return { ...outcome, label, target };
 }
 

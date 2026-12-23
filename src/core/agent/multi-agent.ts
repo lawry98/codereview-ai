@@ -5,22 +5,34 @@
  * Flow: source step (same label rules as `runAgentReview`) -> one `runAgentLoop` per specialist, all started together
  * on one emitter (`stepPrefix` `<id>/`, `agent: <id>`, the specialist's `focus`, a scoped view of one shared finding
  * collector) -> `mergeFindings` (step `merge`, one `verdict { dropped, stage: "merge" }` per duplicate) ->
- * `verifyFindings` on the kept set (step `verify`, one `verdict { stage: "verify" }` each) -> exactly one `done`. Every
- * reported finding ends with exactly one verdict. With no finding there is no merge or verify step.
+ * `verifyFindings` on the kept set (step `verify`, one `verdict { stage: "verify" }` each) -> with an injected
+ * `sandbox`, `runSandboxProofs` on the verifier's kept set (per proof: step `sandbox-<id>`, `sandbox_result repro`,
+ * optional `sandbox_result fix`) -> exactly one `done`. Every reported finding ends with exactly one verdict. With no
+ * finding there is no merge, verify or sandbox step.
  *
  * Limits stay per run (P4-plan-02): the source is wrapped once with the run's `maxFileReads` budget and shared by
  * every specialist and the verifier (each loop's own re-wrap with the same value is a no-op; no specialist gets a
  * smaller `maxFileReads`, which would tighten the shared budget); findings share one collector cap; each specialist
- * gets its token and wall-time share from `splitRunLimits`; the verifier draws on the run's tokens minus the
- * specialists' actual usage and runs until the run deadline. Steps and tool calls stay per loop.
+ * gets its token and wall-time share from `splitRunLimits`; the verifier and then the prover draw on one token pool
+ * (the run's tokens minus the specialists' actual usage, charged by both), the verifier until the run deadline, or
+ * until 75% of it when a sandbox stage follows, the sandbox stage until the run deadline. Steps and tool calls stay per
+ * loop; `done.usage` and `done.steps` include every verifier and prover call.
+ *
+ * Sandbox (P4-plan-11/12): the `SandboxProvider` is injected by the surface (`resolveSandbox` in `sandbox/detect.ts`);
+ * nothing here detects, constructs or configures one. Without it (`null`/absent) there is no sandbox stage and
+ * `done.sandbox` is `off`; with it `done.sandbox` is its kind even when no finding is a proof candidate (then no
+ * sandbox is created). Every sandbox-step failure becomes a `sandbox_result` with a fixed `error` text inside
+ * `runSandboxProofs`, never a run error, and every sandbox it creates is disposed there.
  *
  * Errors: the first specialist loop to throw aborts its siblings; the run emits one `error` and rethrows that error
- * unchanged (a `BudgetExceededError` stays one). A caller abort, a source failure or an error the verifier rethrows
- * (abort, `budget_exceeded`, a bug) ends the run the same way. Every model call goes to the `provider` passed in, so an
- * eval budget wrapper and metering see all of them; nothing here constructs a provider.
+ * unchanged (a `BudgetExceededError` stays one). A caller abort, a source failure or an error the verifier or the
+ * proof stage rethrows (abort, `budget_exceeded`, a bug) ends the run the same way. Every model call (specialists,
+ * verifier, prover) goes to the `provider` passed in, so an eval budget wrapper and metering see all of them; nothing
+ * here constructs a provider.
  *
  * The `done` summary is deterministic, counts only, and says "Simulated" for a simulated provider. Nothing here reads
- * case, gallery or answer-key data: the only model-facing text added is the core-written specialist focus.
+ * case, gallery or answer-key data: the only model-facing text added is the core-written specialist focus (the
+ * verifier and prover prompts are core constants plus fenced run data).
  */
 import { InputError, toErrorInfo } from "../errors";
 import {
@@ -34,7 +46,8 @@ import {
 import { addUsage } from "../llm/structured";
 import type { LLMProvider, TokenUsage } from "../llm/types";
 import type { FindingWithId } from "../review/schema";
-import type { SandboxProof } from "../sandbox/types";
+import { runSandboxProofs, type SandboxProofsResult } from "../sandbox/prove";
+import type { SandboxProof, SandboxProvider } from "../sandbox/types";
 import { cachedSource } from "../source/cache";
 import type { CodeSource } from "../source/types";
 import { createFindingCollector, scoreFromFindings, type FindingCollector } from "./findings";
@@ -69,6 +82,11 @@ export interface RunMultiAgentReviewOptions extends RunAgentReviewOptions {
    * are ignored. An empty list or an unknown id ends the run with an `InputError` before any source or model call.
    */
   specialists?: readonly SpecialistId[] | null;
+  /**
+   * The sandbox for proofs, injected by the surface (`resolveSandbox`); `null`/absent turns the sandbox stage off
+   * (`done.sandbox: "off"`). Core never detects or builds one itself.
+   */
+  sandbox?: SandboxProvider | null;
 }
 
 /** One finding's verdict, as emitted in its `verdict` event. */
@@ -83,8 +101,9 @@ export interface MultiAgentVerdict {
 /**
  * The outcome of a multi-agent review. `result.findings` holds the kept findings (merged and verified, id order) and
  * `result.improvedCode` is null; `reported` holds every finding the specialists reported (id order); `verdicts` holds
- * one verdict per reported finding, in event order (merge verdicts, then verify verdicts, each in id order). Without a
- * sandbox stage (this task) `proofs` is empty and `sandbox` is `off`.
+ * one verdict per reported finding, in event order (merge verdicts, then verify verdicts, each in id order); `proofs`
+ * holds one proof per sandbox candidate (empty without a sandbox or a candidate) and `sandbox` is the injected
+ * provider's kind, or `off` without one.
  */
 export type MultiAgentOutcome = AgentOutcome & {
   mode: "multi-agent";
@@ -151,11 +170,13 @@ export function resolveSpecialists(ids?: readonly string[] | null): Specialist[]
 
 /**
  * Reviews a whole target with parallel specialists, a merge step and the verifier, and owns its event stream (see the
- * module comment). Exactly one terminal event per run: `done` (mode `multi-agent`, sandbox `off`) or `error`, after
- * which the error is rethrown unchanged.
+ * module comment). Exactly one terminal event per run: `done` (mode `multi-agent`, sandbox = the injected provider's
+ * kind or `off`) or `error`, after which the error is rethrown unchanged.
  */
 export async function runMultiAgentReview(options: RunMultiAgentReviewOptions): Promise<MultiAgentOutcome> {
   const { provider, signal } = options;
+  const sandbox = options.sandbox ?? null;
+  const sandboxKind: DoneSandbox = sandbox === null ? "off" : sandbox.kind;
   const now = options.now ?? defaultClock;
   const startedAt = now();
   const runId = options.runId ?? globalThis.crypto.randomUUID();
@@ -185,7 +206,7 @@ export async function runMultiAgentReview(options: RunMultiAgentReviewOptions): 
     // Loaded here so a failing source surfaces in the source step; the loops read the cached value.
     await source.changedFiles({ signal });
 
-    const split = splitRunLimits(limits, roster.length, { sandbox: false });
+    const split = splitRunLimits(limits, roster.length, { sandbox: sandbox !== null });
     const collector = createFindingCollector({
       maxFindings: limits.maxFindings,
       isKnownFile: knownFileCheck(source, signal),
@@ -208,6 +229,7 @@ export async function runMultiAgentReview(options: RunMultiAgentReviewOptions): 
     let kept: FindingWithId[] = [];
     let merged = 0;
     let verify: VerifyFindingsResult = { verdicts: [], usage: ZERO_USAGE, calls: 0, model: null };
+    let proofs: SandboxProofsResult = { proofs: [], usage: ZERO_USAGE, calls: 0 };
     if (reported.length > 0) {
       const merge = mergeFindings(reported);
       emitter.emit({ type: "step_started", stepId: MERGE_STEP_ID, label: MERGE_STEP_LABEL, kind: "other" });
@@ -223,6 +245,9 @@ export async function runMultiAgentReview(options: RunMultiAgentReviewOptions): 
       }
       merged = merge.duplicates.length;
 
+      // The run's tokens minus what the specialists actually spent (createTokenPool floors a negative rest at 0). The
+      // verifier and the prover share this one pool: each charges it per response, so the prover sees what is left.
+      const tokenPool = createTokenPool(limits.maxTotalTokens - totalTokens(specialistUsage));
       verify = await verifyFindings({
         provider,
         source,
@@ -231,13 +256,29 @@ export async function runMultiAgentReview(options: RunMultiAgentReviewOptions): 
         signal,
         deadlineAt: startedAt + split.verifyEndMs,
         now,
-        // The run's tokens minus what the specialists actually spent (createTokenPool floors a negative rest at 0).
-        tokenPool: createTokenPool(limits.maxTotalTokens - totalTokens(specialistUsage)),
+        tokenPool,
         maxOutputTokens: limits.maxOutputTokensPerTurn,
       });
       verdicts.push(...verify.verdicts);
       const keptIds = new Set(verify.verdicts.filter((v) => v.decision === "kept").map((v) => v.findingId));
       kept = merge.kept.filter((finding) => keptIds.has(finding.id));
+
+      if (sandbox !== null) {
+        // Sandbox-step failures come back as proofs and `sandbox_result.error`; only a caller abort,
+        // `budget_exceeded` or a bug is rethrown. No candidate -> no event and no sandbox created.
+        proofs = await runSandboxProofs({
+          provider,
+          sandbox,
+          source,
+          findings: kept,
+          emitter,
+          signal,
+          deadlineAt: startedAt + split.sandboxEndMs,
+          now,
+          tokenPool,
+          maxOutputTokens: limits.maxOutputTokensPerTurn,
+        });
+      }
     }
 
     const summary = multiAgentSummary({
@@ -249,10 +290,12 @@ export async function runMultiAgentReview(options: RunMultiAgentReviewOptions): 
       dropped: verify.verdicts.length - kept.length,
     });
     const overallScore = scoreFromFindings(kept);
-    const usage = addUsage(specialistUsage, verify.usage);
-    const steps = loops.reduce((sum, loop) => sum + loop.steps, 0) + verify.calls;
+    // The pool was charged inside the verifier and the proof stage; here their usage is only summed for `done`.
+    const usage = addUsage(addUsage(specialistUsage, verify.usage), proofs.usage);
+    const steps = loops.reduce((sum, loop) => sum + loop.steps, 0) + verify.calls + proofs.calls;
     const stopReason = multiAgentStopReason(loops);
-    // The verifier answers last; without a verifier response, the last specialist in roster order (deterministic).
+    // The verifier's model (the prover reports none); without a verifier response, the last specialist in roster
+    // order (deterministic).
     const model = verify.model ?? loops[loops.length - 1].model;
     const durationMs = Math.max(0, Math.round(now() - startedAt));
 
@@ -270,8 +313,8 @@ export async function runMultiAgentReview(options: RunMultiAgentReviewOptions): 
       mode: "multi-agent",
       reported,
       verdicts,
-      proofs: [],
-      sandbox: "off",
+      proofs: proofs.proofs,
+      sandbox: sandboxKind,
     };
     emitter.emit({
       type: "done",
@@ -286,7 +329,7 @@ export async function runMultiAgentReview(options: RunMultiAgentReviewOptions): 
       stopReason,
       steps,
       mode: "multi-agent",
-      sandbox: "off",
+      sandbox: sandboxKind,
     });
     terminalEmitted = true;
     return outcome;

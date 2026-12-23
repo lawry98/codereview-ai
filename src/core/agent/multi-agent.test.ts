@@ -6,8 +6,23 @@ import { createDemoSource } from "../demo/source";
 import { BUDGET_EXCEEDED_MESSAGE, BudgetExceededError } from "../evals/budget";
 import { isTerminalEvent, RunEventSchema, type RunEvent, type RunEventOf } from "../events";
 import { createMockProvider, MOCK_MODEL, mockTextResponse, mockToolCallResponse } from "../llm/mock";
+import { MOCK_PROVER_DECLINE_REASON } from "../llm/mock-verify";
 import type { ChatRequest, ChatResponse, LLMProvider, TokenUsage, ToolCall } from "../llm/types";
 import type { Finding, FindingCategory } from "../review/schema";
+import { SANDBOX_PLAN_FORMAT, type SandboxPlan } from "../sandbox/protocol";
+import { PROOF_TIME_LIMIT_REASON, PROOF_TOKENS_SPENT_REASON } from "../sandbox/prove";
+import { testCommand } from "../sandbox/runtimes";
+import {
+  DEFAULT_SANDBOX_LIMITS,
+  GENERIC_SANDBOX_ERROR_MESSAGE,
+  SANDBOX_ERROR_MESSAGES,
+  SandboxError,
+  type SandboxCommandResult,
+  type SandboxCreateOptions,
+  type SandboxFile,
+  type SandboxProvider,
+  type SandboxRunOptions,
+} from "../sandbox/types";
 import { createMemorySource } from "../source/memory";
 import type { CodeSource } from "../source/types";
 import { scoreFromFindings } from "./findings";
@@ -47,6 +62,7 @@ const REASON_TIME = `${NOT_VERIFIED_PREFIX}the run's time limit was reached.`;
 const REASON_TOKENS = `${NOT_VERIFIED_PREFIX}the run's token budget is used up.`;
 const REASON_FILE_READ_BUDGET = `${NOT_VERIFIED_PREFIX}the run's file-read budget is used up, so the cited code could not be read.`;
 const SCRIPTED_KEEP = "Scripted: the excerpt shows the problem.";
+const SCRIPTED_DECLINE = "Scripted: no test for this one.";
 
 /** A source over `files` (a repository target: no diff) that records every call reaching it. */
 function countingSource(files: Record<string, string> = FILES): CodeSource & { reads: string[]; calls: string[] } {
@@ -113,6 +129,85 @@ function verdictResponse(decision: "kept" | "dropped", reason: string, opts: { u
   return mockTextResponse(JSON.stringify({ decision, reason }), opts);
 }
 
+function planResponse(plan: SandboxPlan, opts: { usage?: TokenUsage } = {}) {
+  return mockTextResponse(JSON.stringify(plan), opts);
+}
+
+/** `src/sum.js` with a planted defect, its fixed test and the plan a prover would return for it. */
+const SUM_JS = "export function sum(a, b) {\n  return a - b;\n}\n";
+const SUM_TEST_PATH = "test/sum.test.js";
+const SUM_TEST =
+  'import { test } from "node:test";\nimport assert from "node:assert/strict";\n' +
+  'import { sum } from "../src/sum.js";\ntest("sum adds", () => assert.equal(sum(2, 3), 5));\n';
+const SUM_PLAN: SandboxPlan = {
+  testable: true,
+  reason: "The test calls sum(2, 3) and expects 5.",
+  testPath: SUM_TEST_PATH,
+  testCode: SUM_TEST,
+  edits: [{ path: "src/sum.js", find: "a - b", replace: "a + b" }],
+};
+const SUM_FILES: Record<string, string> = { ...FILES, "src/sum.js": SUM_JS, "package.json": '{ "type": "module" }\n' };
+
+/** A critical finding on the defect in `src/sum.js`. */
+const SUM_FINDING: Finding = {
+  category: "bug",
+  severity: "critical",
+  file: "src/sum.js",
+  line: 2,
+  endLine: null,
+  issue: "sum subtracts instead of adding.",
+  suggestion: "Use a + b.",
+  fixedCode: "return a + b;",
+};
+
+function exit(exitCode: number | null, output = `exit ${exitCode}`): SandboxCommandResult {
+  return { exitCode, output, durationMs: 12, timedOut: false };
+}
+
+type FakeRun = SandboxCommandResult | ((options: SandboxRunOptions) => Promise<SandboxCommandResult>);
+
+/** A fake `SandboxProvider`: scripted `run` results, every call recorded; it never starts a process. */
+function fakeSandbox(options: { kind?: SandboxProvider["kind"]; runs?: FakeRun[]; createError?: unknown } = {}) {
+  const runs = [...(options.runs ?? [])];
+  const log: string[] = [];
+  const creates: SandboxCreateOptions[] = [];
+  const writes: SandboxFile[][] = [];
+  const argvs: string[][] = [];
+  const provider: SandboxProvider = {
+    kind: options.kind ?? "docker",
+    async create(createOptions) {
+      log.push("create");
+      creates.push(createOptions);
+      if (options.createError !== undefined) throw options.createError;
+      return {
+        async writeFiles(files) {
+          log.push("write");
+          writes.push(files.map((file) => ({ ...file })));
+        },
+        async run(argv, runOptions) {
+          log.push("run");
+          argvs.push([...argv]);
+          const next = runs.shift();
+          if (next === undefined) throw new Error("fake sandbox: no run scripted");
+          return typeof next === "function" ? next(runOptions) : next;
+        },
+        async dispose() {
+          log.push("dispose");
+        },
+      };
+    },
+  };
+  return { provider, log, creates, writes, argvs };
+}
+
+/** Only the security specialist reports (`findings`, then finishes); the others finish without a finding. */
+function securityReports(...findings: Finding[]): ScriptedProviderOptions["agent"] {
+  return ({ specialist }) =>
+    specialist === "security"
+      ? mockToolCallResponse([...findings.map(report), finish()], { usage: { inputTokens: 100, outputTokens: 20 } })
+      : mockToolCallResponse([finish("Nothing found.", 9)], { usage: { inputTokens: 100, outputTokens: 20 } });
+}
+
 /** The specialist whose focus is in a request's system prompt, or null (e.g. a verifier request). */
 function specialistOf(req: ChatRequest): Specialist | null {
   return SPECIALISTS.find((entry) => req.system?.includes(entry.focus)) ?? null;
@@ -120,6 +215,10 @@ function specialistOf(req: ChatRequest): Specialist | null {
 
 function isVerifierRequest(req: ChatRequest): boolean {
   return req.responseFormat?.name === FINDING_VERDICT_FORMAT;
+}
+
+function isProverRequest(req: ChatRequest): boolean {
+  return req.responseFormat?.name === SANDBOX_PLAN_FORMAT;
 }
 
 interface AgentTurn {
@@ -135,6 +234,8 @@ interface ScriptedProviderOptions {
   agent(turn: AgentTurn): ChatResponse | Promise<ChatResponse>;
   /** Answers verifier call number `index` (1-based); default: kept with `SCRIPTED_KEEP`. */
   verifier?(index: number, req: ChatRequest, signal?: AbortSignal): ChatResponse | Promise<ChatResponse>;
+  /** Answers prover call number `index` (1-based); default: a declined plan (`SCRIPTED_DECLINE`). */
+  prover?(index: number, req: ChatRequest, signal?: AbortSignal): ChatResponse | Promise<ChatResponse>;
   id?: LLMProvider["id"];
   simulated?: boolean;
 }
@@ -143,12 +244,13 @@ type ScriptedProvider = LLMProvider & { requests: ChatRequest[]; usage: TokenUsa
 
 /**
  * A provider that routes each request by who sent it: specialist turns by the focus in the system prompt (so the
- * answer does not depend on how the parallel loops interleave), verifier calls by their response format. Records
- * every request and sums the usage of every response.
+ * answer does not depend on how the parallel loops interleave), verifier and prover calls by their response format.
+ * Records every request and sums the usage of every response.
  */
 function scriptedProvider(options: ScriptedProviderOptions): ScriptedProvider {
   const requests: ChatRequest[] = [];
   let verifierCalls = 0;
+  let proverCalls = 0;
   const provider: ScriptedProvider = {
     id: options.id ?? "mock",
     model: MOCK_MODEL,
@@ -164,9 +266,14 @@ function scriptedProvider(options: ScriptedProviderOptions): ScriptedProvider {
         response = options.verifier
           ? await options.verifier(verifierCalls, req, opts?.signal)
           : verdictResponse("kept", SCRIPTED_KEEP);
+      } else if (isProverRequest(req)) {
+        proverCalls += 1;
+        response = options.prover
+          ? await options.prover(proverCalls, req, opts?.signal)
+          : planResponse({ testable: false, reason: SCRIPTED_DECLINE, testPath: null, testCode: null, edits: [] });
       } else {
         const specialist = specialistOf(req);
-        if (specialist === null) throw new Error("request from neither a specialist nor the verifier");
+        if (specialist === null) throw new Error("request from neither a specialist, the verifier nor the prover");
         const turn = req.messages.filter((message) => message.role === "assistant").length + 1;
         response = await options.agent({ specialist: specialist.id, turn, req, signal: opts?.signal });
       }
@@ -810,5 +917,302 @@ describe("multi-agent helpers", () => {
     expect(
       multiAgentStopReason([{ stopReason: "finished" }, { stopReason: "time_limit" }, { stopReason: "step_limit" }]),
     ).toBe("time_limit");
+  });
+});
+
+describe("runMultiAgentReview with a sandbox", () => {
+  it("proves a kept finding after the verifier: verify -> sandbox-f1 -> repro -> fix -> done { sandbox: docker }", async () => {
+    const proverUsage: TokenUsage = { inputTokens: 300, outputTokens: 120 };
+    const provider = scriptedProvider({
+      agent: securityReports(SUM_FINDING),
+      verifier: () => verdictResponse("kept", SCRIPTED_KEEP, { usage: { inputTokens: 200, outputTokens: 50 } }),
+      prover: () => planResponse(SUM_PLAN, { usage: proverUsage }),
+    });
+    const sandbox = fakeSandbox({ runs: [exit(1, "not ok 1 - sum adds"), exit(0, "ok 1 - sum adds")] });
+    const { outcome, events } = await run({
+      provider,
+      source: countingSource(SUM_FILES),
+      sandbox: sandbox.provider,
+    });
+    expectValidStream(events);
+
+    // Event order: ... merge -> verify (one verdict) -> sandbox step -> repro -> fix -> done.
+    expect(stepIds(events).slice(-3)).toEqual([MERGE_STEP_ID, VERIFY_STEP_ID, "sandbox-f1"]);
+    const verifyIndex = events.findIndex((event) => event.type === "step_started" && event.stepId === VERIFY_STEP_ID);
+    expect(events.slice(verifyIndex + 1).map((event) => event.type)).toEqual([
+      "verdict",
+      "step_started",
+      "sandbox_result",
+      "sandbox_result",
+      "done",
+    ]);
+    const sandboxStep = ofType(events, "step_started").at(-1);
+    expect(sandboxStep).toMatchObject({ stepId: "sandbox-f1", label: "Sandbox proof for f1", kind: "sandbox" });
+    // Sandbox (like merge and verify) steps carry no agent, so the timeline keeps them out of the specialist lanes.
+    expect(sandboxStep).not.toHaveProperty("agent");
+    const command = testCommand("javascript", SUM_TEST_PATH).join(" ");
+    const [repro, fix] = ofType(events, "sandbox_result");
+    expect(repro).toMatchObject({ findingId: "f1", phase: "repro", passed: false, exitCode: 1, command });
+    expect(fix).toMatchObject({ findingId: "f1", phase: "fix", passed: true, exitCode: 0, command });
+
+    // done: the provider's kind, the proof, and usage/steps including the prover call.
+    const done = doneEvent(events);
+    const agentRequests = provider.requests.filter((req) => specialistOf(req) !== null);
+    const verifierRequests = provider.requests.filter(isVerifierRequest);
+    const proverRequests = provider.requests.filter(isProverRequest);
+    expect(verifierRequests).toHaveLength(1);
+    expect(proverRequests).toHaveLength(1);
+    expect(done).toMatchObject({
+      findingCount: 1,
+      mode: "multi-agent",
+      sandbox: "docker",
+      steps: agentRequests.length + 2,
+      usage: provider.usage,
+    });
+    // 4 specialist turns x 120 + one verifier call (250) + one prover call (420).
+    expect(totalTokens(done.usage)).toBe(4 * 120 + 250 + 420);
+    expect(outcome).toMatchObject({ sandbox: "docker", usage: done.usage, steps: done.steps });
+    expect(outcome.proofs).toHaveLength(1);
+    expect(outcome.proofs[0]).toMatchObject({
+      findingId: "f1",
+      status: "proven",
+      repro: { exitCode: 1, passed: false },
+      fix: { exitCode: 0, passed: true },
+    });
+
+    // One fresh sandbox with the default limits, the workspace plus the test, both runs, then dispose.
+    expect(sandbox.log).toEqual(["create", "write", "run", "write", "run", "dispose"]);
+    expect(sandbox.creates[0]).toMatchObject({ runtime: "node", limits: DEFAULT_SANDBOX_LIMITS });
+    const firstWrite = sandbox.writes[0].map((file) => file.path);
+    expect(firstWrite).toContain("src/sum.js");
+    expect(firstWrite).toContain(SUM_TEST_PATH);
+    expect(sandbox.writes[1]).toEqual([{ path: "src/sum.js", content: SUM_JS.replace("a - b", "a + b") }]);
+  });
+
+  it("reports the vercel kind and creates no sandbox when no kept finding is a proof candidate", async () => {
+    // A kept info finding (not a candidate) and a warning the verifier drops: no prover call, no sandbox.
+    const info: Finding = { ...SUM_FINDING, severity: "info", line: 1 };
+    const dropped: Finding = { ...scriptedFinding("security", 1), file: "src/big.ts" };
+    const provider = scriptedProvider({
+      agent: securityReports(info, dropped),
+      verifier: (_index, req) =>
+        requestTexts(req).join("\n").includes("src/big.ts")
+          ? verdictResponse("dropped", "Scripted: not supported.")
+          : verdictResponse("kept", SCRIPTED_KEEP),
+    });
+    const sandbox = fakeSandbox({ kind: "vercel" });
+    const { outcome, events } = await run({ provider, source: countingSource(SUM_FILES), sandbox: sandbox.provider });
+    expectValidStream(events);
+
+    expect(outcome.result.findings.map((finding) => finding.severity)).toEqual(["info"]);
+    expect(provider.requests.filter(isProverRequest)).toHaveLength(0);
+    expect(sandbox.log).toEqual([]);
+    expect(stepIds(events).some((id) => id.startsWith("sandbox-"))).toBe(false);
+    expect(ofType(events, "sandbox_result")).toHaveLength(0);
+    expect(doneEvent(events)).toMatchObject({ sandbox: "vercel", findingCount: 1 });
+    expect(outcome).toMatchObject({ sandbox: "vercel", proofs: [] });
+  });
+
+  it("keeps the sandbox kind with no finding at all (no merge, verify or sandbox step)", async () => {
+    const provider = scriptedProvider({ agent: securityReports() });
+    const sandbox = fakeSandbox();
+    const { outcome, events } = await run({ provider, sandbox: sandbox.provider });
+    expectValidStream(events);
+    expect(stepIds(events)).toEqual([SOURCE_STEP_ID, ...SPECIALIST_IDS.map((id) => `${id}/step-1`)]);
+    expect(sandbox.log).toEqual([]);
+    expect(doneEvent(events)).toMatchObject({ sandbox: "docker", findingCount: 0, steps: 4 });
+    expect(outcome).toMatchObject({ sandbox: "docker", proofs: [], reported: [] });
+  });
+
+  it("with the default Mock: asks the prover for each candidate, which declines, so no sandbox is created", async () => {
+    const mock = createMockProvider();
+    const provider = metered(mock);
+    const sandbox = fakeSandbox();
+    const { outcome, events } = await run({ provider, source: createDemoSource(SLUG), sandbox: sandbox.provider });
+    expectValidStream(events);
+
+    const proverRequests = mock.requests.filter(isProverRequest);
+    expect(proverRequests.length).toBeGreaterThan(0);
+    expect(proverRequests.length).toBeLessThanOrEqual(DEFAULT_SANDBOX_LIMITS.maxProofs);
+    expect(outcome.proofs).toHaveLength(proverRequests.length);
+    for (const proof of outcome.proofs) {
+      expect(proof).toEqual({ findingId: proof.findingId, status: "not_testable", reason: MOCK_PROVER_DECLINE_REASON });
+      expect(outcome.result.findings.map((finding) => finding.id)).toContain(proof.findingId);
+    }
+    // No fabricated test, run or output anywhere.
+    expect(sandbox.log).toEqual([]);
+    expect(ofType(events, "sandbox_result")).toHaveLength(0);
+    expect(stepIds(events).at(-1)).toBe(VERIFY_STEP_ID);
+    const done = doneEvent(events);
+    const agentSteps = ofType(events, "step_started").filter((step) => step.agent !== undefined).length;
+    expect(done).toMatchObject({
+      sandbox: "docker",
+      usage: provider.usage,
+      steps: agentSteps + mock.requests.filter(isVerifierRequest).length + proverRequests.length,
+    });
+    expect(done.summary.startsWith("Simulated multi-agent review:")).toBe(true);
+  });
+
+  it("gives the verifier until 75% of the wall time and the sandbox stage until 100% (fake clock)", async () => {
+    let clock = 0;
+    const verifierTimes: number[] = [];
+    const proverTimes: number[] = [];
+    const provider = scriptedProvider({
+      agent: ({ specialist, turn }) => {
+        clock += 5_000;
+        return mockToolCallResponse([report(scriptedFinding(specialist, turn))]);
+      },
+      verifier: () => {
+        verifierTimes.push(clock);
+        clock += 10_000;
+        return verdictResponse("kept", SCRIPTED_KEEP);
+      },
+      prover: () => {
+        proverTimes.push(clock);
+        clock += 30_000;
+        return planResponse({ testable: false, reason: SCRIPTED_DECLINE, testPath: null, testCode: null, edits: [] });
+      },
+    });
+    const sandbox = fakeSandbox();
+    const { outcome, events } = await run({
+      provider,
+      limits: { maxWallTimeMs: 100_000 },
+      now: () => clock,
+      sandbox: sandbox.provider,
+    });
+    expectValidStream(events);
+
+    expect(verifierTimes.length).toBeGreaterThan(0);
+    expect(Math.min(...verifierTimes)).toBeGreaterThanOrEqual(55_000);
+    expect(Math.max(...verifierTimes)).toBeLessThan(75_000);
+    expect(outcome.verdicts.map((verdict) => verdict.reason)).toContain(REASON_TIME);
+    // The prover starts after the verifier's 75% deadline but before the run's; the next candidate finds it passed.
+    expect(proverTimes).toHaveLength(1);
+    expect(proverTimes[0]).toBeGreaterThanOrEqual(75_000);
+    expect(proverTimes[0]).toBeLessThan(100_000);
+    expect(outcome.proofs.map((proof) => proof.reason)).toEqual([SCRIPTED_DECLINE, PROOF_TIME_LIMIT_REASON]);
+    expect(sandbox.log).toEqual([]);
+    expect(doneEvent(events)).toMatchObject({ sandbox: "docker", stopReason: "time_limit" });
+  });
+
+  it("gives the prover the pool the verifier charged: a spent pool means no prover call", async () => {
+    const provider = scriptedProvider({
+      agent: securityReports(SUM_FINDING),
+      // 4 x 120 specialist tokens + this verifier answer = the run's whole 10,000.
+      verifier: () => verdictResponse("kept", SCRIPTED_KEEP, { usage: { inputTokens: 9_000, outputTokens: 520 } }),
+      prover: () => planResponse(SUM_PLAN),
+    });
+    const sandbox = fakeSandbox();
+    const { outcome, events } = await run({
+      provider,
+      source: countingSource(SUM_FILES),
+      limits: { maxTotalTokens: 10_000 },
+      sandbox: sandbox.provider,
+    });
+    expectValidStream(events);
+    expect(provider.requests.filter(isVerifierRequest)).toHaveLength(1);
+    expect(provider.requests.filter(isProverRequest)).toHaveLength(0);
+    expect(outcome.proofs).toEqual([{ findingId: "f1", status: "not_testable", reason: PROOF_TOKENS_SPENT_REASON }]);
+    expect(sandbox.log).toEqual([]);
+    expect(totalTokens(outcome.usage)).toBe(10_000);
+  });
+
+  it("turns a sandbox failure into a sandbox_result error, never a run error, and disposes the sandbox", async () => {
+    const provider = scriptedProvider({ agent: securityReports(SUM_FINDING), prover: () => planResponse(SUM_PLAN) });
+    const sandbox = fakeSandbox({
+      runs: [
+        async () => {
+          throw new Error("daemon said: secret-looking stderr");
+        },
+      ],
+    });
+    const { outcome, events } = await run({ provider, source: countingSource(SUM_FILES), sandbox: sandbox.provider });
+    expectValidStream(events);
+
+    expect(ofType(events, "error")).toHaveLength(0);
+    expect(ofType(events, "sandbox_result")).toEqual([
+      expect.objectContaining({
+        phase: "repro",
+        passed: false,
+        exitCode: null,
+        output: "",
+        error: GENERIC_SANDBOX_ERROR_MESSAGE,
+      }),
+    ]);
+    expect(JSON.stringify(events)).not.toContain("secret-looking");
+    expect(sandbox.log).toEqual(["create", "write", "run", "dispose"]);
+    expect(outcome.proofs).toEqual([expect.objectContaining({ findingId: "f1", status: "inconclusive" })]);
+    expect(doneEvent(events)).toMatchObject({ sandbox: "docker", findingCount: 1 });
+  });
+
+  it("turns a failed sandbox start into a sandbox_result error with the adapter's fixed text", async () => {
+    const provider = scriptedProvider({ agent: securityReports(SUM_FINDING), prover: () => planResponse(SUM_PLAN) });
+    const sandbox = fakeSandbox({ createError: new SandboxError("create_failed", { cause: new Error("raw") }) });
+    const { outcome, events } = await run({ provider, source: countingSource(SUM_FILES), sandbox: sandbox.provider });
+    expectValidStream(events);
+    expect(ofType(events, "sandbox_result")).toEqual([
+      expect.objectContaining({
+        phase: "repro",
+        exitCode: null,
+        output: "",
+        error: SANDBOX_ERROR_MESSAGES.create_failed,
+      }),
+    ]);
+    expect(outcome.proofs[0]?.status).toBe("inconclusive");
+    expect(doneEvent(events).sandbox).toBe("docker");
+  });
+
+  it("propagates a BudgetExceededError from a prover call unchanged, with one error event", async () => {
+    const budget = new BudgetExceededError(1, 1);
+    const provider = scriptedProvider({
+      agent: securityReports(SUM_FINDING),
+      prover: () => {
+        throw budget;
+      },
+    });
+    const sandbox = fakeSandbox();
+    const { error, events } = await runExpectingError({
+      provider,
+      source: countingSource(SUM_FILES),
+      sandbox: sandbox.provider,
+    });
+    expect(error).toBe(budget);
+    expectValidStream(events);
+    expect(errorEvent(events)).toMatchObject({ code: "budget_exceeded", message: BUDGET_EXCEEDED_MESSAGE });
+    expect(sandbox.log).toEqual([]);
+  });
+
+  it("disposes the sandbox and emits one error when the caller aborts during a sandbox run", async () => {
+    const controller = new AbortController();
+    const provider = scriptedProvider({ agent: securityReports(SUM_FINDING), prover: () => planResponse(SUM_PLAN) });
+    const sandbox = fakeSandbox({
+      runs: [
+        (options) =>
+          new Promise<SandboxCommandResult>((_, reject) => {
+            options.signal?.addEventListener("abort", () => reject(options.signal?.reason), { once: true });
+            controller.abort();
+          }),
+      ],
+    });
+    const { error, events } = await runExpectingError({
+      provider,
+      source: countingSource(SUM_FILES),
+      sandbox: sandbox.provider,
+      signal: controller.signal,
+    });
+    expect(error).toBe(controller.signal.reason);
+    expectValidStream(events);
+    expect(ofType(events, "done")).toHaveLength(0);
+    expect(sandbox.log).toEqual(["create", "write", "run", "dispose"]);
+  });
+
+  it("without a sandbox (null) runs no sandbox stage and reports off, even for a candidate", async () => {
+    const provider = scriptedProvider({ agent: securityReports(SUM_FINDING), prover: () => planResponse(SUM_PLAN) });
+    const { outcome, events } = await run({ provider, source: countingSource(SUM_FILES), sandbox: null });
+    expectValidStream(events);
+    expect(provider.requests.filter(isProverRequest)).toHaveLength(0);
+    expect(stepIds(events).at(-1)).toBe(VERIFY_STEP_ID);
+    expect(doneEvent(events)).toMatchObject({ sandbox: "off", findingCount: 1 });
+    expect(outcome).toMatchObject({ sandbox: "off", proofs: [] });
   });
 });

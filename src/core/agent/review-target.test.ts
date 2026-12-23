@@ -1,13 +1,14 @@
 /**
  * `reviewTarget` end to end over the recorded GitHub fixtures (P1-T04) with the default, unscripted Mock provider:
- * URL -> target -> GitHub source -> agent run. No network, no keys.
+ * URL -> target -> GitHub source -> agent run, in either review mode (P4). No network, no keys, no real sandbox (a fake
+ * `SandboxProvider` that records calls; the Mock prover declines, so it is never asked to create one).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { getDemoCatalog, getDemoExample } from "../demo/catalog";
 import { DEMO_HEAD_REF, UNKNOWN_DEMO_MESSAGE } from "../demo/source";
 import { InputError, SourceError } from "../errors";
-import { RunEventSchema, type RunEvent, type RunEventOf } from "../events";
+import { REVIEW_MODES, RunEventSchema, type RunEvent, type RunEventOf } from "../events";
 import notFoundJson from "../github/__fixtures__/not-found.json";
 import prJson from "../github/__fixtures__/pr-1.json";
 import repoJson from "../github/__fixtures__/repo.json";
@@ -15,16 +16,24 @@ import { createFixtureFetch, type GitHubFixture } from "../github/fixtures";
 import { GITHUB_URL_ERROR_MESSAGE, MAX_GITHUB_URL_LENGTH } from "../github/url";
 import { createMockProvider, MOCK_MODEL } from "../llm/mock";
 import { MOCK_SUMMARY_PREFIX } from "../llm/mock-agent";
-import type { LLMProvider } from "../llm/types";
+import { MOCK_PROVER_DECLINE_REASON } from "../llm/mock-verify";
+import type { ChatRequest, LLMProvider } from "../llm/types";
+import { SANDBOX_PLAN_FORMAT } from "../sandbox/protocol";
+import type { SandboxCreateOptions, SandboxProvider } from "../sandbox/types";
 import { createSourceForTarget } from "../source/resolve";
 import type { ReviewTarget } from "../source/types";
 import {
+  DEFAULT_REVIEW_MODE,
+  INVALID_REVIEW_MODE_MESSAGE,
+  parseReviewMode,
   parseReviewTargetInput,
   reviewTarget,
   ReviewTargetInputSchema,
   type ReviewTargetOptions,
   type ReviewTargetOutcome,
 } from "./review-target";
+import { SPECIALIST_IDS, SPECIALISTS, type SpecialistId } from "./specialists";
+import { FINDING_VERDICT_FORMAT } from "./verify-protocol";
 
 const PR_FIXTURE = prJson as GitHubFixture;
 const REPO_FIXTURE = repoJson as GitHubFixture;
@@ -112,6 +121,32 @@ function capturingProvider(provider: LLMProvider): { provider: LLMProvider; requ
       },
     },
   };
+}
+
+/**
+ * A fake `SandboxProvider` that records `create` calls and never starts anything. With the Mock prover (which always
+ * declines) nothing may ever call `create`: a call means a test or a sandbox output would be fabricated.
+ */
+function recordingSandbox(
+  kind: SandboxProvider["kind"] = "docker",
+): SandboxProvider & { creates: SandboxCreateOptions[] } {
+  const creates: SandboxCreateOptions[] = [];
+  return {
+    kind,
+    creates,
+    async create(options) {
+      creates.push(options);
+      throw new Error("fake sandbox: create must not be called with the Mock prover");
+    },
+  };
+}
+
+/** Who sent a captured request: a specialist (by its focus), the verifier or the prover (by response format). */
+function requestSender(json: string): SpecialistId | "verifier" | "prover" | null {
+  const req = JSON.parse(json) as ChatRequest;
+  if (req.responseFormat?.name === FINDING_VERDICT_FORMAT) return "verifier";
+  if (req.responseFormat?.name === SANDBOX_PLAN_FORMAT) return "prover";
+  return SPECIALISTS.find((specialist) => req.system?.includes(specialist.focus))?.id ?? null;
 }
 
 /** The stream without fields that differ between identical runs: timestamps, run id and wall-clock duration. */
@@ -340,6 +375,71 @@ describe("reviewTarget with a demo example (bundled catalog, Mock provider)", ()
     }
   });
 
+  it("multi-agent with a sandbox: no specialist, verifier or prover request carries the slug, gallery text or answer key", async () => {
+    const examples = getDemoCatalog().examples;
+    const senders = new Set<string>();
+    let verifierRequests = 0;
+    let proverRequests = 0;
+    for (const example of examples) {
+      const { slug, answerKey } = example;
+      const captured = capturingProvider(createMockProvider());
+      const sandbox = recordingSandbox();
+      const { outcome, events } = await run(
+        { demo: slug },
+        { provider: captured.provider, mode: "multi-agent", sandbox },
+      );
+
+      expect(events.filter((event) => event.type === "error"), slug).toEqual([]);
+      expect(events.at(-1), slug).toMatchObject({ type: "done", mode: "multi-agent", sandbox: "docker" });
+      expect(outcome.mode, slug).toBe("multi-agent");
+      // The Mock prover declines every candidate: no sandbox is created and no test output exists anywhere.
+      expect(sandbox.creates, slug).toEqual([]);
+      expect(events.filter((event) => event.type === "sandbox_result"), slug).toEqual([]);
+      if (outcome.mode === "multi-agent") {
+        for (const proof of outcome.proofs) {
+          expect(proof, slug).toMatchObject({ status: "not_testable", reason: MOCK_PROVER_DECLINE_REASON });
+        }
+      }
+
+      // Every model-facing text (specialist focus prompts, verifier and prover requests) is core text plus fenced
+      // run data: the slug, gallery title/summary, head ref and answer key (bugs, neutral zones) never reach it.
+      const forbidden: Array<[string, string]> = [
+        ["slug", slug],
+        ["gallery title", example.title],
+        ["gallery summary", example.summary],
+        ["head ref", DEMO_HEAD_REF],
+        ...answerKey.bugs.flatMap((bug): Array<[string, string]> => [
+          [`${bug.id} title`, bug.title],
+          [`${bug.id} explanation`, bug.explanation],
+        ]),
+        ...(answerKey.neutral ?? []).map((zone): [string, string] => [`${zone.id} reason`, zone.reason]),
+      ];
+      for (const request of captured.requests) {
+        const sender = requestSender(request);
+        expect(sender, `${slug}: request from an unknown sender`).not.toBeNull();
+        senders.add(sender ?? "");
+        if (sender === "verifier") verifierRequests += 1;
+        if (sender === "prover") proverRequests += 1;
+        for (const [what, phrase] of forbidden) {
+          // JSON-escaped, as the phrase would appear inside any string of the serialised request.
+          const escaped = JSON.stringify(phrase).slice(1, -1);
+          expect(request.includes(escaped), `${slug}: ${what} in a ${sender} request`).toBe(false);
+        }
+      }
+      const surfaced = JSON.stringify([events, { ...outcome, target: null, label: null }]);
+      for (const bug of answerKey.bugs) {
+        expect(surfaced.includes(bug.explanation), `${slug}/${bug.id}: explanation in events`).toBe(false);
+      }
+      for (const zone of answerKey.neutral ?? []) {
+        expect(surfaced.includes(zone.reason), `${slug}/${zone.id}: neutral reason in events`).toBe(false);
+      }
+    }
+    // The guard covered every kind of model request: all four focus prompts, the verifier and the prover.
+    expect(senders).toEqual(new Set([...SPECIALIST_IDS, "verifier", "prover"]));
+    expect(verifierRequests).toBeGreaterThan(0);
+    expect(proverRequests).toBeGreaterThanOrEqual(1);
+  });
+
   it.each([
     ["an unknown slug", { demo: "no-such-example" }, UNKNOWN_DEMO_MESSAGE],
     ["a bad slug", { demo: "../etc/passwd" }, "Invalid demo slug"],
@@ -367,6 +467,148 @@ describe("reviewTarget with a demo example (bundled catalog, Mock provider)", ()
     expect(RunEventSchema.safeParse(events[0]).success).toBe(true);
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(captured.requests).toEqual([]);
+  });
+});
+
+describe("reviewTarget review modes", () => {
+  it("parseReviewMode defaults to single-agent and rejects anything that is not a review mode", () => {
+    expect(DEFAULT_REVIEW_MODE).toBe("single-agent");
+    expect(parseReviewMode(undefined)).toBe("single-agent");
+    expect(parseReviewMode(null)).toBe("single-agent");
+    for (const mode of REVIEW_MODES) expect(parseReviewMode(mode)).toBe(mode);
+    for (const bad of ["", "multi", "Multi-Agent", " multi-agent", 1, true, {}, ["multi-agent"]]) {
+      expect(() => parseReviewMode(bad)).toThrow(InputError);
+    }
+    try {
+      parseReviewMode("<b>nope</b>");
+    } catch (error) {
+      expect((error as InputError).message).toBe(INVALID_REVIEW_MODE_MESSAGE);
+      expect((error as InputError).issues).toEqual([`mode: ${INVALID_REVIEW_MODE_MESSAGE}`]);
+      expect(JSON.stringify(error)).not.toContain("nope");
+    }
+  });
+
+  it("defaults to single-agent: the same stream with no mode, null or single-agent, and ignores a sandbox", async () => {
+    const baseline = await run({ demo: DEMO_SLUG });
+    const done = expectWellFormedSimulatedRun(baseline, `demo/${DEMO_SLUG}`);
+    expect(done).not.toHaveProperty("mode");
+    expect(done).not.toHaveProperty("sandbox");
+    expect(baseline.outcome).not.toHaveProperty("mode");
+    expect(ofType(baseline.events, "verdict")).toEqual([]);
+
+    const sandbox = recordingSandbox();
+    for (const options of [
+      { mode: null },
+      { mode: "single-agent" as const },
+      { mode: "single-agent" as const, sandbox },
+      { sandbox },
+    ]) {
+      const other = await run({ demo: DEMO_SLUG }, options);
+      expect(comparable(other.events)).toEqual(comparable(baseline.events));
+      expect({ ...other.outcome, runId: "", durationMs: 0 }).toEqual({
+        ...baseline.outcome,
+        runId: "",
+        durationMs: 0,
+      });
+    }
+    expect(sandbox.creates).toEqual([]);
+  });
+
+  it("runs multi-agent with the same display label, run id and limits", async () => {
+    const result = await run(
+      { demo: DEMO_SLUG },
+      { mode: "multi-agent", runId: "run-multi", limits: { maxSteps: 1 } },
+    );
+    const { outcome, events } = result;
+    for (const event of events) expect(RunEventSchema.safeParse(event).success).toBe(true);
+    expect(events.every((event) => event.runId === "run-multi")).toBe(true);
+    expect(events.filter((event) => event.type === "done" || event.type === "error")).toHaveLength(1);
+    expect(events[0]).toMatchObject({ type: "step_started", stepId: "source", label: `Fetching demo/${DEMO_SLUG}` });
+
+    // Four specialist lanes, each stopped by the per-loop step limit after one turn.
+    const agentSteps = ofType(events, "step_started").filter((step) => step.agent !== undefined);
+    expect(agentSteps.map((step) => step.stepId)).toEqual(SPECIALIST_IDS.map((id) => `${id}/step-1`));
+    const done = events.at(-1);
+    expect(done).toMatchObject({
+      type: "done",
+      mode: "multi-agent",
+      sandbox: "off",
+      simulated: true,
+      stopReason: "step_limit",
+    });
+    expect(outcome).toMatchObject({
+      runId: "run-multi",
+      label: `demo/${DEMO_SLUG}`,
+      target: { kind: "demo", slug: DEMO_SLUG },
+      mode: "multi-agent",
+      sandbox: "off",
+      proofs: [],
+      stopReason: "step_limit",
+    });
+    if (outcome.mode !== "multi-agent") throw new Error("expected a multi-agent outcome");
+    expect(outcome.verdicts).toHaveLength(outcome.reported.length);
+  });
+
+  it("runs multi-agent on a GitHub PR and passes the injected sandbox through (done.sandbox is its kind)", async () => {
+    const sandbox = recordingSandbox("vercel");
+    const result = await run({ url: PR_URL }, { mode: "multi-agent", sandbox });
+    const { outcome, events } = result;
+    expect(events[0]).toMatchObject({ type: "step_started", label: `Fetching ${OWNER}/${REPO}#1` });
+    expect(events.at(-1)).toMatchObject({ type: "done", mode: "multi-agent", sandbox: "vercel", simulated: true });
+    expect(outcome).toMatchObject({
+      label: `${OWNER}/${REPO}#1`,
+      target: { kind: "github_pr", owner: OWNER, repo: REPO, number: 1 },
+      mode: "multi-agent",
+      sandbox: "vercel",
+    });
+    expect(sandbox.creates).toEqual([]);
+  });
+
+  it.each([
+    ["an unknown string", "multi"],
+    ["a blank string", ""],
+    ["a number", 2],
+    ["an object", { mode: "multi-agent" }],
+  ])("rejects %s as mode with InputError and one error event before any source is built", async (_name, mode) => {
+    for (const input of [{ url: PR_URL }, { demo: DEMO_SLUG }]) {
+      const fetchSpy = vi.fn(createFixtureFetch(ALL_FIXTURES));
+      const captured = capturingProvider(createMockProvider());
+      const sandbox = recordingSandbox();
+      // Building a GitHub source reads `config.github`: no read means no source was built.
+      let configReads = 0;
+      const config = {
+        get github() {
+          configReads += 1;
+          return { token: null };
+        },
+      };
+      const { error, events } = await runFailing(input, {
+        runId: "run-bad-mode",
+        fetch: fetchSpy,
+        provider: captured.provider,
+        config,
+        mode: mode as ReviewTargetOptions["mode"],
+        sandbox,
+      });
+
+      expect(error).toBeInstanceOf(InputError);
+      expect((error as InputError).message).toBe(INVALID_REVIEW_MODE_MESSAGE);
+      expect((error as InputError).issues).toEqual([`mode: ${INVALID_REVIEW_MODE_MESSAGE}`]);
+      expect(events).toEqual([
+        expect.objectContaining({
+          type: "error",
+          code: "input_error",
+          message: INVALID_REVIEW_MODE_MESSAGE,
+          retryable: false,
+          runId: "run-bad-mode",
+          seq: 0,
+        }),
+      ]);
+      expect(configReads).toBe(0);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(captured.requests).toEqual([]);
+      expect(sandbox.creates).toEqual([]);
+    }
   });
 });
 

@@ -421,6 +421,129 @@ describe("core public API", () => {
     expect(core.EvalResultsSchema.safeParse(results).success).toBe(true);
   });
 
+  it("exposes the review modes, multi-agent review and sandbox proofs (P4) without the sandbox:check command", async () => {
+    for (const name of [
+      "parseReviewMode",
+      "runMultiAgentReview",
+      "splitRunLimits",
+      "mergeFindings",
+      "isSpecialistId",
+      "specialistById",
+      "sandboxProofStatus",
+      "sandboxErrorMessage",
+      "isSandboxError",
+      "runSandboxProofs",
+      "selectProofCandidates",
+      "resolveSandbox",
+      "resetSandboxDetection",
+      "createDockerSandboxProvider",
+      "createVercelSandboxProvider",
+      "getSandboxConfig",
+    ]) {
+      expect(typeof core[name as keyof typeof core], name).toBe("function");
+    }
+    // Script-only (`npm run sandbox:check`, sandbox/check), adapter internals and orchestrator internals stay out.
+    for (const name of [
+      "runSandboxCheckCommand",
+      "runSandboxSmoke",
+      "SANDBOX_CHECK_USAGE",
+      "SANDBOX_CHECK_EXIT_CODES",
+      "SANDBOX_SMOKE_FIXTURES",
+      "checkDockerAvailability",
+      "checkVercelAvailability",
+      "defaultDockerRunner",
+      "loadVercelSandboxSdk",
+      "knownFileCheck",
+      "verifyFindings",
+      "createTokenPool",
+    ]) {
+      expect(name in core, name).toBe(false);
+    }
+
+    // Modes: one vocabulary, single-agent by default.
+    const modes: readonly core.ReviewMode[] = core.REVIEW_MODES;
+    expect(modes).toEqual(["single-agent", "multi-agent"]);
+    expect(core.DEFAULT_REVIEW_MODE).toBe("single-agent");
+    expect(core.parseReviewMode(undefined)).toBe("single-agent");
+    expect(() => core.parseReviewMode("nope")).toThrow(core.InputError);
+    expect(core.INVALID_REVIEW_MODE_MESSAGE).toContain("multi-agent");
+    expect(core.DONE_SANDBOX_VALUES).toEqual([...core.SANDBOX_KINDS, "off"]);
+
+    // Roster, limit split and merge.
+    const roster: readonly core.Specialist[] = core.SPECIALISTS;
+    expect(roster.map((entry) => entry.id)).toEqual([...core.SPECIALIST_IDS]);
+    expect(core.isSpecialistId("security")).toBe(true);
+    expect(core.specialistById("nope")).toBeNull();
+    const split: core.RunLimitSplit = core.splitRunLimits(core.DEFAULT_AGENT_LIMITS, roster.length, { sandbox: true });
+    const wallMs = core.DEFAULT_AGENT_LIMITS.maxWallTimeMs;
+    expect(split.verifyEndMs).toBe(core.MULTI_AGENT_SHARES.verifyEndWithSandbox * wallMs);
+    expect(split.sandboxEndMs).toBe(wallMs);
+    const merged: core.MergeResult = core.mergeFindings([]);
+    expect(merged).toEqual({ kept: [], duplicates: [] });
+    expect(core.MERGE_STEP_ID).toBe("merge");
+
+    // Sandbox contracts and status.
+    const limits: core.SandboxLimits = core.DEFAULT_SANDBOX_LIMITS;
+    expect(limits.maxProofs).toBe(2);
+    expect(core.SANDBOX_RUNTIMES).toEqual(["node", "python"]);
+    expect(core.SANDBOX_PROOF_STATUSES).toContain("proven");
+    const failed = { exitCode: 1, timedOut: false };
+    expect(core.sandboxProofStatus(failed, { exitCode: 0, timedOut: false })).toBe("proven");
+    expect(core.sandboxErrorMessage(new Error("raw"))).toBe(core.GENERIC_SANDBOX_ERROR_MESSAGE);
+    expect(core.isSandboxError(new core.SandboxError("create_failed"))).toBe(true);
+    expect(core.SANDBOX_ERROR_MESSAGES.create_failed.length).toBeGreaterThan(0);
+
+    // Detection through the barrel: off is answered at once (no process, nothing memoised).
+    core.resetSandboxDetection();
+    const config = core.getConfig({ SANDBOX_PROVIDER: "off" });
+    expect(config.sandbox).toEqual(core.getSandboxConfig({ SANDBOX_PROVIDER: "off" }));
+    expect(core.SANDBOX_PROVIDER_SETTINGS).toContain("auto");
+    const availability: core.SandboxAvailability = await core.resolveSandbox(config);
+    expect(availability.available).toBe(false);
+
+    // Adapters build without starting anything (Docker: injected runner; Vercel: the SDK loads only on create).
+    const docker: core.SandboxProvider = core.createDockerSandboxProvider({
+      run: () => Promise.reject(new Error("no docker in tests")),
+    });
+    expect(docker.kind).toBe("docker");
+    expect(core.createVercelSandboxProvider({ onVercel: false, credentials: null }).kind).toBe("vercel");
+
+    // No candidate: no proof, no call, no sandbox.
+    const emitter = core.createRunEmitter("run-p4", () => {});
+    const none: core.SandboxProofsResult = await core.runSandboxProofs({
+      provider: core.createMockProvider(),
+      sandbox: docker,
+      source: core.createDemoSource("ts-sql-injection"),
+      findings: [],
+      emitter,
+      deadlineAt: Number.MAX_SAFE_INTEGER,
+      tokenPool: { remaining: () => 1_000, charge: () => {} },
+      maxOutputTokens: 1_000,
+    });
+    expect(none).toEqual({ proofs: [], usage: { inputTokens: 0, outputTokens: 0 }, calls: 0 });
+
+    // A multi-agent demo review through the barrel with a fake sandbox: the Mock prover declines, nothing is created.
+    let creates = 0;
+    const sandbox: core.SandboxProvider = {
+      kind: "docker",
+      create: () => {
+        creates += 1;
+        return Promise.reject(new Error("not expected"));
+      },
+    };
+    const events: core.RunEvent[] = [];
+    const outcome = await core.reviewTarget(
+      { demo: "ts-sql-injection" },
+      { provider: core.createMockProvider(), mode: "multi-agent", sandbox, emit: (event) => events.push(event) },
+    );
+    expect(events.at(-1)).toMatchObject({ type: "done", mode: "multi-agent", sandbox: "docker", simulated: true });
+    if (outcome.mode !== "multi-agent") throw new Error("expected a multi-agent outcome");
+    const multi: core.MultiAgentOutcome = outcome;
+    expect(multi.proofs.length).toBeGreaterThan(0);
+    expect(multi.proofs.every((proof) => proof.status === "not_testable")).toBe(true);
+    expect(creates).toBe(0);
+  });
+
   it("reviews a demo example with zero secrets through the barrel", async () => {
     const provider = core.createProvider({ config: core.getConfig({}) });
     const events: core.RunEvent[] = [];
