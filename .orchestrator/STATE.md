@@ -44,11 +44,11 @@ P2-T05 | done | 1 | 0d5ffbf | py-pagination + go-path-traversal examples
 P2-T06 | done | 1 | f53307a | jwt, react-interval, java-n+1 examples (6 total)
 P2-T07 | done | 1 | 8801553 | credits + BYOK core; base64url helper
 P2-T08 | done | 1 | 5f0bfda | share + replay core
-P2-T09 | in-progress | 0 | - |
-P2-T10 | todo | 0 | - |
+P2-T09 | done | 1 | aa0c88f | run-protocol, run-guard, sse headers, /api/credits, barrel
+P2-T10 | in-progress | 0 | - |
 P2-T11 | todo | 0 | - |
-P2-T12 | todo | 0 | - |
-P2-T13 | todo | 0 | - |
+P2-T12 | in-progress | 0 | - |
+P2-T13 | in-progress | 0 | - |
 P2-T14 | todo | 0 | - |
 P2-T15 | todo | 0 | - |
 P2-T16 | todo | 0 | - |
