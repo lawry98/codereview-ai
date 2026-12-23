@@ -13,14 +13,22 @@ import {
   getRun,
   getStore,
   GITHUB_URL_ERROR_MESSAGE,
+  INVALID_REVIEW_MODE_MESSAGE,
   type KeyValueStore,
   MOCK_MODEL,
   ProviderError,
   REDACTED,
+  resetSandboxDetection,
   resetStoreForTests,
+  type ReviewTargetOptions,
   RunEventSchema,
   runKey,
+  type Sandbox,
+  type SandboxAvailability,
+  type SandboxProvider,
   SHARE_ID_PATTERN,
+  SPECIALIST_IDS,
+  type CoreConfig,
   type LLMProvider,
   type RunEvent,
   type RunRecording,
@@ -30,7 +38,9 @@ import notFoundJson from '@/core/github/__fixtures__/not-found.json';
 import prJson from '@/core/github/__fixtures__/pr-1.json';
 import repoJson from '@/core/github/__fixtures__/repo.json';
 import { createFixtureFetch, type GitHubFixture } from '@/core/github/fixtures';
+import { FINDING_VERDICT_FORMAT } from '@/core/agent/verify-protocol';
 import { MOCK_SUMMARY_PREFIX } from '@/core/llm/mock-agent';
+import { SANDBOX_PLAN_FORMAT } from '@/core/sandbox/protocol';
 import {
   CREDITS_LIMIT_HEADER,
   CREDITS_REMAINING_HEADER,
@@ -47,6 +57,16 @@ const providerOverride = vi.hoisted(() => ({
   calls: [] as CreateProviderOptions[],
 }));
 
+// Records every resolveSandbox call and lets a test answer it; by default the real detection runs, which answers at
+// once with `SANDBOX_PROVIDER=off` (vitest.setup.ts and beforeEach) and starts nothing.
+const sandboxOverride = vi.hoisted(() => ({
+  current: null as null | ((config: Pick<CoreConfig, 'sandbox'>) => Promise<SandboxAvailability>),
+  calls: [] as Pick<CoreConfig, 'sandbox'>[],
+}));
+
+// The options the route passed to each reviewTarget call (the real one always runs).
+const reviewTargetCalls = vi.hoisted(() => ({ options: [] as ReviewTargetOptions[] }));
+
 vi.mock('@/core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/core')>();
   return {
@@ -54,6 +74,14 @@ vi.mock('@/core', async (importOriginal) => {
     createProvider: (options: CreateProviderOptions = {}) => {
       providerOverride.calls.push(options);
       return providerOverride.current ? providerOverride.current(options) : actual.createProvider(options);
+    },
+    resolveSandbox: (config: Pick<CoreConfig, 'sandbox'>) => {
+      sandboxOverride.calls.push(config);
+      return sandboxOverride.current ? sandboxOverride.current(config) : actual.resolveSandbox(config);
+    },
+    reviewTarget: (input: unknown, options: ReviewTargetOptions) => {
+      reviewTargetCalls.options.push(options);
+      return actual.reviewTarget(input, options);
     },
   };
 });
@@ -167,15 +195,20 @@ function hangingProvider(): LLMProvider {
 }
 
 /**
- * A stand-in for a provider built from the visitor's key: Mock-backed, but it echoes the key into its final summary
- * (as a careless upstream might), so the test proves the route redacts it rather than never seeing it.
+ * A stand-in for a provider built from the visitor's key: Mock-backed, but it echoes the key into a text field of one
+ * tool (by default its final summary; a multi-agent `done` summary is core-written, so those tests echo it into each
+ * reported finding instead), as a careless upstream might, so the test proves the route redacts it rather than never
+ * seeing it.
  */
-function keyEchoingProvider(apiKey: string): LLMProvider {
+function keyEchoingProvider(apiKey: string, { tool = 'finish', field = 'summary' } = {}): LLMProvider {
   const mock = createMockProvider();
   const echo = (response: ChatResponse): ChatResponse => {
     const withKey = (call: ChatResponse['toolCalls'][number]) =>
-      call.name === 'finish' && typeof call.input === 'object' && call.input !== null
-        ? { ...call, input: { ...call.input, summary: `${(call.input as { summary: string }).summary} ${apiKey}` } }
+      call.name === tool && typeof call.input === 'object' && call.input !== null
+        ? {
+            ...call,
+            input: { ...call.input, [field]: `${(call.input as Record<string, string>)[field]} ${apiKey}` },
+          }
         : call;
     return {
       ...response,
@@ -212,6 +245,118 @@ function keyQuotingFailingProvider(apiKey: string): LLMProvider {
   };
 }
 
+/**
+ * A sandbox provider that never runs anything: `create` hands out a sandbox whose commands fail without starting a
+ * process. It records how often a sandbox was created and disposed.
+ */
+function fakeSandboxProvider(): SandboxProvider & { created: number; disposed: number } {
+  const provider = {
+    kind: 'docker' as const,
+    created: 0,
+    disposed: 0,
+    create: async (): Promise<Sandbox> => {
+      provider.created += 1;
+      return {
+        writeFiles: async () => {},
+        run: async () => ({ exitCode: 1, output: 'fake sandbox: nothing ran', durationMs: 1, timedOut: false }),
+        dispose: async () => {
+          provider.disposed += 1;
+        },
+      };
+    },
+  };
+  return provider;
+}
+
+/** Test file of the plan `keyEverywhereProvider` hands the prover (a new file next to the demo's route). */
+const BYOK_PROOF_TEST_PATH = 'src/routes/byok-proof.test.ts';
+
+/**
+ * A provider built from the visitor's key that writes the key into every free-text field a model fills in a
+ * multi-agent run, as a careless upstream might: each specialist's `report_finding` issue and suggestion and its
+ * `finish` summary, every verifier reason (dropping every second finding, so kept and dropped verdicts both carry it)
+ * and a testable prover plan whose reason and test code quote it. Mock-backed otherwise.
+ */
+function keyEverywhereProvider(apiKey: string): LLMProvider {
+  const mock = createMockProvider();
+  let verdicts = 0;
+  const withKey = (call: ChatResponse['toolCalls'][number]) => {
+    if (typeof call.input !== 'object' || call.input === null) return call;
+    const input: Record<string, unknown> = { ...call.input };
+    for (const field of ['issue', 'suggestion', 'summary']) {
+      // In front: event texts are cut at their caps, and the key must survive the cut to prove the redaction.
+      if (typeof input[field] === 'string') input[field] = `${apiKey} ${input[field] as string}`;
+    }
+    return { ...call, input };
+  };
+  const structuredText = (format: string, text: string): string => {
+    if (format === FINDING_VERDICT_FORMAT) {
+      verdicts += 1;
+      return JSON.stringify({
+        decision: verdicts % 2 === 0 ? 'dropped' : 'kept',
+        reason: `Checked the cited lines. ${apiKey}`,
+      });
+    }
+    if (format === SANDBOX_PLAN_FORMAT) {
+      return JSON.stringify({
+        testable: true,
+        reason: `The test sends a quote in the search term. ${apiKey}`,
+        testPath: BYOK_PROOF_TEST_PATH,
+        testCode: `// ${apiKey}\nimport { test } from 'node:test';\ntest('escapes the term', () => {});\n`,
+        edits: [],
+      });
+    }
+    return text;
+  };
+  return {
+    id: 'anthropic',
+    model: 'byok-test-model',
+    simulated: true,
+    chat: async (request, options) => {
+      const response = await mock.chat(request, options);
+      if (request.responseFormat) {
+        const text = structuredText(request.responseFormat.name, response.text);
+        return { ...response, text, message: { ...response.message, content: [{ type: 'text', text }] } };
+      }
+      return {
+        ...response,
+        toolCalls: response.toolCalls.map(withKey),
+        message: {
+          ...response.message,
+          content: response.message.content.map((part) =>
+            part.type === 'tool_call' ? { ...part, call: withKey(part.call) } : part
+          ),
+        },
+      };
+    },
+    stream: (request, options) => mock.stream(request, options),
+  };
+}
+
+/** A sandbox provider whose (never started) test command "fails" with output quoting `apiKey`. */
+function keyEchoingSandboxProvider(apiKey: string): SandboxProvider & { runs: number } {
+  const provider = {
+    kind: 'docker' as const,
+    runs: 0,
+    create: async (): Promise<Sandbox> => ({
+      writeFiles: async () => {},
+      run: async () => {
+        provider.runs += 1;
+        const output = `AssertionError: the term reached the query (${apiKey})`;
+        return { exitCode: 1, output, durationMs: 1, timedOut: false };
+      },
+      dispose: async () => {},
+    }),
+  };
+  return provider;
+}
+
+/** The ids of every specialist whose steps appear in the stream, in first-seen order. */
+function agentsOf(events: readonly RunEvent[]): string[] {
+  const agents = events.flatMap((event) => (event.type === 'step_started' && event.agent ? [event.agent] : []));
+  return [...new Set(agents)];
+}
+
 let fixtureFetch: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
@@ -226,9 +371,15 @@ beforeEach(() => {
   vi.stubEnv('DEMO_SIGNING_SECRET', '');
   vi.stubEnv('SHARE_TTL_DAYS', '');
   vi.stubEnv('GITHUB_TOKEN', '');
+  // Never `auto` here: that would ask a real Docker daemon (tests that need a sandbox answer detection themselves).
+  vi.stubEnv('SANDBOX_PROVIDER', 'off');
   resetStoreForTests();
+  resetSandboxDetection();
   providerOverride.current = null;
   providerOverride.calls = [];
+  sandboxOverride.current = null;
+  sandboxOverride.calls = [];
+  reviewTargetCalls.options = [];
   fixtureFetch = vi.fn(createFixtureFetch(FIXTURES));
   vi.stubGlobal('fetch', fixtureFetch);
   for (const method of CONSOLE_METHODS) vi.spyOn(console, method).mockImplementation(() => {});
@@ -514,6 +665,285 @@ describe('POST /api/review with a personal API key (BYOK)', () => {
     expect(headerDump(response)).not.toContain(BYOK_KEY.slice(0, 10));
     expect(consoleDump()).not.toContain(BYOK_KEY.slice(0, 10));
     expect(providerOverride.calls).toHaveLength(0);
+  });
+});
+
+describe('POST /api/review review modes', () => {
+  it.each([
+    ['no mode', {}],
+    ['mode null', { mode: null }],
+    ['mode single-agent', { mode: 'single-agent' }],
+  ])('runs single-agent for %s: no specialists, verdicts, done.mode or sandbox detection', async (_name, extra) => {
+    const response = await post({ demo: DEMO_SLUG, ...extra });
+    expect(response.status).toBe(200);
+    const { events } = await readStream(response);
+    expectWellFormed(events);
+
+    expect(agentsOf(events)).toEqual([]);
+    expect(events.some((event) => event.type === 'verdict' || event.type === 'sandbox_result')).toBe(false);
+    const done = events.at(-1);
+    expect(done).toMatchObject({ type: 'done', stopReason: 'finished', simulated: true });
+    expect(done).not.toHaveProperty('mode');
+    expect(done).not.toHaveProperty('sandbox');
+
+    expect(sandboxOverride.calls).toHaveLength(0);
+    expect(reviewTargetCalls.options).toHaveLength(1);
+    expect(reviewTargetCalls.options[0]).toMatchObject({ mode: 'single-agent', sandbox: null });
+  });
+
+  it('runs multi-agent on the Mock: four specialists, a verdict per finding, done.mode, sandbox off', async () => {
+    const response = await post({ demo: DEMO_SLUG, mode: 'multi-agent' });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe(SSE_CONTENT_TYPE);
+    const id = shareIdOf(response);
+    const { events } = await readStream(response);
+    expectWellFormed(events);
+
+    expect(agentsOf(events).sort()).toEqual([...SPECIALIST_IDS].sort());
+    const reported = events.flatMap((event) => (event.type === 'finding' ? [event.finding.id] : []));
+    expect(reported.length).toBeGreaterThan(0);
+    const verdicts = events.flatMap((event) => (event.type === 'verdict' ? [event.findingId] : []));
+    expect([...verdicts].sort()).toEqual([...reported].sort());
+
+    const done = events.at(-1);
+    expect(done).toMatchObject({
+      type: 'done',
+      mode: 'multi-agent',
+      sandbox: 'off',
+      simulated: true,
+      provider: 'mock',
+      stopReason: 'finished',
+    });
+    if (done?.type !== 'done') throw new Error('expected done');
+    expect(done.summary).toMatch(/Simulated/);
+    const dropped = events.filter((event) => event.type === 'verdict' && event.decision === 'dropped').length;
+    expect(done.findingCount).toBe(reported.length - dropped);
+
+    // Detection ran once on the server's setting (off here) and the run got no sandbox.
+    expect(sandboxOverride.calls).toHaveLength(1);
+    expect(sandboxOverride.calls[0].sandbox).toMatchObject({ provider: 'off' });
+    expect(reviewTargetCalls.options[0]).toMatchObject({ mode: 'multi-agent', sandbox: null });
+
+    // Saved as a share link like any run.
+    const recording = await storedRun(id);
+    expect(recording).toMatchObject({
+      id,
+      target: { kind: 'demo', slug: DEMO_SLUG },
+      provider: 'mock',
+      simulated: true,
+    });
+    expect(recording?.events).toEqual(events);
+  });
+
+  it('passes the detected sandbox provider to a multi-agent run (done.sandbox is its kind)', async () => {
+    const sandbox = fakeSandboxProvider();
+    sandboxOverride.current = async () => ({ available: true, provider: sandbox });
+
+    const response = await post({ demo: DEMO_SLUG, mode: 'multi-agent' });
+    expect(response.status).toBe(200);
+    const { events } = await readStream(response);
+    expectWellFormed(events);
+
+    expect(reviewTargetCalls.options).toHaveLength(1);
+    expect(reviewTargetCalls.options[0].mode).toBe('multi-agent');
+    expect(reviewTargetCalls.options[0].sandbox).toBe(sandbox);
+    expect(events.at(-1)).toMatchObject({
+      type: 'done',
+      mode: 'multi-agent',
+      sandbox: 'docker',
+      stopReason: 'finished',
+    });
+    // The Mock prover declines, so no proof ran; any sandbox that was created was disposed.
+    expect(events.some((event) => event.type === 'sandbox_result')).toBe(false);
+    expect(sandbox.disposed).toBe(sandbox.created);
+  });
+
+  it.each([
+    ['reports no sandbox', async (): Promise<SandboxAvailability> => ({ available: false, reason: 'No daemon.' })],
+    ['rejects', (): Promise<SandboxAvailability> => Promise.reject(new Error('detection bug'))],
+  ])('still runs multi-agent without proofs when detection %s', async (_name, answer) => {
+    sandboxOverride.current = answer;
+
+    const response = await post({ demo: DEMO_SLUG, mode: 'multi-agent' });
+    expect(response.status).toBe(200);
+    const { text, events } = await readStream(response);
+    expectWellFormed(events);
+
+    expect(reviewTargetCalls.options[0]).toMatchObject({ mode: 'multi-agent', sandbox: null });
+    expect(events.at(-1)).toMatchObject({ type: 'done', mode: 'multi-agent', sandbox: 'off', stopReason: 'finished' });
+    expect(text).not.toContain('No daemon.');
+    expect(text).not.toContain('detection bug');
+  });
+
+  it('charges one demo credit per run in either mode', async () => {
+    vi.stubEnv('RATE_LIMIT_PER_DAY', '2');
+    const ip = nextIp();
+
+    const first = await post({ demo: DEMO_SLUG, mode: 'multi-agent' }, { ip });
+    expect(first.status).toBe(200);
+    expect(first.headers.get(CREDITS_REMAINING_HEADER)).toBe('1');
+    const cookie = cookiePair(first.headers.get('set-cookie'));
+    await readStream(first);
+
+    const second = await post({ demo: DEMO_SLUG }, { ip, headers: { cookie } });
+    expect(second.status).toBe(200);
+    expect(second.headers.get(CREDITS_REMAINING_HEADER)).toBe('0');
+    await readStream(second);
+
+    const third = await post({ demo: DEMO_SLUG, mode: 'multi-agent' }, { ip, headers: { cookie } });
+    expect(third.status).toBe(429);
+    expect(((await third.json()) as CreditsErrorBody).code).toBe('credits_exhausted');
+    // Credits are checked before streaming: a refused multi-agent request never detects a sandbox.
+    expect(sandboxOverride.calls).toHaveLength(1);
+  });
+
+  it.each([
+    ['an unknown mode', 'swarm-of-agents-7f3'],
+    ['a differently cased mode', 'Multi-Agent'],
+    ['an empty mode', ''],
+    ['a number', 42],
+    ['an object', { name: 'swarm-of-agents-7f3' }],
+    ['a list', ['multi-agent']],
+  ])('returns 400 for %s before streaming, building a provider, detecting or charging', async (_name, mode) => {
+    const incr = vi.spyOn(routeStore(), 'incr');
+
+    const response = await post({ demo: DEMO_SLUG, mode });
+
+    expect(response.status).toBe(400);
+    expect(response.headers.get('content-type')).toContain('application/json');
+    expect(response.headers.get(SHARE_ID_HEADER)).toBeNull();
+    expect(response.headers.get('set-cookie')).toBeNull();
+    const text = await response.text();
+    expect(JSON.parse(text)).toEqual({ error: INVALID_REVIEW_MODE_MESSAGE });
+    expect(text).not.toContain('swarm-of-agents-7f3');
+    expect(text).not.toContain('Multi-Agent');
+    expect(incr).not.toHaveBeenCalled();
+    expect(providerOverride.calls).toHaveLength(0);
+    expect(sandboxOverride.calls).toHaveLength(0);
+    expect(reviewTargetCalls.options).toHaveLength(0);
+    expect(fixtureFetch).not.toHaveBeenCalled();
+    expect(consoleDump()).not.toContain('swarm-of-agents-7f3');
+  });
+
+  it('reports an invalid target before an invalid mode', async () => {
+    const response = await post({ url: 'nope', mode: 'swarm-of-agents-7f3' });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: GITHUB_URL_ERROR_MESSAGE });
+  });
+
+  it('keeps a BYOK key out of a multi-agent stream, the stored run and the logs, charging no credit', async () => {
+    providerOverride.current = (options) =>
+      keyEchoingProvider(options.apiKey ?? '', { tool: 'report_finding', field: 'suggestion' });
+    const store = routeStore();
+    const incr = vi.spyOn(store, 'incr');
+
+    const response = await post({
+      demo: DEMO_SLUG,
+      mode: 'multi-agent',
+      byok: { provider: 'anthropic', apiKey: BYOK_KEY },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get(CREDITS_REMAINING_HEADER)).toBeNull();
+    expect(headerDump(response)).not.toContain(BYOK_KEY);
+    const id = shareIdOf(response);
+
+    const { text, events } = await readStream(response);
+    expectWellFormed(events);
+    expect(events.at(-1)).toMatchObject({ type: 'done', mode: 'multi-agent', provider: 'anthropic', sandbox: 'off' });
+    // Every specialist's findings echoed the key; the stream carries the redaction marker instead.
+    expect(text).not.toContain(BYOK_KEY);
+    const findings = events.flatMap((event) => (event.type === 'finding' ? [event.finding] : []));
+    expect(findings.length).toBeGreaterThan(0);
+    for (const finding of findings) expect(finding.suggestion.endsWith(REDACTED)).toBe(true);
+
+    const raw = JSON.stringify(await store.get(runKey(id)));
+    expect(raw).toContain(REDACTED);
+    expect(raw).not.toContain(BYOK_KEY);
+    expect(incr).not.toHaveBeenCalled();
+    expect(consoleDump()).not.toContain(BYOK_KEY);
+    expect(sandboxOverride.calls).toHaveLength(1);
+  });
+
+  it('redacts a BYOK key from specialist summaries, verdict reasons, kept/dropped findings and proofs', async () => {
+    providerOverride.current = (options) => keyEverywhereProvider(options.apiKey ?? '');
+    const sandbox = keyEchoingSandboxProvider(BYOK_KEY);
+    sandboxOverride.current = async () => ({ available: true, provider: sandbox });
+    const store = routeStore();
+
+    const response = await post({
+      demo: DEMO_SLUG,
+      mode: 'multi-agent',
+      byok: { provider: 'anthropic', apiKey: BYOK_KEY },
+    });
+    expect(response.status).toBe(200);
+    expect(headerDump(response)).not.toContain(BYOK_KEY);
+    const id = shareIdOf(response);
+    const { text, events } = await readStream(response);
+    expectWellFormed(events);
+    expect(text).not.toContain(BYOK_KEY);
+
+    // Each specialist's finish summary quoted the key (in its tool_call event).
+    const finishes = events.flatMap((event) =>
+      event.type === 'tool_call' && event.name === 'finish' ? [JSON.stringify(event.input)] : []
+    );
+    expect(finishes).toHaveLength(SPECIALIST_IDS.length);
+    for (const finish of finishes) expect(finish).toContain(REDACTED);
+
+    // Verifier reasons quoted it, on kept and on dropped findings.
+    const verified = events.flatMap((event) => (event.type === 'verdict' && event.stage === 'verify' ? [event] : []));
+    expect(new Set(verified.map((verdict) => verdict.decision))).toEqual(new Set(['kept', 'dropped']));
+    for (const verdict of verified) expect(verdict.reason.endsWith(REDACTED)).toBe(true);
+    const droppedIds = new Set(
+      verified.flatMap((verdict) => (verdict.decision === 'dropped' ? [verdict.findingId] : []))
+    );
+    const findings = events.flatMap((event) => (event.type === 'finding' ? [event.finding] : []));
+    expect(findings.some((finding) => droppedIds.has(finding.id))).toBe(true);
+    for (const finding of findings) {
+      expect(finding.issue.startsWith(REDACTED)).toBe(true);
+      expect(finding.suggestion.startsWith(REDACTED)).toBe(true);
+    }
+
+    // The proof ran in the (fake) sandbox: its test code and output quoted the key.
+    const proofs = events.flatMap((event) => (event.type === 'sandbox_result' ? [event] : []));
+    expect(sandbox.runs).toBeGreaterThan(0);
+    expect(proofs.length).toBeGreaterThan(0);
+    for (const proof of proofs) {
+      expect(proof.output).toContain(REDACTED);
+      expect(proof.testCode).toContain(REDACTED);
+    }
+
+    const done = events.at(-1);
+    expect(done).toMatchObject({ type: 'done', mode: 'multi-agent', sandbox: 'docker', provider: 'anthropic' });
+    if (done?.type !== 'done') throw new Error('expected done');
+    const dropped = events.filter((event) => event.type === 'verdict' && event.decision === 'dropped').length;
+    expect(done.findingCount).toBe(findings.length - dropped);
+    expect(done.findingCount).toBeGreaterThan(0);
+
+    const raw = JSON.stringify(await store.get(runKey(id)));
+    expect(raw).toContain(REDACTED);
+    expect(raw).not.toContain(BYOK_KEY);
+    expect((await storedRun(id))?.events).toEqual(events);
+    expect(consoleDump()).not.toContain(BYOK_KEY);
+  });
+
+  it('aborts a multi-agent run when the client cancels the stream, and does not save it', async () => {
+    providerOverride.current = () => hangingProvider();
+    const set = vi.spyOn(routeStore(), 'set');
+
+    const response = await post({ url: PR_URL, mode: 'multi-agent' });
+    expect(response.status).toBe(200);
+    const id = shareIdOf(response);
+    const reader = response.body!.getReader();
+    await reader.read(); // the first event is out: the run has started
+    await reader.cancel();
+
+    await vi.waitFor(() =>
+      expect(console.info).toHaveBeenCalledWith('Review run cancelled: the client disconnected.')
+    );
+    expect(console.error).not.toHaveBeenCalledWith('Review run failed:', expect.anything());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(set).not.toHaveBeenCalled();
+    expect(await storedRun(id)).toBeNull();
   });
 });
 

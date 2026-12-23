@@ -1,16 +1,39 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  type CoreConfig,
   DEFAULT_ANTHROPIC_MODEL,
   DEFAULT_DEMO_DAILY_LIMIT,
   DEFAULT_RATE_LIMIT_PER_DAY,
   DEFAULT_SHARE_TTL_DAYS,
   MOCK_MODEL,
+  resetSandboxDetection,
   resetStoreForTests,
+  type SandboxAvailability,
+  type SandboxKind,
+  type SandboxProvider,
 } from "@/core";
 import catalogJson from "@/core/demo/catalog.generated.json";
 
-import { dynamic, GET } from "./route";
+// Records every resolveSandbox call and lets a test answer it instead; by default the real detection runs, which with
+// `SANDBOX_PROVIDER=off` (vitest.setup.ts and beforeEach) or an invalid value answers at once and starts nothing.
+const sandboxOverride = vi.hoisted(() => ({
+  current: null as null | ((config: Pick<CoreConfig, "sandbox">) => Promise<SandboxAvailability>),
+  calls: [] as Pick<CoreConfig, "sandbox">[],
+}));
+
+vi.mock("@/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/core")>();
+  return {
+    ...actual,
+    resolveSandbox: (config: Pick<CoreConfig, "sandbox">) => {
+      sandboxOverride.calls.push(config);
+      return sandboxOverride.current ? sandboxOverride.current(config) : actual.resolveSandbox(config);
+    },
+  };
+});
+
+import { dynamic, GET, HEALTH_SANDBOX_WAIT_MS } from "./route";
 
 const SECRETS = {
   ANTHROPIC_API_KEY: "sk-ant-health-test-secret-1",
@@ -20,6 +43,8 @@ const SECRETS = {
   DEMO_SIGNING_SECRET: "demo-signing-health-test-secret-7-0123456789abcdef",
 } as const;
 const UPSTASH_URL = "https://health-test-db-4.upstash.io";
+// Built at runtime so the repo never holds a credential-shaped literal (P2 rule).
+const VERCEL_TOKEN = ["vercel", "health", "test", "token", "9Kd2Lm4Np6"].join("_");
 
 /** Every variable the route reads; each test starts with all of them unset, whatever the host environment has. */
 const ENV_VARS = [
@@ -36,7 +61,14 @@ const ENV_VARS = [
   "DEMO_DAILY_LIMIT",
   "SHARE_TTL_DAYS",
   "VERCEL_GIT_COMMIT_SHA",
+  "VERCEL",
+  "VERCEL_TOKEN",
+  "VERCEL_ORG_ID",
+  "VERCEL_PROJECT_ID",
 ] as const;
+
+/** What the body reports when no sandbox can be used. */
+const NO_SANDBOX = { available: false, kind: null } as const;
 
 /** Counts read straight from the generated catalog file, independently of the route's use of the barrel. */
 function expectedDemo(): { examples: number; recordings: number; simulatedRecordings: number } {
@@ -53,12 +85,20 @@ const DEFAULT_CREDITS = {
   globalDaily: DEFAULT_DEMO_DAILY_LIMIT,
 } as const;
 
-function setEnv(vars: Partial<Record<(typeof ENV_VARS)[number], string>>): void {
+/** A sandbox provider that must never be used by the health route: it only reports its kind. */
+function fakeSandboxProvider(kind: SandboxKind): SandboxProvider {
+  return {
+    kind,
+    create: () => Promise.reject(new Error("the health route must not create a sandbox")),
+  };
+}
+
+function setEnv(vars: Partial<Record<(typeof ENV_VARS)[number] | "SANDBOX_PROVIDER", string>>): void {
   for (const [name, value] of Object.entries(vars)) vi.stubEnv(name, value);
 }
 
 async function callHealth(): Promise<{ status: number; cacheControl: string | null; text: string; body: unknown }> {
-  const res = GET();
+  const res = await GET();
   const text = await res.text();
   return { status: res.status, cacheControl: res.headers.get("cache-control"), text, body: JSON.parse(text) };
 }
@@ -69,12 +109,19 @@ function expectNoSecrets(text: string, extra: readonly string[] = []): void {
 
 beforeEach(() => {
   for (const name of ENV_VARS) vi.stubEnv(name, undefined);
+  // Never `auto` here: that would ask a real Docker daemon (tests that need another setting answer detection).
+  vi.stubEnv("SANDBOX_PROVIDER", "off");
   resetStoreForTests();
+  resetSandboxDetection();
+  sandboxOverride.current = null;
+  sandboxOverride.calls = [];
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.useRealTimers();
   resetStoreForTests();
+  resetSandboxDetection();
 });
 
 describe("GET /api/health", () => {
@@ -97,6 +144,7 @@ describe("GET /api/health", () => {
       demo: expectedDemo(),
       credits: { ...DEFAULT_CREDITS, signingSecret: "ephemeral" },
       shareTtlDays: DEFAULT_SHARE_TTL_DAYS,
+      sandbox: NO_SANDBOX,
     });
   });
 
@@ -116,6 +164,7 @@ describe("GET /api/health", () => {
       demo: expectedDemo(),
       credits: { ...DEFAULT_CREDITS, signingSecret: "configured" },
       shareTtlDays: DEFAULT_SHARE_TTL_DAYS,
+      sandbox: NO_SANDBOX,
     });
     expectNoSecrets(res.text, [UPSTASH_URL]);
   });
@@ -177,6 +226,7 @@ describe("GET /api/health", () => {
       demo: null,
       credits: null,
       shareTtlDays: null,
+      sandbox: null,
       error: expect.stringContaining("DEMO_SIGNING_SECRET"),
     });
     expectNoSecrets(res.text, [shortSecret]);
@@ -224,6 +274,7 @@ describe("GET /api/health", () => {
       demo: null,
       credits: null,
       shareTtlDays: null,
+      sandbox: null,
       error: expect.stringContaining("ANTHROPIC_API_KEY"),
     });
     expectNoSecrets(res.text, [UPSTASH_URL]);
@@ -250,5 +301,111 @@ describe("GET /api/health", () => {
       error: expect.stringContaining("UPSTASH_REDIS_REST_URL"),
     });
     expectNoSecrets(res.text, [badUrl, "pass-health-test-5"]);
+  });
+});
+
+describe("GET /api/health sandbox", () => {
+  it("reports no sandbox with SANDBOX_PROVIDER=off, without the reason text", async () => {
+    const res = await callHealth();
+
+    expect(res.body).toMatchObject({ status: "ok", sandbox: NO_SANDBOX });
+    expect(Object.keys((res.body as { sandbox: object }).sandbox).sort()).toEqual(["available", "kind"]);
+    expect(sandboxOverride.calls).toHaveLength(1);
+    expect(sandboxOverride.calls[0].sandbox).toMatchObject({ provider: "off", invalidProvider: null });
+    expect(res.text).not.toMatch(/SANDBOX_PROVIDER|turned off|reason/);
+  });
+
+  it("reports no sandbox for an invalid SANDBOX_PROVIDER, without echoing the value", async () => {
+    setEnv({ SANDBOX_PROVIDER: "not-a-sandbox-value" });
+
+    const res = await callHealth();
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: "ok", sandbox: NO_SANDBOX });
+    expect(res.text).not.toContain("not-a-sandbox-value");
+    expect(res.text).not.toContain("SANDBOX_PROVIDER");
+  });
+
+  it.each(["docker", "vercel"] as const)("reports an available %s sandbox by kind only", async (kind) => {
+    setEnv({
+      ...SECRETS,
+      SANDBOX_PROVIDER: kind,
+      VERCEL_TOKEN,
+      VERCEL_ORG_ID: "team_health",
+      VERCEL_PROJECT_ID: "prj_health",
+    });
+    sandboxOverride.current = async () => ({ available: true, provider: fakeSandboxProvider(kind) });
+
+    const res = await callHealth();
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: "ok", sandbox: { available: true, kind } });
+    expect(Object.keys((res.body as { sandbox: object }).sandbox).sort()).toEqual(["available", "kind"]);
+    // Detection got the configured setting; the body carries none of its credentials.
+    expect(sandboxOverride.calls).toHaveLength(1);
+    expect(sandboxOverride.calls[0].sandbox.provider).toBe(kind);
+    expectNoSecrets(res.text, [VERCEL_TOKEN, "team_health", "prj_health"]);
+  });
+
+  it("reports an unavailable sandbox without its reason", async () => {
+    setEnv({ SANDBOX_PROVIDER: "docker" });
+    const reason = "Docker sandbox unavailable: the health-test daemon did not answer.";
+    sandboxOverride.current = async () => ({ available: false, reason });
+
+    const res = await callHealth();
+
+    expect(res.body).toMatchObject({ status: "ok", sandbox: NO_SANDBOX });
+    expect(res.text).not.toContain("health-test daemon");
+  });
+
+  it("reports no sandbox when detection rejects, and still answers ok", async () => {
+    setEnv({ SANDBOX_PROVIDER: "docker" });
+    sandboxOverride.current = () => Promise.reject(new Error("health-test detection bug"));
+
+    const res = await callHealth();
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: "ok", sandbox: NO_SANDBOX });
+    expect(res.text).not.toContain("health-test detection bug");
+  });
+
+  it("waits at most HEALTH_SANDBOX_WAIT_MS for detection, then reports no sandbox", async () => {
+    vi.useFakeTimers();
+    setEnv({ SANDBOX_PROVIDER: "docker" });
+    sandboxOverride.current = () => new Promise<never>(() => {});
+
+    let settled = false;
+    const pending = GET().then((res) => {
+      settled = true;
+      return res;
+    });
+    await vi.advanceTimersByTimeAsync(HEALTH_SANDBOX_WAIT_MS - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+
+    const res = await pending;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: "ok", sandbox: NO_SANDBOX });
+    expect(HEALTH_SANDBOX_WAIT_MS).toBeLessThanOrEqual(5_000);
+  });
+
+  it("clears its wait timer when detection answers in time", async () => {
+    vi.useFakeTimers();
+    setEnv({ SANDBOX_PROVIDER: "docker" });
+    sandboxOverride.current = async () => ({ available: true, provider: fakeSandboxProvider("docker") });
+
+    const res = await GET();
+
+    expect(await res.json()).toMatchObject({ sandbox: { available: true, kind: "docker" } });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not detect a sandbox when the configuration is invalid (degraded: sandbox null)", async () => {
+    setEnv({ AI_PROVIDER: "anthropic", SANDBOX_PROVIDER: "docker" });
+
+    const res = await callHealth();
+
+    expect(res.body).toMatchObject({ status: "degraded", sandbox: null });
+    expect(sandboxOverride.calls).toHaveLength(0);
   });
 });

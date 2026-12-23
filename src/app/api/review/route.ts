@@ -10,11 +10,15 @@ import {
   getStore,
   type KeyValueStore,
   type LLMProvider,
+  parseReviewMode,
   parseReviewTargetInput,
+  type ReviewMode,
   type ReviewTarget,
   reviewTarget,
+  resolveSandbox,
   type RunEventSink,
   type RunRecorder,
+  type SandboxProvider,
   saveRun,
   secretValues,
   toErrorInfo,
@@ -27,21 +31,24 @@ import { sseResponse } from '@/lib/sse';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 // Deliberately above the agent's 240 s wall-time limit (DEFAULT_AGENT_LIMITS.maxWallTimeMs), leaving room for the
-// GitHub fetches before the first step and the final events. On Vercel this needs Fluid compute (the default).
+// GitHub fetches before the first step, a multi-agent run's sandbox detection (memoised for 60 s) and the final
+// events. Both modes share the same per-run limits. On Vercel this needs Fluid compute (the default).
 export const maxDuration = 300;
 
 /**
  * The body is `{ url } | { demo }` (a GitHub URL is at most 2 KiB) plus an optional `byok` (a key is at most 512
- * chars), so anything above 8 KiB is rejected before parsing.
+ * chars) and an optional `mode`, so anything above 8 KiB is rejected before parsing.
  */
 const MAX_BODY_BYTES = 8 * 1024;
 
 /**
  * POST /api/review
  * Thin HTTP adapter over core `reviewTarget`. Before streaming, in order: JSON body -> BYOK split -> target (`{ url }`
- * or `{ demo }`) -> config -> store -> provider (the visitor's own key for BYOK) -> demo credit (BYOK skips it),
- * answering 400/413/415/429/500 JSON. Then a 200 `text/event-stream` of the run's `RunEvent`s, with the share id
- * (`X-Share-Id`), the credit headers and any new visitor cookie; BYOK streams are redacted of the key. Once the run
+ * or `{ demo }`) -> review mode (`single-agent` unless `mode: "multi-agent"`) -> config -> store -> provider (the
+ * visitor's own key for BYOK) -> demo credit (one per server-key run in either mode; BYOK skips it), answering
+ * 400/413/415/429/500 JSON. Then a 200 `text/event-stream` of the run's `RunEvent`s, with the share id (`X-Share-Id`),
+ * the credit headers and any new visitor cookie; BYOK streams are redacted of the key. A multi-agent run gets the
+ * server's sandbox when `resolveSandbox` finds one (else it runs without proofs, `done.sandbox: "off"`). Once the run
  * settles (unless the client went away) it is saved, sanitized, as the share link before the stream closes. All review
  * logic lives in `src/core/`.
  */
@@ -54,7 +61,7 @@ export async function POST(request: NextRequest) {
   }
   if (!setup.ok) return setup.response;
 
-  const { input, target, config, store, provider, byokKey, headers } = setup;
+  const { input, target, mode, config, store, provider, byokKey, headers } = setup;
   const shareId = createShareId();
   return sseResponse(
     async (send, signal) => {
@@ -65,9 +72,11 @@ export async function POST(request: NextRequest) {
         live(event);
       };
 
+      // After the response started, so a cold detection only delays the first event (`: ping` keeps the stream open).
+      const sandbox = await sandboxFor(mode, config);
       try {
         // Errors are reported to the client as the run's `error` event before reviewTarget rethrows them.
-        await reviewTarget(input, { provider, config, emit, signal });
+        await reviewTarget(input, { provider, config, emit, signal, mode, sandbox });
       } catch (error) {
         if (!signal.aborted) console.error('Review run failed:', toErrorInfo(error).code);
       }
@@ -90,19 +99,36 @@ export async function POST(request: NextRequest) {
 }
 
 /**
- * Everything that can fail with a plain JSON reply, in order: body, BYOK, target, configuration, store, provider,
- * demo credits. The BYOK key is only kept in memory for this request.
+ * The server's sandbox for a multi-agent run, or null. Single-agent runs never detect one. Never throws and never
+ * blocks the run: an unavailable sandbox (or a detection failure) only means no proofs (`done.sandbox: "off"`).
+ */
+async function sandboxFor(mode: ReviewMode, config: CoreConfig): Promise<SandboxProvider | null> {
+  if (mode !== 'multi-agent') return null;
+  const availability = await resolveSandbox(config).catch(() => null);
+  return availability?.available ? availability.provider : null;
+}
+
+/**
+ * Everything that can fail with a plain JSON reply, in order: body, BYOK, target, mode, configuration, store,
+ * provider, demo credits. The BYOK key is only kept in memory for this request.
  */
 async function prepareRun(request: NextRequest) {
   const read = await readJsonBody(request, MAX_BODY_BYTES);
   if (!read.ok) return read;
 
   // An invalid `byok` throws an InputError (-> 400) whose message never contains the key.
-  const { input, byok } = splitByok(read.body);
+  const {
+    input: { mode: requestedMode, ...input },
+    byok,
+  } = splitByok(read.body);
 
   // Validates `{ url } | { demo }`: a missing or malformed URL, a non-GitHub URL or an unknown demo example throws an
   // InputError (-> 400) before anything streams. reviewTarget validates the same input again.
   const target = parseReviewTargetInput(input);
+
+  // Absent or null -> single-agent; anything but a `REVIEW_MODES` member throws an InputError (-> 400) with a fixed
+  // message that never echoes the value, before any credit is charged.
+  const mode = parseReviewMode(requestedMode);
 
   // Reads env once (throws ConfigError on invalid configuration); never returned or logged.
   const config = getConfig();
@@ -120,6 +146,7 @@ async function prepareRun(request: NextRequest) {
     ok: true as const,
     input,
     target,
+    mode,
     config,
     store,
     provider,

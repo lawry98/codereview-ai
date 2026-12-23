@@ -6,6 +6,7 @@
  */
 import type { Byok } from '@/core/byok';
 import type { CreditScope, CreditStatus } from '@/core/credits';
+import type { ReviewMode } from '@/core/events';
 
 // Endpoints
 /** `POST` a `ReviewRequestBody`: JSON errors before streaming, then a `text/event-stream` of run events. */
@@ -39,8 +40,11 @@ export const CREDITS_LIMIT_HEADER = 'x-demo-credits-limit';
 export const VISITOR_COOKIE = 'cr_vid';
 
 // Bodies
-/** `POST REVIEW_ENDPOINT`: a GitHub PR/repo URL or a demo slug, plus an optional personal key (skips credits). */
-export type ReviewRequestBody = ({ url: string } | { demo: string }) & { byok?: Byok };
+/**
+ * `POST REVIEW_ENDPOINT`: a GitHub PR/repo URL or a demo slug, plus an optional personal key (skips credits) and an
+ * optional review mode (absent = `single-agent`; `multi-agent` costs the same one credit). Any other `mode` -> 400.
+ */
+export type ReviewRequestBody = ({ url: string } | { demo: string }) & { byok?: Byok; mode?: ReviewMode };
 
 /** `GET CREDITS_ENDPOINT`: today's demo credits for this visitor. */
 export type CreditsStatusBody = CreditStatus;

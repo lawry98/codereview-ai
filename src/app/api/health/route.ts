@@ -3,9 +3,14 @@
  *
  * Reports the modes this server runs in: provider id, model, whether review output is simulated (Mock provider),
  * the shared store kind, the deployed commit, the bundled demo catalog (example and recording counts), the demo
- * credit caps, whether the credit cookie's signing secret is configured or ephemeral (never the secret itself) and
- * the share-link lifetime. Only those fields are read from the configuration and nothing else is serialised:
- * `CoreConfig` holds API keys, tokens and the signing secret.
+ * credit caps, whether the credit cookie's signing secret is configured or ephemeral (never the secret itself), the
+ * share-link lifetime and whether multi-agent runs get a sandbox for proofs (`sandbox: { available, kind }`: the
+ * adapter kind only, never the reason, a token or an env value). Only those fields are read from the configuration and
+ * nothing else is serialised: `CoreConfig` holds API keys, tokens and the signing secret.
+ *
+ * The sandbox comes from `resolveSandbox` (memoised for 60 s, shared with `/api/review`). A cold Docker check can take
+ * up to 25 s, so the route waits at most `HEALTH_SANDBOX_WAIT_MS` and otherwise answers `available: false`; the check
+ * keeps running and the next call reports its result.
  *
  * A configuration error (e.g. `AI_PROVIDER=anthropic` without `ANTHROPIC_API_KEY`, a malformed Upstash URL or a
  * `DEMO_SIGNING_SECRET` shorter than 32 characters) still answers 200, with `status: "degraded"`, the same keys set
@@ -24,6 +29,9 @@ import {
   getStore,
   listDemoExamples,
   type ProviderId,
+  resolveSandbox,
+  type SandboxAvailability,
+  type SandboxKind,
   type StoreKind,
 } from "@/core";
 
@@ -31,6 +39,9 @@ import {
 export const dynamic = "force-dynamic";
 
 const SECONDS_PER_DAY = 86_400;
+
+/** How long the route waits for sandbox detection before answering `available: false`. */
+export const HEALTH_SANDBOX_WAIT_MS = 2_000;
 
 /** The bundled demo catalog: examples, their recordings, and how many of those were made with the Mock provider. */
 interface DemoHealth {
@@ -41,6 +52,12 @@ interface DemoHealth {
 
 /** Demo-credit caps, and whether `DEMO_SIGNING_SECRET` is set (`configured`) or a per-process secret is used. */
 type CreditsHealth = CreditLimits & { signingSecret: "configured" | "ephemeral" };
+
+/** Whether multi-agent runs get a sandbox for proofs, and which adapter (null when unavailable). */
+interface SandboxHealth {
+  available: boolean;
+  kind: SandboxKind | null;
+}
 
 type HealthBody =
   | {
@@ -53,6 +70,7 @@ type HealthBody =
       demo: DemoHealth;
       credits: CreditsHealth;
       shareTtlDays: number;
+      sandbox: SandboxHealth;
     }
   | {
       status: "degraded";
@@ -64,6 +82,7 @@ type HealthBody =
       demo: null;
       credits: null;
       shareTtlDays: null;
+      sandbox: null;
       error: string;
     };
 
@@ -87,7 +106,29 @@ function creditsHealth(config: CoreConfig): CreditsHealth {
   };
 }
 
-export function GET(): NextResponse<HealthBody> {
+/**
+ * Availability and kind only: the reason text and the provider object are dropped. Never throws; a detection that does
+ * not answer within `HEALTH_SANDBOX_WAIT_MS` (or fails) reports unavailable.
+ */
+async function sandboxHealth(config: CoreConfig): Promise<SandboxHealth> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), HEALTH_SANDBOX_WAIT_MS);
+  });
+  try {
+    const availability: SandboxAvailability | null = await Promise.race([
+      resolveSandbox(config).catch(() => null),
+      timeout,
+    ]);
+    return availability?.available
+      ? { available: true, kind: availability.provider.kind }
+      : { available: false, kind: null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function GET(): Promise<NextResponse<HealthBody>> {
   // Set by Vercel for Git-linked deployments; absent locally, in Docker and for some CLI deployments.
   const commit = process.env.VERCEL_GIT_COMMIT_SHA?.trim() || null;
 
@@ -106,6 +147,7 @@ export function GET(): NextResponse<HealthBody> {
       demo: demoHealth(),
       credits: creditsHealth(config),
       shareTtlDays: Math.round(config.share.ttlSeconds / SECONDS_PER_DAY),
+      sandbox: await sandboxHealth(config),
     };
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
@@ -119,6 +161,7 @@ export function GET(): NextResponse<HealthBody> {
       demo: null,
       credits: null,
       shareTtlDays: null,
+      sandbox: null,
       error: error.message,
     };
   }
