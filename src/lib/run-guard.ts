@@ -244,8 +244,20 @@ export async function guardRunAccess(request: Request, options: GuardRunAccessOp
   return { ok: false, response: Response.json(body, { status: 429, headers }) };
 }
 
-/** Names the cap that was hit, when it resets and that a personal key skips it. */
-export function creditsExhaustedMessage(scope: CreditScope, limits: CreditLimits, resetAt: string): string {
+/** The web surfaces' way past a reached cap (they accept BYOK and replay recorded runs). */
+export const CREDITS_BYOK_ADVICE =
+  'Add your own Anthropic or OpenAI API key to keep reviewing without this limit, or watch a recorded run.';
+
+/**
+ * Names the cap that was hit, when it resets and what to do instead (`advice`; by default that a personal key skips
+ * it, which a surface without BYOK, such as `/api/mcp`, replaces with its own fixed text).
+ */
+export function creditsExhaustedMessage(
+  scope: CreditScope,
+  limits: CreditLimits,
+  resetAt: string,
+  advice: string = CREDITS_BYOK_ADVICE,
+): string {
   const cap = {
     visitor: `your daily limit of ${limits.perVisitor} free live runs`,
     ip: `the daily limit of ${limits.perIp} free live runs for your network`,
@@ -254,7 +266,7 @@ export function creditsExhaustedMessage(scope: CreditScope, limits: CreditLimits
   return (
     `Free demo runs are used up: you have reached ${cap} (${scope} limit). ` +
     `They reset at midnight UTC (${resetAt}). ` +
-    'Add your own Anthropic or OpenAI API key to keep reviewing without this limit, or watch a recorded run.'
+    advice
   );
 }
 

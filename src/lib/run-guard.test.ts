@@ -327,6 +327,16 @@ describe('creditsExhaustedMessage', () => {
     expect(creditsExhaustedMessage('visitor', limits, resetAt)).toContain('3 free live runs');
     expect(creditsExhaustedMessage('ip', limits, resetAt)).toContain('9 free live runs for your network');
     expect(creditsExhaustedMessage('global', limits, resetAt)).toContain('30 free live runs shared by all visitors');
+    expect(creditsExhaustedMessage('ip', limits, resetAt)).toMatch(/ Add your own Anthropic or OpenAI API key /);
+  });
+
+  it('ends with the given advice instead of the BYOK hint', () => {
+    const limits = { perVisitor: 3, perIp: 9, globalDaily: 30 };
+    const message = creditsExhaustedMessage('ip', limits, '2026-06-16T00:00:00.000Z', 'Try again tomorrow.');
+    expect(message).toBe(
+      'Free demo runs are used up: you have reached the daily limit of 9 free live runs for your network (ip limit). ' +
+        'They reset at midnight UTC (2026-06-16T00:00:00.000Z). Try again tomorrow.'
+    );
   });
 });
 
