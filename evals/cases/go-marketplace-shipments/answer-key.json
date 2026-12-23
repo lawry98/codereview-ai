@@ -1,0 +1,26 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "marketplace.go",
+      "startLine": 22,
+      "endLine": 24,
+      "category": "bug",
+      "severity": "warning",
+      "title": "Plain delivered status is mapped to no event",
+      "explanation": "Go switch cases do not fall through: case \"delivered\": has an empty body, so a shipment with that status matches it, does nothing, and shipmentEvent returns \"\", false. Every shipment in the export with the plain delivered status is skipped and never confirmed as DELIVERED on the marketplace, contrary to the description; only pickup-point deliveries are. List both values in one case (case \"delivered\", \"delivered_to_pickup_point\":) or add fallthrough.",
+      "evidence": "case \"delivered\":"
+    },
+    {
+      "id": "b2",
+      "file": "marketplace.go",
+      "startLine": 62,
+      "endLine": 69,
+      "category": "performance",
+      "severity": "warning",
+      "title": "A new HTTP client and transport are built for every event",
+      "explanation": "sendEvent creates a new http.Client with its own http.Transport for each shipment. The Transport owns the connection pool, so no connection is ever reused: every event opens a new TCP connection and does a full TLS handshake, and that connection then stays idle in a pool nothing will use again (the zero IdleConnTimeout never expires it), holding a socket and two goroutines until the marketplace closes it. An export of a few thousand shipments opens a few thousand connections and keeps them open at the same time. Build the client once, for example as a field set when marketplaceClient is created, and reuse it for every request; the proxy and handshake timeout settings can stay on that shared Transport.",
+      "evidence": "Transport: &http.Transport{"
+    }
+  ]
+}

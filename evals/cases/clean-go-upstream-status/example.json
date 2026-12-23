@@ -1,0 +1,13 @@
+{
+  "slug": "clean-go-upstream-status",
+  "title": "Upstream status endpoint (Go, net/http)",
+  "summary": "Decoy: goroutines started in a range loop capture name and baseURL, the classic bug before Go 1.22; go.mod says 1.23, so every iteration has its own variables.",
+  "languages": [
+    "go"
+  ],
+  "pr": {
+    "title": "Add a /status endpoint reporting upstream health",
+    "description": "The public status page only knows whether the storefront BFF answers at all. When pricing or inventory is down, offers fail with 502 while the page still shows everything green.\n\n`GET /status` checks both upstreams' `/healthz` in parallel (every service answers `{\"status\":\"ok\"}` there, like ours does) and returns, for example, `{\"inventory\":\"unavailable\",\"pricing\":\"ok\"}`. The whole check is capped at 2 s, so a hanging upstream shows as unavailable instead of stalling the response, and each failure is logged with its reason. The status page polls the endpoint every 30 seconds.\n\nIt always answers 200: the body reports on the upstreams, and the BFF itself is up if it answers at all."
+  },
+  "deleted": []
+}

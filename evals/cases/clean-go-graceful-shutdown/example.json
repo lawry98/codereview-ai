@@ -1,0 +1,13 @@
+{
+  "slug": "clean-go-graceful-shutdown",
+  "title": "Graceful shutdown for a release notes API (Go)",
+  "summary": "Decoy: the shutdown deadline is built from context.Background(), not the signal context, which looks like a dropped context but is needed: that context is already cancelled.",
+  "languages": [
+    "go"
+  ],
+  "pr": {
+    "title": "Drain in-flight requests on SIGTERM",
+    "description": "Every deploy shows a short burst of connection resets on the release notes API: on SIGTERM the process exits at once and drops whatever requests are in flight.\n\n- `main` now runs an `http.Server` and, on SIGINT or SIGTERM, calls `Shutdown`, which stops accepting connections and waits up to 20 s for active requests to finish (the deployment's grace period is 30 s, and its 5 s preStop sleep takes the pod out of the load balancer before the signal arrives)\n- a second signal during the drain kills the process immediately\n- a listen error (port already taken, ...) still exits with an error, as before\n- the server now has a 5 s `ReadHeaderTimeout`, which the bare `http.ListenAndServe` did not set\n\nTested locally with a 2 s sleep temporarily added to a handler: a request in flight when SIGTERM arrived completed, and the process exited 0."
+  },
+  "deleted": []
+}

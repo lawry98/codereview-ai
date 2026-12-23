@@ -1,0 +1,37 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "flags.go",
+      "startLine": 14,
+      "endLine": 28,
+      "category": "bug",
+      "severity": "critical",
+      "title": "Poller goroutine writes the flag map while handlers read it",
+      "explanation": "Before this change the map was filled once before the server started and only read afterwards. Now keepUpdated runs on its own goroutine, and apply assigns and deletes entries in f.enabled while every /checkout/config request reads the same map through Enabled, with no lock. That is a data race: when a poll that brings changes overlaps a request, the Go runtime aborts the whole process (concurrent map read and map write is a fatal error that recover cannot catch), so a flag change can take checkout down. Guard the map with a sync.RWMutex (RLock in Enabled, Lock in apply), or apply each change set to a copy and publish it through an atomic.Pointer.",
+      "evidence": "f.enabled[name] = on"
+    }
+  ],
+  "neutral": [
+    {
+      "id": "n1",
+      "file": "flags.go",
+      "startLine": 46,
+      "endLine": 46,
+      "categories": [
+        "bug"
+      ],
+      "reason": "The poller goroutine applies each change set on this line. A finding here about the unguarded flag map describes b1 from its caller, so if it is not matched to b1 it counts as neither a true nor a false positive."
+    },
+    {
+      "id": "n2",
+      "file": "flags.go",
+      "startLine": 92,
+      "endLine": 92,
+      "categories": [
+        "bug"
+      ],
+      "reason": "The poller goroutine is started on this line. A finding here about the unguarded flag map describes b1 from where the concurrency begins, so if it is not matched to b1 it counts as neither a true nor a false positive."
+    }
+  ]
+}
