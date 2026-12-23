@@ -32,31 +32,38 @@ export interface UseCreditsResult {
   refresh: () => Promise<void>;
 }
 
+/** Reads the credit status. Resolves `null` on an error status, a body of the wrong shape, a network failure or an abort. */
+async function readCredits(signal: AbortSignal): Promise<CreditsStatusBody | null> {
+  try {
+    const response = await fetch(CREDITS_ENDPOINT, {
+      method: 'GET',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: { accept: 'application/json' },
+      signal,
+    });
+    if (!response.ok) return null;
+    const parsed = CreditsStatusBodySchema.safeParse(await response.json());
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 export function useCredits(): UseCreditsResult {
   const [credits, setCredits] = useState<CreditsStatusBody | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(() => {
     // A newer read supersedes an older one still in flight, so a slow stale reply never overwrites a fresh one.
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
-    try {
-      const response = await fetch(CREDITS_ENDPOINT, {
-        method: 'GET',
-        cache: 'no-store',
-        credentials: 'same-origin',
-        headers: { accept: 'application/json' },
-        signal: controller.signal,
-      });
-      if (!response.ok) return;
-      const parsed = CreditsStatusBodySchema.safeParse(await response.json());
-      if (parsed.success && !controller.signal.aborted) setCredits(parsed.data);
-    } catch {
-      // Network failure, abort or malformed JSON: the notice simply keeps its last state.
-    } finally {
+    return readCredits(controller.signal).then((status) => {
+      // A failed read keeps the notice's last state.
+      if (status && !controller.signal.aborted) setCredits(status);
       if (controllerRef.current === controller) controllerRef.current = null;
-    }
+    });
   }, []);
 
   useEffect(() => {
