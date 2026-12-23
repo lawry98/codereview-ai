@@ -98,7 +98,11 @@ P4-T14 | done | 1 | 076cc21 | timeline lanes/verdicts/badges; T12: no agent on m
 P4-T06 | done | 1 | 8db289a | multi-agent orchestrator (+focused Mock unique callIds)
 P4-T10 | done | 1 | ba9933f | sandbox config/detect/check + vercel marker
 P4-BV4 | done | 1 | 15391d4 | Mock callId fix
-P4-T15 | implemented | 1 | - | awaiting BV5
-P4-T12 | implemented | 1 | - | awaiting BV5; T13: resolveSandbox only for multi-agent; T18: recordRun does not forward mode yet
-P4-T16 | implemented | 1 | - | awaiting BV5; new eval names not in barrel (BV5 may add after T12)
-P4-BV5 | in-progress | 0 | - | verify T15+T12+T16
+P4-T15 | done | 1 | 708b3ab | sandbox proof cards
+P4-T12 | done | 1 | 2cf39bb | sandbox stage + modes + barrel; T13: resolveSandbox only for multi-agent; T18: recordRun does not forward mode yet
+P4-T16 | done | 1 | 9cc02f0 | evals multi-agent + verification stats (+barrel names)
+P4-BV5 | done | 1 | 8c0f4a9 | no fixes; barrel Node-only adapters ok (no client import)
+P4-T13 | implemented | 1 | - | awaiting BV6; health 2s bounded sandbox wait
+P4-T18 | implemented | 1 | - | awaiting BV6; recordings multi-agent Mock; 3 out-of-list fixture lines
+P4-T17 | implemented | 1 | - | awaiting BV6; --mode CLI + side-by-side /evals
+P4-BV6 | in-progress | 0 | - | verify T13+T18+T17
