@@ -122,6 +122,53 @@ describe("core public API", () => {
     expect(core.secretValues(core.getConfig({ DEMO_SIGNING_SECRET: secret }))).toEqual([secret]);
   });
 
+  it("exposes the run recording contract and secret redaction (P2)", async () => {
+    for (const name of [
+      "createRunRecorder",
+      "parseRecording",
+      "recordingByteLength",
+      "redactText",
+      "redactSecrets",
+      "createRedactingSink",
+      "sanitizeRecording",
+    ]) {
+      expect(typeof core[name as keyof typeof core], name).toBe("function");
+    }
+    expect(core.RUN_RECORDING_VERSION).toBe(1);
+    expect(core.MAX_RECORDING_EVENTS).toBe(2000);
+    expect(core.MAX_RECORDING_BYTES).toBe(512 * 1024);
+    expect(core.RECORDING_ID_PATTERN.test("demo-ts-sql-injection")).toBe(true);
+    expect(core.REDACTED).toBe("[REDACTED]");
+    expect(core.MIN_SECRET_LENGTH).toBe(8);
+    expect(core.SECRET_PATTERNS.length).toBeGreaterThanOrEqual(8);
+    expect(core.RunRecordingSchema.safeParse({}).success).toBe(false);
+
+    const secret = "s".repeat(core.MIN_DEMO_SIGNING_SECRET_LENGTH);
+    const config = core.getConfig({ DEMO_SIGNING_SECRET: secret });
+    const provider = core.createProvider({ config });
+    const recorder = core.createRunRecorder();
+    await core.reviewCode(
+      { code: `const signingSecret = "${secret}";\n`, language: "typescript" },
+      { provider, emit: recorder.sink, runId: "rec_barrel" },
+    );
+    const recording: core.RunRecording = core.sanitizeRecording(
+      recorder.toRecording({
+        id: "rec_barrel",
+        target: null,
+        label: "TypeScript snippet",
+        provider: provider.id,
+        model: provider.model,
+        simulated: provider.simulated,
+      }),
+      { secrets: core.secretValues(config) },
+    );
+    expect(core.parseRecording(recording)).toEqual(recording);
+    expect(recording.simulated).toBe(true);
+    expect(JSON.stringify(recording)).not.toContain(secret);
+    expect(core.recordingByteLength(recording)).toBeLessThan(core.MAX_RECORDING_BYTES);
+    expect(core.redactText(`key ${secret}`, core.secretValues(config))).toBe("key [REDACTED]");
+  });
+
   it("reviews a GitHub PR with zero secrets through the barrel (recorded fixture)", async () => {
     const provider = core.createProvider({ config: core.getConfig({}) });
     const events: core.RunEvent[] = [];

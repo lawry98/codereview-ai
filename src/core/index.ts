@@ -5,8 +5,8 @@
  * Importing this module has no side effects (no config is read and no SDK client is built until used), but it
  * pulls in the provider SDKs and Octokit: server code only. Client components that need schemas or constants (e.g.
  * `LANGUAGE_IDS`, `MAX_CODE_LENGTH`, `RUN_STOP_REASONS`) should import the SDK-free modules directly
- * (`@/core/review/schema`, `@/core/events`, `@/core/source/types`, `@/core/agent/types`), and use `import type`
- * for types.
+ * (`@/core/review/schema`, `@/core/events`, `@/core/source/types`, `@/core/agent/types`, `@/core/runs/recording`),
+ * and use `import type` for types.
  */
 
 // Review engine
@@ -209,6 +209,34 @@ export {
   type ProviderErrorKind,
   type SourceErrorKind,
 } from "./errors";
+
+// Run recordings and secret redaction (P2)
+export {
+  createRunRecorder,
+  MAX_RECORDING_BYTES,
+  MAX_RECORDING_EVENTS,
+  MAX_RECORDING_LABEL_LENGTH,
+  MAX_RECORDING_MODEL_LENGTH,
+  parseRecording,
+  RECORDING_ID_PATTERN,
+  recordingByteLength,
+  RUN_RECORDING_VERSION,
+  RunRecordingSchema,
+  type RunRecorder,
+  type RunRecording,
+  type RunRecordingMeta,
+} from "./runs/recording";
+export {
+  createRedactingSink,
+  MIN_SECRET_LENGTH,
+  REDACTED,
+  redactSecrets,
+  redactText,
+  sanitizeRecording,
+  SECRET_PATTERNS,
+  type SecretList,
+  type SecretPattern,
+} from "./runs/sanitize";
 
 // Run events
 export {

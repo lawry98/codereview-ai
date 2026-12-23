@@ -11,4 +11,5 @@
 - Notes for P2: rate limit shared /api/analyze+/api/review (demo credits may want own scope); a caller wrapping a source without budget before runAgentReview disables maxFileReads (first wrapper wins); client code imports SDK-free modules only; vitest.setup blocks unstubbed fetch; stopReason normal = 'finished'
 - Servers: free port; kill next-server child by PID too
 - GATE: npm run lint && npm run typecheck && npm test && npm run build
-- In flight: P2-T01 solo
+- In flight: P2-T02 solo
+- P2-T04: replace demo placeholder test in src/core/agent/review-target.test.ts
