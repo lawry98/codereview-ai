@@ -215,8 +215,11 @@ describe('POST /api/review with the mock provider', () => {
       remaining: 0,
     });
 
-    // Other clients are unaffected.
-    expect((await post({ url: PR_URL })).status).toBe(200);
+    // Other clients are unaffected. The stream is read to the end so the run does not outlive the test (and its
+    // stubbed fetch).
+    const other = await post({ url: PR_URL });
+    expect(other.status).toBe(200);
+    expect((await readStream(other)).events.at(-1)?.type).toBe('done');
   });
 });
 

@@ -2,9 +2,9 @@
 - Current phase: 1 (Make it an agent). 14 tasks P1-T01..T14.
 - Phase 1 starting sha: c7ac14e
 - Last pushed sha: c7ac14e (Phase 0 complete)
-- Done: P1-T01..T12 (last commit 14e1cc1)
-- In flight: {T13, T14} parallel → batch verifier
-- Next: PHASE GATE P1
+- Done: P1-T01..T14 (last commit dd1e7a5)
+- In flight: P1 PHASE GATE round 1
+- Next: Phase 2 planner
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
 - Open risks: no AI key; no VERCEL_TOKEN (P0-F01); docker daemon down; GitHub proxy reaches only lawry98/codereview-ai
@@ -20,3 +20,4 @@
 - P1-T10 (from T08): pass label: formatTargetLabel(target) to runAgentReview; runAgentLoop never emits done/error (runAgentReview owns terminal); wall time counted per loop
 - stopReason enum value for normal end is 'finished'
 - P2 notes: rate limit shared /api/analyze+/api/review (demo credits may want own scope); sseResponse reusable for replay
+- next start leaves next-server child; kill child PID too. Orphan next-server PIDs 9011/10791 seen (from earlier subagents)

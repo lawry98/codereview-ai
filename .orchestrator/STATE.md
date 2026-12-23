@@ -30,5 +30,6 @@ P1-T09 | done | 1 | 83f3e3e | mock default agent + integration test
 P1-T10 | done | 1 | 1dc77e2 | resolve + reviewTarget + barrel; repo fixture +3 files
 P1-T11 | done | 1 | 14e1cc1 | SSE helper + POST /api/review; live smoke ok
 P1-T12 | done | 1 | c80ec7a | RunTimeline component
-P1-T13 | in-progress | 0 | - |
-P1-T14 | in-progress | 0 | - |
+P1-T13 | done | 1 | f4b9cd1 | hook + form + page; labels in src/lib/categories.ts
+P1-T14 | done | 1 | 703e9ce | docs + P1-F01/F02
+P1-gate | in-progress | 0 | - | round 1

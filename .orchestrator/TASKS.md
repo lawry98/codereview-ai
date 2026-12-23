@@ -180,6 +180,7 @@ or a key: GitHub is replayed from recorded fixtures, the agent is driven by scri
 | P1-T12 | T01 | yes | src/components/RunTimeline.tsx (+ test) |
 | P1-T13 | T11, T12 | yes | src/lib/use-review-run.ts, src/components/ReviewTargetForm.tsx, src/app/page.tsx, src/app/page.test.tsx |
 | P1-T14 | T11 | yes | .env.example, docs/DEPLOYMENT.md, README.md, .orchestrator/FOLLOWUPS.md (append) |
+| P1-FIX-01 | T14 | no | src/core/agent/types.ts, src/core/source/cache.ts, src/core/agent/{run-agent,prompt,tools}.ts, src/core/source/search.ts (+ tests), README.md |
 
 Schedule: T01 -> T02 -> {T03, T05, T06, T12} -> {T04 (after T03), T07 (after T05 + T06)} -> {T08, T09} (may overlap T04)
 -> T10 -> T11 -> {T13, T14}. Only T14 writes Phase 1 FOLLOWUPS (IDs P1-F01, P1-F02). Live budget for the phase: $0.
@@ -357,3 +358,31 @@ Schedule: T01 -> T02 -> {T03, T05, T06, T12} -> {T04 (after T03), T07 (after T05
   - No code changes; full gate green.
 - Files: .env.example, docs/DEPLOYMENT.md, README.md, .orchestrator/FOLLOWUPS.md (append)
 - Depends on: P1-T11 | Parallel-safe: yes | Live budget: $0
+
+#### P1-FIX-01 - Per-run budget on source file reads (GitHub request amplification)
+- Goal: bound how many files (GitHub API requests) one agent run can read. Today every `search_code` call may read up
+  to `maxSearchFiles` (60) new files, and nothing caps the total, so with the default 60 tool calls one run can make
+  ~3,600 GitHub requests (72% of an authenticated token's 5,000/hour quota, shared by every user of a deployment) and
+  hold every file it read in `cachedSource` memory. Repository content can steer the model into exactly that (prompt
+  injection: "search each directory..."). Found by the P1 gate.
+- Acceptance:
+  - `AgentLimits` gains `maxFileReads` (`DEFAULT_AGENT_LIMITS` 200, `HARD_AGENT_LIMITS` 400, in `AGENT_LIMIT_NAMES`,
+    resolved by `resolveAgentLimits` like the others).
+  - `cachedSource(source, { maxFileReads? })` counts distinct `readFile` loads that reach the wrapped source (cache
+    misses; cache hits are free); once the budget is used, further uncached reads reject with a `SourceError` (kind
+    `unavailable`, `retryable: false`, a fixed message such as "This review has used its budget of N file reads; work
+    with the files already read.") without calling the wrapped source. Rejections are not cached (as today). Wrapping
+    an already cached source stays a no-op (the first wrapper's budget wins).
+  - `runAgentReview` wraps the source once with `{ maxFileReads: limits.maxFileReads }`, so parallel P4 loops sharing
+    the cached source share one budget; `runAgentLoop`'s own `cachedSource` call stays a no-op for it.
+  - `read_file` returns that error as an ok:false result (the run continues); `search_code` reports when the budget cut
+    its scan (e.g. "the run's file-read budget is used up" in the content, not just a skipped count), instead of
+    silently answering "No matches". The system prompt's Budget section states the file-read budget.
+  - Tests: cache budget (misses counted, hits free, rejection without calling the source, not cached, no-op re-wrap);
+    `resolveAgentLimits` default/clamp for the new key; a run-agent test where reads beyond the budget come back as
+    error results and the run still ends `finished`; search over an exhausted budget says so. README "Hard limits per
+    run" line mentions the file-read budget.
+  - Full gate green.
+- Files: src/core/agent/types.ts, src/core/source/cache.ts, src/core/agent/run-agent.ts, src/core/agent/prompt.ts,
+  src/core/agent/tools.ts, src/core/source/search.ts (+ their tests), README.md
+- Depends on: P1-T14 | Parallel-safe: no | Live budget: $0
