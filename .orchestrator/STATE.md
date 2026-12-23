@@ -136,6 +136,10 @@ P5-gate | done | 1 | 62548c8 | pushed; no fixes; npm audit next@16.1.6 critical 
 P5-FIX-01 | done | 1 | c81eebb | next 16.4.5 (no Next advisory left); pushed; useCredits fetch-in-effect refactor
 P5-FIX-02 | done | 1 | ab50d18 | npm audit --omit=dev 0 (lockfile-only audit fix); pushed; 5 dev-only left (shadcn 3.x)
 P6-plan | done | 1 | ba2c6d5 | 5 tasks, 3 waves, 12 decisions
-P6-T01 | implemented | 1 | - | awaiting BV1; GIF 6.24MB 800x500; clips 5.35MB; 2 app bugs found (hydration #418 /r/[id], gallery button overlap)
-P6-T02 | implemented | 1 | - | awaiting BV1; WRITEUP 1175 words; bullets with placeholders
-P6-BV1 | in-progress | 0 | - | verify T01+T02
+P6-T01 | done | 1 | 5d9ab3a | recorder + GIF 6.24MB + clips 5.35MB
+P6-T02 | done | 1 | 6673207 | WRITEUP + RESUME_BULLETS (placeholders)
+P6-BV1 | done | 1 | 1ff6799 | no fixes
+P6-FIX-01 | done | 1 | 90b6027 | gallery wrap + noscript apostrophe (#418); assets re-recorded; clip marks in handoff
+P6-T03 | implemented | 1 | - | awaiting BV2; 284 words, 1:59; 4 to-record shots → P6-F01
+P6-T04 | implemented | 1 | - | awaiting BV2; README 261 lines + WEB_APP.md; Mermaid not render-checked
+P6-BV2 | in-progress | 0 | - | verify T03+T04 (+Mermaid render check)
