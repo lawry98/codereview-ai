@@ -20,7 +20,9 @@ An AI-powered code reviewer. Try it on a bundled example pull request with plant
 - **One-click copy:** for any suggestion or the improved code.
 - **Free-run credits and bring-your-own-key:** capped free live runs per visitor, per IP and per day keep API costs predictable; visitors with their own key skip the cap.
 - **Share links:** every streamed run gets a link (`/r/<id>`) that replays it step by step.
-- **Benchmark:** a 40-case eval suite (12 clean cases) scores the agent's findings for precision, recall, false positives on clean code and cost per review; results are published on `/evals` (pending: no live run yet, see [Evals](#evals)).
+- **Multi-agent review (opt-in):** four specialists (Security, Correctness, Performance, Maintainability) review a pull request in parallel, duplicates are merged and a verifier re-checks every finding before it is kept (see [Multi-agent review and verification](#multi-agent-review-and-verification)).
+- **Sandbox proofs (when the server has a sandbox):** in a multi-agent run, a few serious findings in JavaScript, TypeScript or Python can get a model-written failing test and a fix, run in an isolated Docker container or Vercel Sandbox with no network and no secrets; off when no sandbox is available (see [Sandbox proofs](#sandbox-proofs)).
+- **Benchmark:** a 40-case eval suite (12 clean cases) scores the agent's findings for precision, recall, false positives on clean code and cost per review, in single-agent or multi-agent mode; results are published on `/evals` (pending: no live run yet, see [Evals](#evals)).
 
 **Supported languages:** JavaScript, TypeScript, Python, Java, C++, Go, Rust, C#, PHP, Ruby, Swift, Kotlin
 
@@ -28,8 +30,8 @@ An AI-powered code reviewer. Try it on a bundled example pull request with plant
 
 The home page opens on **Try an example**: a gallery of the bundled demo pull requests (see [Demo examples](#demo-examples)), each a small change with planted bugs.
 
-- **Watch recorded run** replays the example's bundled recording step by step: no key and no credits. Recordings made with the deterministic Mock provider (all six bundled ones today) are labelled **Simulated** on the card, the timeline and the share page; they are never presented as real AI results.
-- **Run live** reviews the example's pull request now, exactly like a GitHub PR (`POST /api/review` with `{ "demo": "<slug>" }`). Without an AI key on the server the live run is simulated too.
+- **Watch recorded run** replays the example's bundled recording step by step: no key and no credits. Recordings made with the deterministic Mock provider (all six bundled ones today) are labelled **Simulated** on the card, the timeline and the share page; they are never presented as real AI results. The bundled recordings are simulated Mock **multi-agent** runs (a **Multi-agent** badge on the card): they show the four specialist lanes, merge and verifier verdicts, and no sandbox proofs.
+- **Run live** reviews the example's pull request now, exactly like a GitHub PR (`POST /api/review` with `{ "demo": "<slug>" }`). Without an AI key on the server the live run is simulated too. Turn on the **Multi-agent review** switch first to run it in [multi-agent mode](#multi-agent-review-and-verification).
 - **Reveal planted bugs** shows the example's answer key, to compare against what the reviewer found.
 
 **Free-run credits.** Live runs on the server's AI key (examples, GitHub URLs and snippets alike) draw on one daily budget: `RATE_LIMIT_PER_DAY` runs per visitor (default 3, tracked by a signed `cr_vid` cookie), three times that per IP address (stored only as an HMAC hash) and `DEMO_DAILY_LIMIT` across all visitors (default 30). A credit is used when a run starts and is not refunded; counters reset at UTC midnight. When a cap is reached the API answers `429` with `code: "credits_exhausted"`. `GET /api/credits` reports what is left without using a credit, and replays never use one.
@@ -57,6 +59,74 @@ Invalid input, an oversized body, exhausted free-run credits and configuration e
 
 > **No AI key? The run is simulated.** Without `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, the Mock provider's deterministic agent still fetches the real pull request from GitHub and calls the same tools (the diff or file list, up to 3 file reads, up to 5 findings, `finish`), but its findings come from simple pattern checks, not an AI. These runs are labelled **Simulated**: the `done` event has `"simulated": true` and the summary starts with "Simulated review".
 
+## Multi-agent review and verification
+
+A pull request (or repository, or demo example) can also be reviewed by a small team of agents instead of one. Multi-agent mode is **opt-in**; the default stays the single agent described above.
+
+- **Specialists.** Four specialists run in parallel, each the same agent loop with the same read-only tools and a fixed focus: **Security** (`security`), **Correctness** (`bug`), **Performance** (`performance`) and **Maintainability** (`best_practice`, `refactoring`). They share one file-read budget and one findings cap. On the timeline each specialist gets its own lane, and each finding card names the specialist that reported it.
+- **Merge.** When all specialists have finished, one deterministic rule removes duplicates: findings are walked by severity (critical, warning, info), then id, and a finding is a duplicate of an already kept one when it is in the same file, its lines overlap the kept finding's lines widened by 1 line on each side, and the categories are compatible. Each duplicate gets a `verdict` event ("Duplicate of fN ..."), a **Merged into fN** badge and a place under **Dropped findings**.
+- **Verifier.** Every merged finding is then re-checked by one structured model call (no tools) that sees the finding, a numbered excerpt of the cited lines with 20 lines of context on each side (at most 8,000 characters) and, for a pull request, the matching diff hunk, all fenced as untrusted data. It answers `kept` or `dropped` with a reason (badges **Verified** and **Dropped by verifier**); dropped findings leave the result and are listed apart with the verifier's reason. The verifier fails open: if it gives no usable answer (time or tokens used up, invalid output, provider error), the finding is kept and marked **Not verified**. Every reported finding ends with exactly one verdict.
+- **Sandbox proofs.** When the server has a sandbox, a few kept findings may then get a test run in it (see [Sandbox proofs](#sandbox-proofs)).
+- **Same per-run limits.** A multi-agent run has the same hard limits as a single-agent run for tokens, wall time, file reads and findings (they are per run, not per agent); turns and tool calls are limited per agent loop. The specialists together get three quarters of the run's token limit and stop at a little over half of its wall time; the verifier and the prover share what is left. A run on the server's key uses one free-run credit in either mode.
+- **The result.** The `done` event carries `"mode": "multi-agent"` and `sandbox` (`"off"`, `"docker"` or `"vercel"`); its summary counts what the specialists reported, what was merged and what the verifier kept and dropped, and the score is computed from the kept findings.
+
+**How to turn it on.**
+
+- **Home page:** the **Multi-agent review** switch (in **Try an example** and **GitHub PR or repo**; off by default, never saved) applies to the next live run, from a URL, an example chip or a gallery **Run live**. Replays are unaffected.
+- **API:** add `"mode": "multi-agent"` to the `POST /api/review` body (`"single-agent"` or no `mode` gives the single agent):
+
+  ```bash
+  curl -N -X POST http://localhost:3000/api/review -H 'content-type: application/json' -d '{"demo":"js-jwt-decode","mode":"multi-agent"}'
+  ```
+
+- **Evals:** `npm run eval -- --mode multi-agent` (see [Evals](#evals)).
+- **Recordings:** `npm run record` records multi-agent runs by default (see [Recordings](#recordings)).
+
+**What is and is not known.** Multi-agent mode does more work per run by design (four focused reviews plus a check of every finding), so expect it to take longer than a single-agent run. Whether it finds more real bugs, flags less correct code or costs more per review has **not been measured**: no live eval has been run in either mode yet, so there are no numbers, and whether to make it the default is decided only after live evals of both modes. In this build the multi-agent path has run only on the Mock provider: Mock specialists run the Mock agent's pattern checks for their own categories, the Mock verifier is a simple heuristic re-check, and such runs are labelled **Simulated** (their summary starts with "Simulated multi-agent review").
+
+## Sandbox proofs
+
+In a multi-agent run on a server that has a sandbox, the reviewer can try to prove a finding by running a test.
+
+- **Which findings.** At most 2 kept findings per run, `critical` or `warning`, in a JavaScript (`.js`, `.mjs`, `.cjs`), TypeScript (`.ts`, `.mts`, `.cts`) or Python (`.py`) file (not JSX/TSX).
+- **Flow.** A prover model call sees the finding and the relevant files (fenced as untrusted data) and either declines or writes a new test file plus optional find/replace edits that fix the bug. The test runs in a fresh sandbox holding the finding's file, the pull request's changed files and the root manifests: `node --test` for JavaScript, `node --experimental-strip-types --test` for TypeScript, `python -m unittest -v` for Python. If the test fails, the edits are applied and the test runs again. The timeline shows a proof card per tested finding with the test, both outputs (truncated and redacted, shown as plain text) and a status: **Proven** (the test failed before the fix and passed after it), **Reproduced, fix not verified**, **Fix failed**, **Not reproduced** or **Inconclusive** (killed, timed out or a sandbox error). A declined or skipped proof shows no card, and a proof never fails the review.
+- **Limits.** Tests may use only the standard library and the built-in test runners (nothing is installed, and there is no network). Each sandbox gets 1 CPU, 512 MB of memory, 128 processes, 30 seconds per command, 180 seconds in total, 64 KiB of output and a workspace of at most 60 files and 1 MB (Vercel Sandbox cannot set the memory, process or disk limits; its VM's own limits apply). The prover and the verifier share the run's remaining token pool and deadline, so a proof can be skipped when either is nearly used up.
+- **Isolation.** Pull request code and model-written tests run only inside the sandbox, never on the server: no network, no secrets and no host environment variables in the sandbox, no host mounts, a non-root user where the provider allows it, and fixed commands chosen by the app (an argument list, never a shell string written by the model). Details per provider are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#sandbox-proofs).
+- **Where proofs run.** Only in multi-agent `/api/review` runs. Evals and demo recordings never use a sandbox (`done.sandbox` is `"off"`), and the Mock prover always declines, so a simulated run never shows a proof card or test output.
+
+**Providers.** `SANDBOX_PROVIDER` picks the sandbox; when none is available the feature turns itself off and runs carry on without proofs.
+
+| `SANDBOX_PROVIDER` | Sandbox |
+| --- | --- |
+| `auto` (default, also when unset) | Docker when the app is not running on Vercel, the Docker daemon answers and both images (`node:22-alpine`, `python:3.12-alpine`) are present; otherwise off. On Vercel, `auto` means off. |
+| `docker` | Self-hosted Docker through the `docker` CLI. The images must be pulled beforehand (`docker pull node:22-alpine` and `docker pull python:3.12-alpine`); the app never pulls them. |
+| `vercel` | [Vercel Sandbox](https://vercel.com/docs/vercel-sandbox) (`@vercel/sandbox`). Opt-in only, because each sandbox is billed to your Vercel team. On Vercel it authenticates with the deployment's OIDC token; elsewhere it needs `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`. |
+| `off` | No sandbox proofs. Any other value also turns them off, with a reason that names the variable. |
+
+`GET /api/health` reports `"sandbox": { "available": true | false, "kind": "docker" | "vercel" | null }`. To check a machine:
+
+```bash
+npm run sandbox:check                 # which sandbox would be used here, and why not if none
+npm run sandbox:check -- --smoke      # also run a fixed failing test, its fix and isolation probes per runtime
+```
+
+```
+Usage: npm run sandbox:check [-- --smoke]
+
+Prints whether sandbox proofs can run here (SANDBOX_PROVIDER: auto (default) | docker | vercel | off).
+  --smoke   also start one sandbox per runtime (node, python) and run a fixed failing test, its fix and the
+            isolation probes (non-root user, no outbound network, no host secrets in the env). Never run in CI.
+            With SANDBOX_PROVIDER=vercel this creates two Vercel Sandboxes, billed to the Vercel team.
+  --help    show this help.
+
+Exit codes: 0 all checks passed (without --smoke: a sandbox is available), 1 a check failed or usage error,
+2 no sandbox is available.
+```
+
+On a machine without a running Docker daemon it prints `Sandbox: unavailable. Docker sandbox unavailable: Docker daemon not reachable.` and exits 2. `--smoke` needs no AI key and calls no model.
+
+> **Not yet verified on real infrastructure.** In this build no Docker daemon and no Vercel credentials were available: both adapters, the smoke checks and the proof flow are tested only against fake runners, a fake SDK and fake sandboxes, and no real sandbox has been started. Treat sandbox proofs as unverified until `npm run sandbox:check -- --smoke` passes on your Docker host or Vercel team.
+
 ## Tech Stack
 
 | Layer      | Technology                                                        |
@@ -66,6 +136,7 @@ Invalid input, an oversized body, exhausted free-run credits and configuration e
 | Styling    | Tailwind CSS v4, [shadcn/ui](https://ui.shadcn.com/) (Radix UI)   |
 | AI         | [Anthropic Claude API](https://docs.anthropic.com/) (`@anthropic-ai/sdk`) |
 | GitHub     | GitHub REST API (`@octokit/rest`)                                 |
+| Sandbox    | Docker CLI (self-hosted) or [Vercel Sandbox](https://vercel.com/docs/vercel-sandbox) (`@vercel/sandbox`), both optional |
 | Editor     | `react-simple-code-editor` + `prism-react-renderer`               |
 | Deployment | Vercel (or any Docker host)                                       |
 
@@ -121,8 +192,10 @@ All variables are optional; with none set the app runs in simulated (Mock) mode.
 | `SHARE_TTL_DAYS`                                     | `30`           | Days a share link (`/r/<id>`) stays available (1-365).             |
 | `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | —             | Shared store for credits and share links; without them each instance keeps its own in memory (share links last at most 24 hours). |
 | `EVAL_BUDGET_USD`                                    | `10`           | Hard spend cap in USD for `npm run eval -- --live` (read only by `npm run eval`, never by the app). Must be a number greater than 0; an invalid value exits 1. See [Evals](#evals). |
+| `SANDBOX_PROVIDER`                                   | `auto`         | Sandbox for [sandbox proofs](#sandbox-proofs) in multi-agent runs: `auto` (Docker when available and not on Vercel), `docker`, `vercel` (billed to your Vercel team) or `off`. Any other value turns proofs off. |
+| `VERCEL_TOKEN` / `VERCEL_ORG_ID` / `VERCEL_PROJECT_ID` | —            | Vercel Sandbox credentials, read only when `SANDBOX_PROVIDER=vercel` and the app is not running on Vercel (on Vercel the deployment's OIDC token is used). `VERCEL_TOKEN` is a secret and is redacted like the other keys. The same names are the deploy workflow's GitHub Actions secrets. |
 
-See [`.env.example`](.env.example) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for details. `GET /api/health` reports the active provider, model, store, whether output is simulated, the demo catalog (examples, recordings, simulated recordings), the credit caps, whether the signing secret is `configured` or `ephemeral`, and the share TTL. It never returns a secret value.
+See [`.env.example`](.env.example) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for details. `GET /api/health` reports the active provider, model, store, whether output is simulated, the demo catalog (examples, recordings, simulated recordings), the credit caps, whether the signing secret is `configured` or `ephemeral`, the share TTL, and whether multi-agent runs get a sandbox (`sandbox: { available, kind }`). It never returns a secret value.
 
 ### Scripts
 
@@ -138,6 +211,7 @@ See [`.env.example`](.env.example) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) 
 | `npm run record`    | Re-record the demo runs (see [Recordings](#recordings)) |
 | `npm run eval`      | Run the eval suite: simulated (Mock) by default, `-- --live` for a real model (see [Evals](#evals)) |
 | `npm run eval:index` | Rebuild the published eval index from `evals/results/` (see [Evals](#evals)) |
+| `npm run sandbox:check` | Report which sandbox proofs would use here; `-- --smoke` also runs a fixed test in it (see [Sandbox proofs](#sandbox-proofs)) |
 
 ## Demo examples
 
@@ -152,19 +226,21 @@ To add an example: create the directory as above (3-6 small base files, no hints
 `demo/recordings/<slug>.json` is the bundled recorded run of each example (id `demo-<slug>`, replayed by **Watch recorded run** and at `/r/demo-<slug>`).
 
 - `npm run record` re-records every example with the Mock provider: no key, no network, no cost. These recordings have `"simulated": true` and are labelled **Simulated**. Add `-- --slug <slug>` (repeatable) to record only some examples.
+- Recordings are **multi-agent** runs by default; `-- --mode single-agent` records the single agent instead. A recording never uses a sandbox (`done.sandbox` is `"off"`), so it never contains a proof.
 - `npm run record -- --live` records with the configured provider (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`; it exits with an error if only the Mock is available). **It spends real tokens**, capped by a spend guard: `--max-tokens <n>` (default 600,000 tokens across all runs); examples left once the cap is reached are skipped. Behind an HTTPS proxy, prefix it with `NODE_USE_ENV_PROXY=1`.
 
 Both regenerate the catalog afterwards. Every recording is sanitized of keys and tokens before it is written.
 
 ## Evals
 
-A fixed benchmark measures how well the review agent finds planted bugs without flagging correct code. The `/evals` page shows the published results, the suite and the methodology.
+A fixed benchmark measures how well the review agent finds planted bugs without flagging correct code, in single-agent or [multi-agent](#multi-agent-review-and-verification) mode. The `/evals` page shows the published results, the suite and the methodology.
 
-**Results: pending.** No live run has been committed yet, so there are no measured numbers. Numbers appear here and on `/evals` only from a live results file committed under `evals/results/`. `npm run eval` without `--live` is a simulated Mock run: it measures no AI model and is never published.
+**Results: pending.** No live run has been committed yet, in either mode, so there are no measured numbers. Numbers appear here and on `/evals` only from a live results file committed under `evals/results/`. `npm run eval` without `--live` is a simulated Mock run: it measures no AI model and is never published.
 
 | Config | Precision | Recall | F1 | Clean cases with false positives | Cost per review | Latency p50 / p95 | Results file |
 | ------ | --------- | ------ | -- | -------------------------------- | --------------- | ----------------- | ------------ |
-| pending | pending | pending | pending | pending | pending | pending | none yet |
+| pending (single-agent) | pending | pending | pending | pending | pending | pending | none yet |
+| pending (multi-agent) | pending | pending | pending | pending | pending | pending | none yet |
 
 **What is measured.** The suite has 40 cases: the 6 [demo examples](#demo-examples), reused in place, and 34 cases in `evals/cases/<id>/` in the same format. 12 cases are clean (no planted bugs; each is a decoy that looks like a classic bug but is correct), so flagging correct code costs precision. The other 28 carry 41 planted bugs (bug 18, security 10, performance 8, best_practice 5) across 10 languages. Each case is reviewed by the unchanged agent exactly like a demo pull request, one case at a time with the product's run limits; answer keys, case ids and summaries never reach the model. Layout, authoring rules and the results format: [evals/README.md](evals/README.md).
 
@@ -177,6 +253,7 @@ A fixed benchmark measures how well the review agent finds planted bugs without 
 ```bash
 npm run eval                                          # simulated: Mock provider, no key, no cost, written to evals/local/
 npm run eval -- --case ts-sql-injection --case clean-ts-leave-weekdays   # only these cases (a subset, never published)
+npm run eval -- --mode multi-agent                    # simulated, multi-agent: 4 specialists, merge, verifier (no sandbox)
 ANTHROPIC_API_KEY=sk-ant-... EVAL_BUDGET_USD=10 npm run eval -- --live   # a real model: spends real tokens
 npm run eval:index                                    # rebuild the published index from evals/results/
 npm run eval -- --help                                # usage
@@ -184,10 +261,11 @@ npm run eval -- --help                                # usage
 
 - Without `--live` the deterministic Mock provider runs. Its output says `SIMULATED` on the first and the last line, is not a measurement of any AI model, goes only to the gitignored `evals/local/` and is never published.
 - `--live` uses the configured provider (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`; `AI_PROVIDER`, `ANTHROPIC_MODEL` and `OPENAI_MODEL` apply) and **spends real tokens**. It refuses to start, before any model call, without a key or for a model that has no row in the price table. Behind an HTTPS proxy, prefix it with `NODE_USE_ENV_PROXY=1`.
+- `--mode single-agent` (the default) reviews each case with one agent loop; `--mode multi-agent` uses the four specialists, the merge and the verifier, always without a sandbox. A run has one mode; an unknown, repeated or missing `--mode` value exits 1 before anything runs. Multi-agent summaries add a `verifier:` line (findings reported, merged as duplicates and dropped by the verifier, and the scores before the verifier), and the results file records the same under `totals.verification`.
 - `EVAL_BUDGET_USD` (default 10) is a hard cap: a model call that could pass it is not made, the rest of the suite is skipped and the results are written as partial. An invalid value exits 1 before anything runs. The first Ctrl-C does the same (partial results); a second one quits at once without writing.
 - Exit codes: `0` complete; `1` usage or configuration error (nothing is run), or the results file or the index could not be written; `2` stopped early by the budget or Ctrl-C (partial results written).
 
-**Where results go.** Simulated runs and `--case` subsets go to `evals/local/` (gitignored). A live run of the full suite goes to `evals/results/<YYYY-MM-DD>-single-agent-<provider>-<model>.json` (`-2`, `-3`, ... for another run the same day; files are never overwritten), and the command then rebuilds `src/core/evals/published.generated.json`, the index the static `/evals` page reads (the newest complete result per configuration, or the newest partial one if none is complete). Live results files are committed together with the index; `npm run eval:index` rebuilds the index by hand, and a test fails when the committed index is stale. Until a live results file is committed, `/evals` shows "No results yet".
+**Where results go.** Simulated runs and `--case` subsets go to `evals/local/` (gitignored). A live run of the full suite goes to `evals/results/<YYYY-MM-DD>-<mode>-<provider>-<model>.json` (`<mode>` is `single-agent` or `multi-agent`; `-2`, `-3`, ... for another run the same day; files are never overwritten), and the command then rebuilds `src/core/evals/published.generated.json`, the index the static `/evals` page reads (the newest complete result per configuration, or the newest partial one if none is complete; the mode is part of the configuration, so `/evals` shows single-agent and multi-agent results of the same model side by side). Live results files are committed together with the index; `npm run eval:index` rebuilds the index by hand, and a test fails when the committed index is stale. Until a live results file is committed, `/evals` shows "No results yet".
 
 ## Deployment
 
@@ -247,7 +325,10 @@ See **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)** for step-by-step instructions, 
 
 ### `POST /api/review`
 
-Request `{ "url": "https://github.com/owner/repo/pull/123" }` or `{ "demo": "<slug>" }`, optionally with `byok`; the response is an SSE stream of run events. See [Review a GitHub PR](#review-a-github-pr).
+Request `{ "url": "https://github.com/owner/repo/pull/123" }` or `{ "demo": "<slug>" }`, optionally with `byok` and `mode`; the response is an SSE stream of run events. See [Review a GitHub PR](#review-a-github-pr).
+
+- `mode`: `"single-agent"` (the default, also when absent or `null`) or `"multi-agent"` (exact spelling). Any other value is answered with `400` `{ "error": "Choose a review mode: single-agent or multi-agent." }` before anything streams, and uses no credit. Both modes use one free-run credit on the server's key (none with `byok`).
+- Multi-agent streams add `agent` (the specialist's id) to each specialist's `step_started` events (their step ids start with `<specialist>/`), `verdict` events (`decision`, `stage`: `merge` or `verify`, `reason`) and, when the server has a sandbox, `sandbox_result` events (`phase`: `repro` or `fix`, exit code, output, test); their `done` event adds `mode` and `sandbox`. A single-agent stream has none of these. Schemas: `src/core/events.ts`.
 
 ### `GET /api/runs/<id>`
 
@@ -273,10 +354,12 @@ src/
 │   ├── AnalysisResults.tsx    # Score, categories, improved code
 │   ├── CategoryCard.tsx       # Collapsible feedback category
 │   ├── ReviewTargetForm.tsx   # GitHub URL input, validation, example chips
-│   ├── RunTimeline.tsx        # Live timeline of an agent run's events
+│   ├── RunTimeline.tsx        # Live timeline of an agent run's events (specialist lanes, verdicts in multi-agent runs)
+│   ├── SandboxProof.tsx       # Sandbox proof card: test, outputs and proof status
 │   └── …
 ├── core/                      # Framework-agnostic review engine (no Next.js imports)
-│   ├── agent/                 # Review agent: tools, loop with hard limits, reviewTarget()
+│   ├── agent/                 # Review agent: tools, loop with hard limits, reviewTarget(); multi-agent specialists, merge, verifier
+│   ├── sandbox/               # Sandbox proofs: Docker and Vercel Sandbox adapters, detection, prover flow, sandbox:check
 │   ├── github/                # GitHub URL parsing, Octokit client, GitHub code source
 │   ├── llm/                   # LLMProvider interface + Anthropic, OpenAI, Mock adapters, price table
 │   ├── review/                # Review schema, prompt, reviewCode()
@@ -299,6 +382,11 @@ src/
 - [x] Shareable review links
 - [x] Shared rate-limit store (Upstash Redis) for multi-instance deployments
 - [x] Streaming agent runs (live timeline over SSE)
+- [x] Multi-agent review with a verifier (opt-in)
+- [x] Sandbox proofs on Docker or Vercel Sandbox (built and tested against fakes; not yet verified on real infrastructure)
+- [ ] Live evals of both review modes, then a decision on the default mode
+- [ ] Live multi-agent demo recordings (the bundled ones are simulated)
+- [ ] Sandbox images pinned by digest
 
 ## License
 

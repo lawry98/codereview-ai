@@ -27,8 +27,10 @@ All are read on the server at request time, never at build time, and none is exp
 | `DEMO_DAILY_LIMIT` | Free live runs across all visitors per UTC day: the most the public demo can spend on your key in a day. Default `30`; invalid or non-positive values fall back to the default. |
 | `DEMO_SIGNING_SECRET` | HMAC key that signs the visitor cookie (`cr_vid`) and hashes client IPs. At least 32 characters (shorter is a configuration error: `/api/health` reports `degraded`). Generate one with `openssl rand -base64 48`. Unset: a random secret per server process (`"signingSecret": "ephemeral"` in `/api/health`), so cookies stop verifying after a restart or on another instance and visitors get a new id (the IP and global caps still hold). **Set it in production.** |
 | `SHARE_TTL_DAYS` | Days a finished run stays available at its share link `/r/<id>`. Integer 1-365, default `30`; invalid values fall back to the default. The in-memory store keeps runs for at most 24 hours whatever this says. |
+| `SANDBOX_PROVIDER` | Sandbox for [sandbox proofs](#sandbox-proofs) in multi-agent runs: `auto` (default; Docker when the app is not on Vercel and Docker is ready, otherwise off), `docker`, `vercel` (opt-in, billed to your Vercel team) or `off`. Any other value turns proofs off with a reason that names the variable (never its value). |
+| `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | Vercel Sandbox credentials, read by the app only when `SANDBOX_PROVIDER=vercel` and it is **not** running on Vercel (on Vercel the deployment's OIDC token is used and these are ignored). All three are required there. `VERCEL_TOKEN` is a secret: it is redacted from run events and saved runs and never reported by `/api/health`; the two ids are identifiers. |
 
-The deploy workflow also uses three **GitHub Actions secrets**: `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`. They are not app variables; see [Option 1C](#c-through-the-github-actions-deploy-workflow).
+The deploy workflow also uses `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` as **GitHub Actions secrets**; see [Option 1C](#c-through-the-github-actions-deploy-workflow). That use is separate: the app itself reads them only for Vercel Sandbox off Vercel, as above.
 
 ### Zero-key simulated mode
 
@@ -66,13 +68,14 @@ curl -s https://<your-app>/api/health
   "commit": "3f2c1e0...",
   "demo": { "examples": 6, "recordings": 6, "simulatedRecordings": 6 },
   "credits": { "perVisitor": 3, "perIp": 9, "globalDaily": 30, "signingSecret": "configured" },
-  "shareTtlDays": 30
+  "shareTtlDays": 30,
+  "sandbox": { "available": false, "kind": null }
 }
 ```
 
 | Field | Meaning |
 | --- | --- |
-| `status` | `ok`, or `degraded` when the configuration is invalid (for example `AI_PROVIDER=openai` without `OPENAI_API_KEY`, a `UPSTASH_REDIS_REST_URL` that isn't an http(s) URL, or a `DEMO_SIGNING_SECRET` shorter than 32 characters). A degraded response is still HTTP 200, sets `provider`, `model`, `simulated`, `store`, `demo`, `credits` and `shareTtlDays` to `null`, and adds an `error` message that names the variable to fix (never its value). |
+| `status` | `ok`, or `degraded` when the configuration is invalid (for example `AI_PROVIDER=openai` without `OPENAI_API_KEY`, a `UPSTASH_REDIS_REST_URL` that isn't an http(s) URL, or a `DEMO_SIGNING_SECRET` shorter than 32 characters). A degraded response is still HTTP 200, sets `provider`, `model`, `simulated`, `store`, `demo`, `credits`, `shareTtlDays` and `sandbox` to `null`, and adds an `error` message that names the variable to fix (never its value). |
 | `provider` / `model` | The provider and model `/api/analyze` and `/api/review` will use. |
 | `simulated` | `true` when the Mock provider is active (zero-key mode). |
 | `store` | `upstash` (shared credits and share links) or `memory` (per instance). |
@@ -80,6 +83,7 @@ curl -s https://<your-app>/api/health
 | `demo` | The bundled demo catalog: `examples`, `recordings` (examples with a bundled recording) and `simulatedRecordings` (of those, how many were made with the Mock provider). |
 | `credits` | The daily caps in force (`perVisitor`, `perIp`, `globalDaily`) and `signingSecret`: `configured` when `DEMO_SIGNING_SECRET` is set, `ephemeral` when each process uses a random one. Never the secret itself. |
 | `shareTtlDays` | `SHARE_TTL_DAYS` as applied (at most 1 day of it is kept on the `memory` store). |
+| `sandbox` | Whether multi-agent runs get a sandbox for [proofs](#sandbox-proofs): `available` and `kind` (`docker`, `vercel`, or `null` when unavailable). Never the reason, a token or an env value (run `npm run sandbox:check` on the host for the reason). The route waits at most 2 seconds for sandbox detection and otherwise answers `{ "available": false, "kind": null }` while the check carries on; a cold Docker check can take longer than that, so right after a start the field can read `false` and turn `true` on the next call. Detection results are kept for 60 seconds. |
 
 Responses are never cached (`Cache-Control: no-store`), so the endpoint is safe to use for uptime monitors. It does not report `GITHUB_TOKEN`; to check GitHub access, run the [stream check](#check-the-stream) below.
 
@@ -87,7 +91,7 @@ Responses are never cached (`Cache-Control: no-store`), so the endpoint is safe 
 
 ## GitHub PR reviews (`/api/review`)
 
-`POST /api/review` takes `{ "url": "<GitHub pull request or repository URL>" }` and streams the review agent's run as Server-Sent Events: one `RunEvent` per frame (`id: <seq>`, `event: <type>`, `data: <json>`; `step_started`, `tool_call`, `tool_result` and `finding` events, schemas in `src/core/events.ts`), ending with `event: done` or, if the run fails, `event: error`. It also takes `{ "demo": "<slug>" }` for a bundled demo example, and an optional `byok` (see [Demo credits, BYOK and share links](#demo-credits-byok-and-share-links)). Invalid input (`400`, including any non-`github.com` URL), an oversized body (`413`), a body that isn't JSON (`415`), exhausted demo credits (`429`) and configuration errors (`500`) are answered with plain JSON `{ "error": string }` before anything streams. The server needs outbound HTTPS to `api.github.com`, and to the AI provider when a key is set.
+`POST /api/review` takes `{ "url": "<GitHub pull request or repository URL>" }` and streams the review agent's run as Server-Sent Events: one `RunEvent` per frame (`id: <seq>`, `event: <type>`, `data: <json>`; `step_started`, `tool_call`, `tool_result` and `finding` events, schemas in `src/core/events.ts`), ending with `event: done` or, if the run fails, `event: error`. It also takes `{ "demo": "<slug>" }` for a bundled demo example, an optional `byok` (see [Demo credits, BYOK and share links](#demo-credits-byok-and-share-links)) and an optional `mode`: `"single-agent"` (default) or `"multi-agent"` (four specialists, merge and verifier, plus [sandbox proofs](#sandbox-proofs) when the server has a sandbox; README, "Multi-agent review and verification"). An invalid `mode` is a `400`. Invalid input (`400`, including any non-`github.com` URL), an oversized body (`413`), a body that isn't JSON (`415`), exhausted demo credits (`429`) and configuration errors (`500`) are answered with plain JSON `{ "error": string }` before anything streams. The server needs outbound HTTPS to `api.github.com`, and to the AI provider when a key is set.
 
 What the host has to allow:
 
@@ -116,6 +120,114 @@ curl -sN -X POST $BASE/api/review -H 'content-type: application/json' -d '{"url"
 
 It must print `event: done`. If it prints `event: error`, run the first command to see that frame's `data:` line: its `code` and `message` name the cause (for example `source_rate_limit`: set `GITHUB_TOKEN`). Without an AI key the `done` data contains `"simulated":true`; with one, `"simulated":false`. If everything arrives at once at the end, something between you and the app is buffering the response.
 
+A multi-agent run is checked the same way with `-d '{"demo":"js-jwt-decode","mode":"multi-agent"}'` (a bundled example, so no GitHub requests). Its `done` data contains `"mode":"multi-agent"` and `"sandbox":"off"`, `"docker"` or `"vercel"`.
+
+---
+
+## Sandbox proofs
+
+In a multi-agent run, up to 2 kept `critical` or `warning` findings in JavaScript, TypeScript or Python files can be proven in a sandbox: a model-written, standard-library-only test runs against the pull request's code, then again after the proposed fix (the flow and the proof statuses are in the README, "Sandbox proofs"). The feature is optional and **turns itself off** when no sandbox is available; reviews then run exactly as before, without proof cards. Only multi-agent `/api/review` runs use a sandbox; evals and demo recordings never do.
+
+> **Status in this build:** no Docker daemon and no Vercel credentials were available, so neither adapter has started a real sandbox. Both are tested only against fake runners and a fake SDK. Run `npm run sandbox:check -- --smoke` on your own Docker host or Vercel team before you rely on proofs.
+
+### Security model
+
+- **Pull request code and model-written tests run only inside the sandbox**, never in the app's process or on the app's host.
+- **No network** in the sandbox (Docker `--network none`; Vercel Sandbox network policy `deny-all`).
+- **No secrets.** The sandbox gets no host environment variables (Docker sets only `HOME=/tmp`, `PYTHONDONTWRITEBYTECODE=1` and `NO_COLOR=1`; Vercel commands run with an empty environment), no mounts and no credentials. The Docker CLI process itself gets only `PATH`, `HOME`, `XDG_RUNTIME_DIR` and the `DOCKER_*` connection variables.
+- **Non-root where possible.** Docker runs as uid 10001 with all capabilities dropped and `no-new-privileges`. Vercel commands run as the image's default non-root user with `sudo: false`, but the managed images may give that user passwordless `sudo`, so a test could still become root **inside** the VM: there the Firecracker microVM is the isolation boundary, together with deny-all egress, no secrets, no persistence and the 180-second lifetime.
+- **Fixed commands.** The app runs only its own argument lists (`node --test <test>`, `node --experimental-strip-types --test <test>`, `python -m unittest -v <test>`, each under `timeout -s KILL`); the model chooses the test file's content and path (validated), never the command, and nothing passes through a host shell.
+- **Bounded.** 1 CPU, 512 MB of memory (no swap), 128 processes, a 64 MB workspace, 30 seconds per command, 180 seconds per sandbox and 64 KiB of output (Docker). On Vercel only the CPU count and the lifetime can be set; memory, processes and disk follow the VM's own limits. At most 2 sandboxes per run, each removed (Docker) or stopped (Vercel) when its proof ends.
+- **Untrusted output.** Test output and test code are truncated and redacted (key-shaped strings, plus the server's own secrets and a BYOK key before anything is streamed or saved), and the UI shows them as plain text.
+
+### Choosing a provider
+
+| `SANDBOX_PROVIDER` | Behaviour |
+| --- | --- |
+| unset / `auto` | Off on Vercel (`VERCEL` is set). Elsewhere Docker, when the `docker` CLI is on the app's `PATH`, the daemon answers and both images are present; otherwise off with a reason. |
+| `docker` | Docker, also on hosts that set `VERCEL` (no Docker there, so it reports unavailable). |
+| `vercel` | Vercel Sandbox. Never chosen automatically: it bills your Vercel team. |
+| `off` | Off. |
+| anything else | Off, with the reason "SANDBOX_PROVIDER must be one of auto, docker, vercel or off". |
+
+### Self-hosted Docker
+
+What the app needs:
+
+1. **The `docker` CLI on the app's `PATH` and a reachable daemon.** The app drives Docker through the CLI (`docker run`, `docker exec`, `docker rm`), so the user that runs the app must be able to reach the daemon socket. **Access to the Docker socket is root-equivalent on that host**: anyone who controls the app process controls the host. Run the app on a dedicated host or VM that holds nothing else of value, or use [rootless Docker](https://docs.docker.com/engine/security/rootless/) (the app passes `DOCKER_HOST`, `DOCKER_CONTEXT` and `XDG_RUNTIME_DIR` through to the CLI). Docker Engine 20.10 or later is assumed.
+2. **Both images, pulled beforehand.** Containers are started with `--pull never`, so a review never downloads anything:
+
+   ```bash
+   docker pull node:22-alpine
+   ```
+
+   ```bash
+   docker pull python:3.12-alpine
+   ```
+
+   The tags are not pinned by digest yet; re-pull them to pick up updates.
+3. **Run the app on the host itself** (`npm ci && npm run build && npm start`). The bundled `Dockerfile` image does not include the `docker` CLI, so inside it detection reports "Docker CLI not found" and proofs stay off. Mounting the host's Docker socket into the app's container would hand the app container root on the host; if you do it anyway, the same dedicated-host advice applies.
+
+Each proof container is started with:
+
+```
+docker run -d --rm --name codereview-sbx-<uuid> --label codereview-ai.sandbox=1 --network none --user 10001:10001
+  --cpus 1 --memory 512m --memory-swap 512m --pids-limit 128 --read-only
+  --tmpfs /work:rw,exec,nosuid,size=64m,uid=10001,gid=10001,mode=0700 --tmpfs /tmp:rw,nosuid,size=16m
+  --cap-drop ALL --security-opt no-new-privileges --pull never --workdir /work
+  --env HOME=/tmp --env PYTHONDONTWRITEBYTECODE=1 --env NO_COLOR=1 <image> sleep 180
+```
+
+Files are written with `docker exec -i <id> tee` (no host paths), each command runs as `docker exec <id> timeout -s KILL <s> <argv>` with a host-side kill a few seconds later, and the container is removed with `docker rm -f` when the proof ends (`--rm` and the `sleep 180` lifetime remove it otherwise). To clean up leftovers, for example after the app was killed mid-proof:
+
+```bash
+docker ps -aq --filter label=codereview-ai.sandbox=1 | xargs -r docker rm -f
+```
+
+Check it (no AI key needed; `--smoke` starts two short-lived containers):
+
+```bash
+SANDBOX_PROVIDER=docker npm run sandbox:check -- --smoke
+```
+
+It prints `Sandbox: available (docker).`, then six checks per runtime (`node`, then `python`): the sandbox starts and accepts files, the fixed test fails on the buggy module, passes after the fix (`proof status: proven`), commands run as a non-root user, outbound connections fail, and no host AI/GitHub/Vercel/Upstash variable name is in the sandbox's environment. It ends with `Smoke checks: all 12 passed.` and exit code 0; any failed check is listed and the exit code is 1. Then set `SANDBOX_PROVIDER=docker` (or leave it unset for `auto`) in the app's environment and check `/api/health` for `"sandbox": { "available": true, "kind": "docker" }`.
+
+### Vercel Sandbox
+
+[Vercel Sandbox](https://vercel.com/docs/vercel-sandbox) runs each proof in an ephemeral Firecracker microVM through the official `@vercel/sandbox` SDK. It is **opt-in**: `auto` never picks it, because **each sandbox is billed to your Vercel team** (a multi-agent run creates at most 2; `sandbox:check -- --smoke` creates 2). Check your plan's Sandbox pricing and limits before you turn it on, and keep `DEMO_DAILY_LIMIT` in mind: every free multi-agent run on a public demo can create sandboxes.
+
+On Vercel:
+
+1. Add `SANDBOX_PROVIDER` with the value `vercel` to the project's Production environment (dashboard → Project → Settings → Environment Variables, or `npx vercel@latest env add SANDBOX_PROVIDER production`).
+2. Redeploy. On Vercel the SDK authenticates with the deployment's **OIDC token**, which Vercel provides to functions: no token to create or store, and `VERCEL_TOKEN`/`VERCEL_ORG_ID`/`VERCEL_PROJECT_ID` are ignored there. If sandboxes fail to start, check that the project's OIDC federation setting is on.
+3. Check `/api/health` for `"sandbox": { "available": true, "kind": "vercel" }` (on Vercel this needs no network call), then run a multi-agent review of a JavaScript, TypeScript or Python change and look for proof cards. A proof card with a sandbox error and no output means the sandbox could not start or failed; the review itself still finishes.
+
+Elsewhere (local development, another host): set `SANDBOX_PROVIDER=vercel` and all three of `VERCEL_TOKEN` (create one at [vercel.com/account/tokens](https://vercel.com/account/tokens), scoped to the team), `VERCEL_ORG_ID` (the team id, `orgId` in `.vercel/project.json` after `npx vercel@latest link`) and `VERCEL_PROJECT_ID` (`projectId`). Keep `VERCEL` unset: the app treats any non-empty `VERCEL` as running on Vercel and then passes no credentials. A pulled `VERCEL_OIDC_TOKEN` alone is not used off Vercel. The SDK needs Node.js 22.19 or later (the rest of the app runs on 20.9+). Then:
+
+```bash
+SANDBOX_PROVIDER=vercel VERCEL_TOKEN=... VERCEL_ORG_ID=team_... VERCEL_PROJECT_ID=prj_... npm run sandbox:check -- --smoke
+```
+
+What the adapter asks for: the managed images `vercel/sandbox/node:22` and `vercel/sandbox/python:3.14`, 1 vCPU, a 180-second timeout, network policy `deny-all`, `persistent: false`, no environment, ports or source; every command runs with an empty environment, `sudo: false` and cwd `/vercel/sandbox`, through a small `sh` wrapper that prints the exit code after a per-run random marker (the code is read from that line, never from the SDK's own exit code). The SDK is loaded only when `SANDBOX_PROVIDER=vercel`, so a default deploy never runs it. Known gaps, to be checked against the real service:
+
+- Memory, process count and disk cannot be set through SDK 5; the VM's own limits apply.
+- The managed images may allow passwordless `sudo` for the default user (see [Security model](#security-model)).
+- Before writing files, the adapter's `rm -f`/`mkdir -p` helper commands still trust the SDK's exit code; a failed helper can at worst turn a proof into a false "Fix failed", never a false pass.
+- Python commands run without `PYTHONDONTWRITEBYTECODE`; a fix of exactly the same size written within the same second could run stale bytecode (again at worst a false "Fix failed").
+- Code inside the sandbox runs as the same user as the wrapper, so a test written to attack it could read the marker and forge the exit line; this only counts if the SDK also loses the wrapper's own exit status at that moment.
+- Disposal calls `stop()`; whether stopped sandboxes stay listed in the project is not yet known.
+
+### Checking a sandbox
+
+`npm run sandbox:check` prints the setting and whether a sandbox is available, and never starts one; `-- --smoke` also runs the fixed failing test, its fix and the isolation probes in each runtime (humans only: never in CI). It reads only the process environment (not `.env.local`) and never prints a credential value.
+
+```
+SANDBOX_PROVIDER: auto; not running on Vercel
+Sandbox: unavailable. Docker sandbox unavailable: Docker daemon not reachable.
+```
+
+That is the output (exit code 2) on a machine with the Docker CLI but no running daemon. Other reasons name what is missing, after `Docker sandbox unavailable:` or `Vercel Sandbox unavailable:`: `Docker CLI not found`, `Docker image node:22-alpine is not present (run: docker pull node:22-alpine)`, `Vercel Sandbox needs VERCEL_TOKEN, VERCEL_ORG_ID and VERCEL_PROJECT_ID when not running on Vercel` (with `SANDBOX_PROVIDER=vercel` it also prints which of the three are `set` or `missing`). With `off`: `Sandbox proofs are turned off (SANDBOX_PROVIDER=off).`; on Vercel with `auto`: `Sandbox proofs are off on Vercel unless chosen: set SANDBOX_PROVIDER=vercel to use Vercel Sandbox.` Exit codes: `0` all checks passed (without `--smoke`: a sandbox is available), `1` a check failed or a usage error, `2` no sandbox is available.
+
 ---
 
 ## Option 1: Vercel (recommended)
@@ -133,6 +245,7 @@ Vercel is built by the Next.js team and needs no configuration for this project.
    - `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` so demo credits and share links hold across instances
    - `DEMO_SIGNING_SECRET` (generate with `openssl rand -base64 48`) so visitor cookies verify on every instance
    - *(optional)* `AI_PROVIDER`, `ANTHROPIC_MODEL`, `OPENAI_MODEL`, `RATE_LIMIT_PER_DAY`, `DEMO_DAILY_LIMIT`, `SHARE_TTL_DAYS`
+   - *(optional, billed)* `SANDBOX_PROVIDER=vercel` for [sandbox proofs](#vercel-sandbox) on Vercel Sandbox; without it proofs are off on Vercel
 5. Click **Deploy**. You'll get a URL like `https://codereview-ai-<you>.vercel.app`. Open `/api/health` on it to confirm the modes.
 
 From then on:
@@ -318,7 +431,7 @@ docker run -p 3000:3000 -e ANTHROPIC_API_KEY=sk-ant-... -e GITHUB_TOKEN=github_p
 curl -s http://localhost:3000/api/health
 ```
 
-The image uses Next.js [standalone output](https://nextjs.org/docs/app/api-reference/config/next-config-js/output), runs as a non-root user, and listens on `$PORT` (default `3000`).
+The image uses Next.js [standalone output](https://nextjs.org/docs/app/api-reference/config/next-config-js/output), runs as a non-root user, and listens on `$PORT` (default `3000`). It contains no `docker` CLI, so [sandbox proofs](#sandbox-proofs) on Docker are off in it (`/api/health` shows `"sandbox": { "available": false, "kind": null }`); for Docker proofs run the app on a dedicated host instead ([Self-hosted Docker](#self-hosted-docker)), or pass `-e SANDBOX_PROVIDER=vercel` and the three `VERCEL_*` credentials for Vercel Sandbox.
 
 ---
 
@@ -330,6 +443,7 @@ The image uses Next.js [standalone output](https://nextjs.org/docs/app/api-refer
 - [ ] **Tune the demo credits.** `RATE_LIMIT_PER_DAY` (default 3 free live runs per visitor per day, 3x per IP) and `DEMO_DAILY_LIMIT` (default 30 across all visitors) bound what the public demo spends on your key; visitors with their own key (BYOK) are not capped.
 - [ ] **Share credits and share links across instances.** Set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` ([see above](#shared-store-with-upstash)) so every instance uses the same counts, they survive cold starts, and share links open everywhere for `SHARE_TTL_DAYS`. Without them each instance counts and stores on its own, which only deters casual abuse. Credit checks increment atomically, so concurrent requests are never allowed past a cap.
 - [ ] **Set `DEMO_SIGNING_SECRET`** (`openssl rand -base64 48`) so visitor cookies verify on every instance and after restarts; `/api/health` should show `"signingSecret": "configured"`.
+- [ ] **Decide on sandbox proofs.** Leave them off (the default on Vercel and wherever Docker is not ready), or enable them deliberately: Docker only on a dedicated host or with rootless Docker, Vercel Sandbox only with `SANDBOX_PROVIDER=vercel` and a look at its billing. Run `npm run sandbox:check -- --smoke` where they will run, then check `/api/health` → `sandbox` ([Sandbox proofs](#sandbox-proofs)).
 - [ ] **Know what share links expose.** Anyone with a `/r/<id>` link can view that run, private-repository runs included, until `SHARE_TTL_DAYS` pass.
 - [ ] **Never expose keys client-side.** Don't rename them to `NEXT_PUBLIC_*`; they're only read on the server.
 - [ ] **Watch the logs.** Configuration errors, provider errors and AI output that fails validation are logged with `console.error` (never with key values) and appear in your platform's log viewer.
