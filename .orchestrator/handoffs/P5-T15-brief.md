@@ -9,3 +9,5 @@ Fold into docs / FOLLOWUPS (P5-F01..) in addition to the task entry:
 - P5-BV3: private keys under other names (id_rsa.bak, *.p8) still sent in local reviews → content-based detection followup candidate.
 - P5-T11: self-hosted should set PUBLIC_BASE_URL (else share links use the request origin); no CORS (browser MCP clients unsupported); JSON-RPC batches → 400; /api/mcp open mode spends one demo credit per review call, token mode none.
 - P5-T08 followup candidates (handoffs/P5-T08.md): live GET /app slug check; LLM re-run after a POST that failed but may have created the review (marker check prevents double post).
+- P5-BV4-02: /api/mcp credits refusal now tells MCP users what works over MCP (retry after reset, get_run replay, local stdio with own key; self-hosters set MCP_AUTH_TOKEN) — docs must say the same.
+- P5-T09: app.yml has no redirect_url → App registration is manual (docs + FOLLOWUP); live signed 'opened' delivery not smoke-tested (would call api.github.com); health adds githubApp.configured and mcp.auth.

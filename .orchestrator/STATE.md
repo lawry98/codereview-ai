@@ -124,7 +124,10 @@ P5-T07 | done | 1 | b9c927e | review poster (+botLogin)
 P5-T10 | done | 1 | b40578e | MCP server tools, SDK 1.32.3, shareId; T11: serverExternalPackages check
 P5-T13 | done | 1 | 930d935 | CLI + secret-file skips; T14: shebang via tsup banner
 P5-BV3 | done | 1 | 3e457bf | botLogin option
-P5-T08 | implemented | 1 | - | awaiting BV4; T09: after(() => handleAppReview(event,{config,store}))
-P5-T11 | implemented | 1 | - | awaiting BV4; auth before body; credits text mentions BYOK (BV4 to judge)
-P5-T12 | implemented | 1 | - | awaiting BV4; T14 check-bins stdio recipe in handoff
-P5-BV4 | in-progress | 0 | - | verify T08+T11+T12
+P5-T08 | done | 1 | 5ceb80c | app orchestrator + barrel (+double-post test); T09: after(() => handleAppReview(event,{config,store}))
+P5-T11 | done | 1 | 5bb6d60 | /api/mcp (+MCP-accurate credits text)
+P5-T12 | done | 1 | aa85428 | MCP stdio (+keepConsoleRouted); T14 check-bins stdio recipe in handoff
+P5-BV4 | done | 1 | 7220ee1 | credits text, header-strip test, console routing
+P5-T09 | implemented | 1 | - | awaiting BV5; webhook route + app.yml + health fields
+P5-T14 | implemented | 1 | - | awaiting BV5; tsup 9, bins ~568KB; build = next build && build:bins (tsup + check-bins)
+P5-BV5 | in-progress | 0 | - | verify T09+T14
