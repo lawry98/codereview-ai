@@ -57,6 +57,10 @@ P2-T18 | done | 1 | ca70f60 | recordRun + npm run record + 6 mock recordings (si
 P2-T19 | done | 1 | 380615d | health demo/credits, docs, P2-F01..F03
 P2-gate | done | 1 | 5448871 | pushed; fixed store/secret on globalThis (per-bundle copies)
 P3-plan | done | 1 | 3549e2e | 17 tasks, 13 decisions
-P3-T01 | implemented | 1 | - | awaiting batch verify
-P3-T02 | implemented | 1 | - | awaiting batch verify
-P3-BV1 | in-progress | 0 | - | verify T01+T02
+P3-T01 | done | 1 | 648e510 | rules + neutral zones
+P3-T02 | done | 1 | 8ee6817 | price table
+P3-BV1 | done | 1 | 20aaab9 | no fixes
+P3-T03 | implemented | 1 | - | awaiting BV2; T14 truncate issue after redaction; T04 truncate by JS length
+P3-T05 | implemented | 1 | - | awaiting BV2; SuiteSummary local iface → swap to schema type (T05-01)
+P3-T06 | implemented | 1 | - | awaiting BV2; T13: wrap once per suite, budget_exceeded → skip rest complete:false
+P3-BV2 | in-progress | 0 | - | verify T03+T05+T06
