@@ -4,8 +4,22 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import Home from '@/app/page';
+import type { DemoExampleSummary } from '@/core/demo/schema';
 import { createRunEmitter, type RunEvent, type RunEventInput } from '@/core/events';
 import type { FindingWithId } from '@/core/review/schema';
+import { RUN_RECORDING_VERSION, RunRecordingSchema, type RunRecording } from '@/core/runs/recording';
+import {
+  ANALYZE_ENDPOINT,
+  CREDITS_ENDPOINT,
+  CREDITS_LIMIT_HEADER,
+  CREDITS_REMAINING_HEADER,
+  DEMO_EXAMPLES_ENDPOINT,
+  REVIEW_ENDPOINT,
+  runEndpoint,
+  SHARE_ID_HEADER,
+  type CreditsErrorBody,
+  type CreditsStatusBody,
+} from '@/lib/run-protocol';
 import { encodeSseEvent, SSE_CONTENT_TYPE, SSE_HEARTBEAT_FRAME } from '@/lib/sse';
 import { REVIEW_RUN_MESSAGES } from '@/lib/use-review-run';
 
@@ -13,9 +27,9 @@ const PR_URL = 'https://github.com/lawry98/codereview-ai/pull/1';
 const SUMMARY = 'Simulated review (Mock provider, pattern heuristics only; not a real AI review): 1 issue found.';
 
 /** Stamps and validates events exactly like a real run, so every fixture is a valid `RunEvent`. */
-function stamp(inputs: RunEventInput[]): RunEvent[] {
+function stamp(inputs: RunEventInput[], runId = 'run-page-test'): RunEvent[] {
   const events: RunEvent[] = [];
-  const emitter = createRunEmitter('run-page-test', (event) => events.push(event), {
+  const emitter = createRunEmitter(runId, (event) => events.push(event), {
     now: () => new Date('2026-01-01T00:00:00.000Z'),
   });
   for (const input of inputs) emitter.emit(input);
@@ -78,10 +92,93 @@ function jsonResponse(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
+const EXAMPLE: DemoExampleSummary = {
+  slug: 'ts-sql-injection',
+  title: 'SQL injection in a search endpoint',
+  summary: 'Adds a product search endpoint to a TypeScript API.',
+  languages: ['typescript'],
+  categories: ['security'],
+  bugCount: 1,
+  bugs: [
+    {
+      id: 'b1',
+      file: 'src/search.ts',
+      startLine: 10,
+      endLine: 12,
+      category: 'security',
+      severity: 'critical',
+      title: 'Search term concatenated into SQL',
+      explanation: 'The query string is interpolated into the SQL text.',
+    },
+  ],
+  recordingId: 'demo-ts-sql-injection',
+  recordingSimulated: true,
+};
+
+const UNRECORDED_EXAMPLE: DemoExampleSummary = {
+  ...EXAMPLE,
+  slug: 'py-off-by-one',
+  title: 'Off-by-one in pagination',
+  languages: ['python'],
+  categories: ['bug'],
+  bugs: [],
+  bugCount: 0,
+  recordingId: null,
+  recordingSimulated: null,
+};
+
+const RECORDING: RunRecording = RunRecordingSchema.parse({
+  v: RUN_RECORDING_VERSION,
+  id: 'demo-ts-sql-injection',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  expiresAt: null,
+  target: null,
+  label: EXAMPLE.title,
+  provider: 'mock',
+  model: 'mock-reviewer',
+  simulated: true,
+  events: stamp([...STEPS, DONE], 'demo-ts-sql-injection'),
+});
+
+const SHARE_ID = 'Zx8kQ2mN7pL4vR9sT1wY';
+const BYOK_KEY = 'sk-ant-test-key-0123456789abcdef';
+
+function creditsStatus(remaining: number): CreditsStatusBody {
+  return { limit: 3, remaining, globalLimit: 100, globalRemaining: 90, resetAt: '2026-01-02T00:00:00.000Z' };
+}
+
+const CREDITS_REPLY: CreditsErrorBody = {
+  error: 'No free live runs left today (3 per visitor). They reset at midnight UTC; add your own API key to keep going.',
+  code: 'credits_exhausted',
+  scope: 'visitor',
+  resetAt: '2026-01-02T00:00:00.000Z',
+  byokAccepted: true,
+};
+
+/** Every request the page makes goes through `fetch`; read-only endpoints answer from fixtures, the rest from `apiMock`. */
 const fetchMock = vi.fn<typeof fetch>();
+/** `POST REVIEW_ENDPOINT` and `POST ANALYZE_ENDPOINT`: one queued response per test step. */
+const apiMock = vi.fn<typeof fetch>();
+let creditsBody: CreditsStatusBody = creditsStatus(3);
+let examples: DemoExampleSummary[] = [EXAMPLE, UNRECORDED_EXAMPLE];
+
+function requestUrl(input: Parameters<typeof fetch>[0]): string {
+  return typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url;
+}
 
 beforeEach(() => {
   fetchMock.mockReset();
+  apiMock.mockReset();
+  creditsBody = creditsStatus(3);
+  examples = [EXAMPLE, UNRECORDED_EXAMPLE];
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = requestUrl(input);
+    if (url === DEMO_EXAMPLES_ENDPOINT) return jsonResponse({ examples }, 200);
+    if (url === CREDITS_ENDPOINT) return jsonResponse(creditsBody, 200);
+    if (url === runEndpoint(RECORDING.id)) return jsonResponse(RECORDING, 200);
+    if (url.startsWith('/api/runs/')) return jsonResponse({ error: 'Run not found' }, 404);
+    return apiMock(input, init);
+  });
   vi.stubGlobal('fetch', fetchMock);
   // jsdom does not implement scrolling.
   Element.prototype.scrollIntoView = vi.fn();
@@ -91,22 +188,72 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function callsTo(endpoint: string) {
+  return fetchMock.mock.calls.filter(([input]) => requestUrl(input) === endpoint);
+}
+
+function sentBody(call: Parameters<typeof fetch>): unknown {
+  return JSON.parse(String(call[1]?.body));
+}
+
 function urlInput(): HTMLInputElement {
   return screen.getByLabelText('GitHub pull request or repository URL');
 }
 
+async function openGithubMode(user: ReturnType<typeof userEvent.setup>) {
+  if (screen.queryByLabelText('GitHub pull request or repository URL')) return;
+  await user.click(screen.getByRole('button', { name: 'GitHub PR or repo' }));
+}
+
 async function submitUrl(user: ReturnType<typeof userEvent.setup>, url: string) {
+  await openGithubMode(user);
   await user.type(urlInput(), url);
   await user.click(screen.getByRole('button', { name: 'Review' }));
 }
 
+function creditsNotice(): HTMLElement {
+  const panel = screen.getByRole('region', { name: 'Free runs and API key' });
+  const notice = within(panel)
+    .getAllByRole('status')
+    .find((element) => element.getAttribute('aria-live') === 'polite' && element.hasAttribute('data-tone'));
+  if (!notice) throw new Error('credits notice not found');
+  return notice;
+}
+
+async function exampleCard(): Promise<HTMLElement> {
+  const gallery = await screen.findByRole('list', { name: 'Demo examples' });
+  const heading = within(gallery).getByRole('heading', { name: EXAMPLE.title });
+  const card = heading.closest('li');
+  if (!card) throw new Error('example card not found');
+  return card;
+}
+
+async function applyKey(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: /Use your own API key/ }));
+  await user.type(screen.getByLabelText('API key'), BYOK_KEY);
+  await user.click(screen.getByRole('button', { name: 'Use key' }));
+}
+
 describe('Home page', () => {
-  it('opens in GitHub URL mode and switches to the snippet editor', async () => {
+  it('opens on the example gallery and switches to GitHub URL and snippet modes', async () => {
     const user = userEvent.setup();
     render(<Home />);
 
+    expect(screen.getByRole('button', { name: 'Try an example' })).toHaveAttribute('aria-pressed', 'true');
+    const card = await exampleCard();
+    expect(within(card).getByText('Simulated recording')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: /Watch recorded run/ })).toBeEnabled();
+    expect(within(card).getByRole('button', { name: /Run live/ })).toHaveAccessibleDescription('Uses 1 free run');
+    expect(screen.getByRole('heading', { name: UNRECORDED_EXAMPLE.title })).toBeInTheDocument();
+    expect(await within(creditsNotice()).findByText('3 of 3 free live runs left today')).toBeInTheDocument();
+    expect(callsTo(DEMO_EXAMPLES_ENDPOINT)).toHaveLength(1);
+    expect(screen.queryByLabelText('GitHub pull request or repository URL')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'GitHub PR or repo' }));
+
     expect(screen.getByRole('button', { name: 'GitHub PR or repo' })).toHaveAttribute('aria-pressed', 'true');
     expect(urlInput()).toHaveAttribute('placeholder', 'https://github.com/owner/repo/pull/123');
+    expect(screen.queryByRole('list', { name: 'Demo examples' })).not.toBeInTheDocument();
     expect(screen.queryByText('Your Code')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Paste code' }));
@@ -116,11 +263,181 @@ describe('Home page', () => {
     expect(screen.getByText('Your Code')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Analyze Code/ })).toBeDisabled();
     expect(await screen.findByPlaceholderText(/Paste your JavaScript code here/)).toBeInTheDocument();
+
+    // Switching back reuses the loaded examples.
+    await user.click(screen.getByRole('button', { name: 'Try an example' }));
+    expect(await exampleCard()).toBeInTheDocument();
+    expect(callsTo(DEMO_EXAMPLES_ENDPOINT)).toHaveLength(1);
+  });
+
+  it('replays a recorded example with a "Recorded run" caption and a share link to /r/demo-<slug>', async () => {
+    const user = userEvent.setup();
+    render(<Home />);
+
+    await user.click(within(await exampleCard()).getByRole('button', { name: /Watch recorded run/ }));
+
+    // The share link appears as soon as playback starts; "Show full run" then flushes the paced replay.
+    const link = await screen.findByLabelText('Share link');
+    expect(link).toHaveValue(`${window.location.origin}/r/demo-ts-sql-injection`);
+    await user.click(screen.getByRole('button', { name: 'Show full run' }));
+
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+    expect(callsTo(runEndpoint(RECORDING.id))).toHaveLength(1);
+    expect(apiMock).not.toHaveBeenCalled();
+
+    const timeline = screen.getByRole('region', { name: 'Review run' });
+    expect(within(timeline).getByText(EXAMPLE.title)).toBeInTheDocument();
+    expect(within(timeline).getByText('Fetching lawry98/codereview-ai#1')).toBeInTheDocument();
+    expect(within(timeline).getByText('Finished')).toBeInTheDocument();
+    expect(screen.getByText('Recorded run')).toBeInTheDocument();
+    expect(screen.getAllByText('Simulated').length).toBeGreaterThan(0);
+    expect(screen.getByText('Produced by the deterministic Mock provider, not a real AI model.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show full run' })).toBeDisabled();
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+    // Replays never use a free run, so the credits are not re-read.
+    expect(callsTo(CREDITS_ENDPOINT)).toHaveLength(1);
+  });
+
+  it('explains why an example has no recorded run', async () => {
+    render(<Home />);
+
+    const gallery = await screen.findByRole('list', { name: 'Demo examples' });
+    const card = within(gallery).getByRole('heading', { name: UNRECORDED_EXAMPLE.title }).closest('li');
+    expect(card).not.toBeNull();
+    expect(within(card as HTMLElement).getByRole('button', { name: /Watch recorded run/ })).toBeDisabled();
+    expect(within(card as HTMLElement).getByText('No recorded run yet: try it live instead.')).toBeInTheDocument();
+  });
+
+  it('shows a missing recording as an error', async () => {
+    const user = userEvent.setup();
+    examples = [{ ...EXAMPLE, recordingId: 'demo-gone' }];
+    render(<Home />);
+
+    await user.click(within(await exampleCard()).getByRole('button', { name: /Watch recorded run/ }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(REVIEW_RUN_MESSAGES.runNotFound);
+  });
+
+  it('runs an example live: POSTs { demo } without a key, links the saved run and re-reads the credits', async () => {
+    const user = userEvent.setup();
+    apiMock.mockResolvedValueOnce(
+      new Response(sseBody(stamp([...STEPS, DONE]).map(encodeSseEvent)), {
+        status: 200,
+        headers: {
+          'Content-Type': SSE_CONTENT_TYPE,
+          [SHARE_ID_HEADER]: SHARE_ID,
+          [CREDITS_REMAINING_HEADER]: '2',
+          [CREDITS_LIMIT_HEADER]: '3',
+        },
+      }),
+    );
+    render(<Home />);
+    expect(await within(creditsNotice()).findByText('3 of 3 free live runs left today')).toBeInTheDocument();
+    creditsBody = creditsStatus(2);
+
+    await user.click(within(await exampleCard()).getByRole('button', { name: /Run live/ }));
+
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+    expect(apiMock).toHaveBeenCalledTimes(1);
+    const [endpoint, init] = apiMock.mock.calls[0];
+    expect(endpoint).toBe(REVIEW_ENDPOINT);
+    expect(init?.method).toBe('POST');
+    expect(sentBody(apiMock.mock.calls[0])).toEqual({ demo: 'ts-sql-injection' });
+
+    const timeline = screen.getByRole('region', { name: 'Review run' });
+    expect(within(timeline).getByText(EXAMPLE.title)).toBeInTheDocument();
+    expect(screen.queryByText('Recorded run')).not.toBeInTheDocument();
+    expect(await screen.findByLabelText('Share link')).toHaveValue(`${window.location.origin}/r/${SHARE_ID}`);
+    await waitFor(() => expect(callsTo(CREDITS_ENDPOINT)).toHaveLength(2));
+    expect(await within(creditsNotice()).findByText('2 of 3 free live runs left today')).toBeInTheDocument();
+  });
+
+  it('stops a live example run from the run panel', async () => {
+    const user = userEvent.setup();
+    let signal: AbortSignal | undefined;
+    apiMock.mockImplementationOnce(async (_input, init) => {
+      signal = init?.signal ?? undefined;
+      const [first] = stamp(STEPS);
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(encodeSseEvent(first)));
+        },
+      });
+      return new Response(body, { status: 200, headers: { 'Content-Type': SSE_CONTENT_TYPE } });
+    });
+    render(<Home />);
+
+    const card = await exampleCard();
+    await user.click(within(card).getByRole('button', { name: /Run live/ }));
+    expect(await screen.findByText('Fetching lawry98/codereview-ai#1')).toBeInTheDocument();
+    // One live run at a time: the gallery's run buttons wait for it.
+    expect(within(card).getByRole('button', { name: /Run live/ })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Stop run' }));
+
+    expect(signal?.aborted).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Stop run' })).not.toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: /Run live/ })).toBeEnabled();
+    expect(screen.getByText(/ended before it finished/)).toBeInTheDocument();
+    await waitFor(() => expect(callsTo(CREDITS_ENDPOINT)).toHaveLength(2));
+  });
+
+  it('sends the visitor key with live runs only once applied, and never renders or stores it', async () => {
+    const user = userEvent.setup();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    apiMock.mockResolvedValueOnce(sseResponse(stamp([...STEPS, DONE]).map(encodeSseEvent)));
+    apiMock.mockResolvedValueOnce(sseResponse(stamp([...STEPS, DONE]).map(encodeSseEvent)));
+    render(<Home />);
+
+    await applyKey(user);
+
+    expect(within(creditsNotice()).getByText('Using your own key: free runs are not used')).toBeInTheDocument();
+    const card = await exampleCard();
+    expect(within(card).getByRole('button', { name: /Run live/ })).toHaveAccessibleDescription('Uses your API key');
+    expect(document.body.innerHTML).not.toContain(BYOK_KEY);
+
+    await user.click(within(card).getByRole('button', { name: /Run live/ }));
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+    expect(sentBody(apiMock.mock.calls[0])).toEqual({
+      demo: 'ts-sql-injection',
+      byok: { provider: 'anthropic', apiKey: BYOK_KEY },
+    });
+
+    // GitHub runs carry the key too; after "Forget key" nothing is sent.
+    await submitUrl(user, PR_URL);
+    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(2));
+    expect(sentBody(apiMock.mock.calls[1])).toEqual({ url: PR_URL, byok: { provider: 'anthropic', apiKey: BYOK_KEY } });
+
+    await user.click(screen.getByRole('button', { name: 'Forget key' }));
+    expect(screen.getByRole('button', { name: /Use your own API key/ })).toBeInTheDocument();
+    expect(document.body.innerHTML).not.toContain(BYOK_KEY);
+    expect(setItem).not.toHaveBeenCalled();
+    expect(document.cookie).not.toContain(BYOK_KEY);
+    setItem.mockRestore();
+  });
+
+  it('shows the credits reply of a live example run and points to BYOK and recorded runs', async () => {
+    const user = userEvent.setup();
+    apiMock.mockResolvedValueOnce(jsonResponse(CREDITS_REPLY, 429));
+    render(<Home />);
+
+    await user.click(within(await exampleCard()).getByRole('button', { name: /Run live/ }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(CREDITS_REPLY.error);
+    const notice = creditsNotice();
+    expect(within(notice).getByText('No free live runs left today.')).toBeInTheDocument();
+    expect(notice).toHaveTextContent(/your own API key/);
+    expect(notice).toHaveTextContent(/recorded run/);
+    expect(within(await exampleCard()).getByRole('button', { name: /Run live/ })).toHaveAccessibleDescription(
+      'No free runs left today: add your API key',
+    );
+    expect(screen.queryByRole('region', { name: 'Review run' })).not.toBeInTheDocument();
+    await waitFor(() => expect(callsTo(CREDITS_ENDPOINT)).toHaveLength(2));
   });
 
   it('keeps the snippet flow: analyses pasted code through /api/analyze', async () => {
     const user = userEvent.setup();
-    fetchMock.mockResolvedValueOnce(
+    apiMock.mockResolvedValueOnce(
       jsonResponse(
         {
           summary: 'Simulated review of the snippet.',
@@ -142,9 +459,55 @@ describe('Home page', () => {
     await user.click(screen.getByRole('button', { name: /Analyze Code/ }));
 
     expect(await screen.findByText('Simulated review of the snippet.')).toBeInTheDocument();
-    const [endpoint, init] = fetchMock.mock.calls[0];
-    expect(endpoint).toBe('/api/analyze');
+    const [endpoint, init] = apiMock.mock.calls[0];
+    expect(endpoint).toBe(ANALYZE_ENDPOINT);
     expect(JSON.parse(String(init?.body))).toEqual({ code: 'eval(input)', language: 'javascript' });
+    await waitFor(() => expect(callsTo(CREDITS_ENDPOINT)).toHaveLength(2));
+  });
+
+  it('sends the visitor key with a snippet analysis once applied', async () => {
+    const user = userEvent.setup();
+    apiMock.mockResolvedValueOnce(
+      jsonResponse(
+        {
+          summary: 'Review of the snippet.',
+          overallScore: 8,
+          improvedCode: null,
+          findings: [],
+          simulated: false,
+          provider: 'anthropic',
+          model: 'claude-test',
+        },
+        200,
+      ),
+    );
+    render(<Home />);
+
+    await user.click(screen.getByRole('button', { name: 'Paste code' }));
+    await applyKey(user);
+    await user.type(await screen.findByPlaceholderText(/Paste your JavaScript code here/), 'eval(input)');
+    await user.click(screen.getByRole('button', { name: /Analyze Code/ }));
+
+    expect(await screen.findByText('Review of the snippet.')).toBeInTheDocument();
+    expect(sentBody(apiMock.mock.calls[0])).toEqual({
+      code: 'eval(input)',
+      language: 'javascript',
+      byok: { provider: 'anthropic', apiKey: BYOK_KEY },
+    });
+    expect(document.body.innerHTML).not.toContain(BYOK_KEY);
+  });
+
+  it('shows the credits reply of a snippet analysis', async () => {
+    const user = userEvent.setup();
+    apiMock.mockResolvedValueOnce(jsonResponse(CREDITS_REPLY, 429));
+    render(<Home />);
+
+    await user.click(screen.getByRole('button', { name: 'Paste code' }));
+    await user.type(await screen.findByPlaceholderText(/Paste your JavaScript code here/), 'eval(input)');
+    await user.click(screen.getByRole('button', { name: /Analyze Code/ }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(CREDITS_REPLY.error);
+    expect(within(creditsNotice()).getByText('No free live runs left today.')).toBeInTheDocument();
   });
 
   it('streams a URL review into the live timeline and ends with the Simulated summary', async () => {
@@ -152,15 +515,15 @@ describe('Home page', () => {
     const events = stamp([...STEPS, DONE]);
     const frames = events.map(encodeSseEvent);
     frames.splice(2, 0, SSE_HEARTBEAT_FRAME);
-    fetchMock.mockResolvedValueOnce(sseResponse(frames));
+    apiMock.mockResolvedValueOnce(sseResponse(frames));
     render(<Home />);
 
     await submitUrl(user, PR_URL);
 
     expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [endpoint, init] = fetchMock.mock.calls[0];
-    expect(endpoint).toBe('/api/review');
+    expect(apiMock).toHaveBeenCalledTimes(1);
+    const [endpoint, init] = apiMock.mock.calls[0];
+    expect(endpoint).toBe(REVIEW_ENDPOINT);
     expect(init?.method).toBe('POST');
     expect(JSON.parse(String(init?.body))).toEqual({ url: PR_URL });
 
@@ -176,10 +539,10 @@ describe('Home page', () => {
     expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
   });
 
-  it('shows the message of a JSON error reply such as 429', async () => {
+  it('shows the message of a JSON error reply such as a generic 429', async () => {
     const user = userEvent.setup();
     const message = 'Daily limit reached (10 reviews per day). Please try again tomorrow.';
-    fetchMock.mockResolvedValueOnce(jsonResponse({ error: message, limit: 10, remaining: 0 }, 429));
+    apiMock.mockResolvedValueOnce(jsonResponse({ error: message, limit: 10, remaining: 0 }, 429));
     render(<Home />);
 
     await submitUrl(user, PR_URL);
@@ -197,7 +560,7 @@ describe('Home page', () => {
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('Enter a GitHub pull request or repository URL');
     expect(urlInput()).toHaveAttribute('aria-invalid', 'true');
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(apiMock).not.toHaveBeenCalled();
 
     // The message clears as soon as the input becomes valid.
     await user.clear(urlInput());
@@ -208,13 +571,14 @@ describe('Home page', () => {
 
   it('starts a review from an example chip', async () => {
     const user = userEvent.setup();
-    fetchMock.mockResolvedValueOnce(sseResponse(stamp([...STEPS, DONE]).map(encodeSseEvent)));
+    apiMock.mockResolvedValueOnce(sseResponse(stamp([...STEPS, DONE]).map(encodeSseEvent)));
     render(<Home />);
 
+    await openGithubMode(user);
     await user.click(screen.getByRole('button', { name: /Example repo/ }));
 
     expect(urlInput()).toHaveValue('https://github.com/lawry98/codereview-ai');
-    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+    expect(JSON.parse(String(apiMock.mock.calls[0][1]?.body))).toEqual({
       url: 'https://github.com/lawry98/codereview-ai',
     });
     expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
@@ -224,7 +588,7 @@ describe('Home page', () => {
     const user = userEvent.setup();
     const encoder = new TextEncoder();
     let signal: AbortSignal | undefined;
-    fetchMock.mockImplementationOnce(async (_input, init) => {
+    apiMock.mockImplementationOnce(async (_input, init) => {
       signal = init?.signal ?? undefined;
       const [first] = stamp(STEPS);
       // Sends one event, then stays open until the reader cancels it.
@@ -255,7 +619,7 @@ describe('Home page', () => {
   it('aborts the request when the page unmounts', async () => {
     const user = userEvent.setup();
     let signal: AbortSignal | undefined;
-    fetchMock.mockImplementationOnce((_input, init) => {
+    apiMock.mockImplementationOnce((_input, init) => {
       signal = init?.signal ?? undefined;
       return new Promise<Response>(() => undefined);
     });
@@ -270,7 +634,7 @@ describe('Home page', () => {
 
   it('shows one "Run interrupted" alert when the stream ends without a terminal event', async () => {
     const user = userEvent.setup();
-    fetchMock.mockResolvedValueOnce(sseResponse(stamp(STEPS).map(encodeSseEvent)));
+    apiMock.mockResolvedValueOnce(sseResponse(stamp(STEPS).map(encodeSseEvent)));
     render(<Home />);
 
     await submitUrl(user, PR_URL);
@@ -283,7 +647,7 @@ describe('Home page', () => {
 
   it('shows a malformed stream as an error', async () => {
     const user = userEvent.setup();
-    fetchMock.mockResolvedValueOnce(sseResponse(['event: done\ndata: {"type":"done"}\n\n']));
+    apiMock.mockResolvedValueOnce(sseResponse(['event: done\ndata: {"type":"done"}\n\n']));
     render(<Home />);
 
     await submitUrl(user, PR_URL);
@@ -293,7 +657,7 @@ describe('Home page', () => {
 
   it('shows a network failure as an error', async () => {
     const user = userEvent.setup();
-    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    apiMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     render(<Home />);
 
     await submitUrl(user, PR_URL);
@@ -307,7 +671,7 @@ describe('Home page', () => {
       STEPS[0],
       { type: 'error', code: 'source_not_found', message: 'Repository or pull request not found.', retryable: false },
     ]);
-    fetchMock.mockResolvedValueOnce(sseResponse(events.map(encodeSseEvent)));
+    apiMock.mockResolvedValueOnce(sseResponse(events.map(encodeSseEvent)));
     render(<Home />);
 
     await submitUrl(user, PR_URL);
@@ -319,7 +683,7 @@ describe('Home page', () => {
 
   it('keeps a URL run when switching modes and back', async () => {
     const user = userEvent.setup();
-    fetchMock.mockResolvedValueOnce(sseResponse(stamp([...STEPS, DONE]).map(encodeSseEvent)));
+    apiMock.mockResolvedValueOnce(sseResponse(stamp([...STEPS, DONE]).map(encodeSseEvent)));
     render(<Home />);
 
     await submitUrl(user, PR_URL);
