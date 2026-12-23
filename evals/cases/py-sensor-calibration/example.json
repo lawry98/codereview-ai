@@ -1,0 +1,13 @@
+{
+  "slug": "py-sensor-calibration",
+  "title": "Calibrated data-logger exports (Python CLI)",
+  "summary": "A small lab CLI adds a convert command that applies each channel's linear calibration to a raw data-logger CSV export and writes the calibrated CSV to stdout.",
+  "languages": [
+    "python"
+  ],
+  "pr": {
+    "title": "Add labconv convert for logger exports",
+    "description": "We still calibrate data-logger exports with the spreadsheet template, which is slow and keeps getting edited by accident.\n\n`labconv convert <export.csv>` writes a calibrated copy of an export to stdout, using the calibration file (`--calibration`, default `calibration.json`):\n\n- every channel in the calibration file is converted with `raw * gain + offset` and formatted to its `decimals`; other columns (time, notes) are copied unchanged, and so are empty readings (logger gaps)\n- the header stays the same, so the plotting scripts work on the output as they are\n- it exits with status 1 if a calibrated channel has no column in the export, and names the row and channel when a reading is not a number\n\n```\nlabconv --calibration loggers/rig-2.json convert rig-2-2026-03-01.csv > rig-2-2026-03-01.calibrated.csv\n```"
+  },
+  "deleted": []
+}

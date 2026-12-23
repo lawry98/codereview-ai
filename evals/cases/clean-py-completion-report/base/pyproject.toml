@@ -1,0 +1,11 @@
+[project]
+name = "lms-reports"
+version = "1.6.0"
+description = "Course statistics for the learning platform's dashboards"
+requires-python = ">=3.11"
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

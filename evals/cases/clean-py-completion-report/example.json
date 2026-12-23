@@ -1,0 +1,13 @@
+{
+  "slug": "clean-py-completion-report",
+  "title": "Recent course completions (Python)",
+  "summary": "Decoy: completions are sorted by name, then again by date with reverse=True. It looks like the second sort undoes the first, but Python's sort is stable, so names stay ordered within a day.",
+  "languages": [
+    "python"
+  ],
+  "pr": {
+    "title": "Add recent_completions for the course dashboard",
+    "description": "The course dashboard is getting a \"Recent completions\" card. `recent_completions(completions, course_id, limit=20)` returns what it shows: the course's latest completions, most recent day first.\n\nCompletions only carry a date, so same-day ties are common; learners who finished on the same day are listed by name (case-insensitive) so the card does not reshuffle between refreshes.\n\nTests cover the ordering, the limit and a course without completions."
+  },
+  "deleted": []
+}

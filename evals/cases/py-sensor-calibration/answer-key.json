@@ -1,0 +1,15 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "labconv/calibration.py",
+      "startLine": 38,
+      "endLine": 39,
+      "category": "bug",
+      "severity": "warning",
+      "title": "Every channel is converted with the last channel's calibration",
+      "explanation": "The lambdas refer to the loop variable cal, which Python looks up when a converter is called, after the loop has finished, so all converters share the final Calibration in the file. With ch1 (gain 0.01, offset -40) and ch2 (gain 0.5), a ch1 reading of 6500 is written as 3250.0 instead of 25.00, silently corrupting every channel but one; a single-channel file hides the problem. Bind the value per iteration: lambda raw, cal=cal: ..., functools.partial, or a helper that takes a Calibration and returns its converter.",
+      "evidence": "lambda raw: f\"{float(raw) * cal.gain + cal.offset:.{cal.decimals}f}\""
+    }
+  ]
+}

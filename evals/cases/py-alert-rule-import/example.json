@@ -1,0 +1,13 @@
+{
+  "slug": "py-alert-rule-import",
+  "title": "Alert rules imported from YAML (Python, Flask)",
+  "summary": "A Flask alerting service adds an endpoint that imports a team's alert rules from an uploaded YAML file, validated like the JSON endpoint and saved in one transaction.",
+  "languages": [
+    "python"
+  ],
+  "pr": {
+    "title": "Import alert rules from a YAML file",
+    "description": "Most teams keep their alert rules in YAML next to their service code and have been re-entering them one at a time through the form.\n\nThis adds `POST /rules/import`. Upload the file as the multipart field `file`, with a top-level `rules` list using the same fields as `POST /rules`:\n\n```yaml\nrules:\n  - name: High error rate\n    metric: http.errors.rate\n    comparator: \">\"\n    threshold: 0.05\n    for_minutes: 10\n    severity: critical\n```\n\nEvery rule goes through `parse_rule`, so validation and defaults are the same as for the JSON endpoint. The import is all-or-nothing: if a rule is invalid (400) or a name is already taken in the team (409), nothing is saved. Uploads are capped by the existing 1 MB request limit.\n\nAdds PyYAML to requirements.txt."
+  },
+  "deleted": []
+}

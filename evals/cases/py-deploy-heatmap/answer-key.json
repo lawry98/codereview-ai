@@ -1,0 +1,26 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "deploystats/heatmap.py",
+      "startLine": 10,
+      "endLine": 10,
+      "category": "bug",
+      "severity": "warning",
+      "title": "The seven weekday rows share one list",
+      "explanation": "Multiplying the outer list repeats a reference to a single inner list, so grid[local.weekday()][local.hour] += 1 increments that hour on every row: all seven weekdays show the totals of the whole week and the table can never show which days deployments happen on. Build independent rows with [[0] * 24 for _ in range(7)].",
+      "evidence": "[[0] * 24] * 7"
+    },
+    {
+      "id": "b2",
+      "file": "deploystats/api.py",
+      "startLine": 24,
+      "endLine": 24,
+      "category": "best_practice",
+      "severity": "warning",
+      "title": "Deployment page requests have no timeout",
+      "explanation": "Unlike services(), the new request omits timeout=self.timeout, and requests has no default timeout. If the tracker accepts the connection but stops answering (overload, a stuck proxy), the heatmap command waits forever instead of failing with the error main already prints, hanging any script or scheduled job that runs it. Pass timeout=self.timeout like the other call.",
+      "evidence": "self.session.get(f\"{self.base_url}/api/v1/deployments\", params=params)"
+    }
+  ]
+}

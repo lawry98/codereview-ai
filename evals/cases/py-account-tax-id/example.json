@@ -1,0 +1,13 @@
+{
+  "slug": "py-account-tax-id",
+  "title": "Tax ID on customer accounts (Python, FastAPI)",
+  "summary": "A FastAPI billing service lets signed-in business customers save a tax ID, normalised and checked against a tax ID service before it is stored.",
+  "languages": [
+    "python"
+  ],
+  "pr": {
+    "title": "Let customers add their tax ID to their account",
+    "description": "Business customers keep emailing support to get their VAT number onto their invoices. This lets them set it themselves.\n\n`PUT /account/tax-id` with `{\"tax_id\": \"DE 123 456 789\"}` updates the signed-in customer's account:\n\n- the ID is normalised (spaces, dots and dashes removed, upper-cased) and must start with a two-letter country prefix, otherwise 422\n- before saving it is checked with the tax ID service finance already uses (`TAX_ID_SERVICE_URL`, answers `{\"valid\": true|false}`); unregistered IDs get 422\n- if the service errors or does not answer within 5 seconds the endpoint returns 503 and the stored value is left alone\n\n`GET /account` already returns `tax_id`; invoices will pick it up in a follow-up. Adds `requests` to requirements.txt."
+  },
+  "deleted": []
+}
