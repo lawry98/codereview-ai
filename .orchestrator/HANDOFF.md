@@ -2,9 +2,9 @@
 - Current phase: 1 (Make it an agent). 14 tasks P1-T01..T14.
 - Phase 1 starting sha: c7ac14e
 - Last pushed sha: c7ac14e (Phase 0 complete)
-- Done: P1-T01..T10, T12 (last commit 1dc77e2)
-- In flight: T11 solo (SSE route)
-- Next: T11 → {T13, T14} parallel → PHASE GATE
+- Done: P1-T01..T12 (last commit 14e1cc1)
+- In flight: {T13, T14} parallel → batch verifier
+- Next: PHASE GATE P1
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
 - Open risks: no AI key; no VERCEL_TOKEN (P0-F01); docker daemon down; GitHub proxy reaches only lawry98/codereview-ai
@@ -19,3 +19,4 @@
 - P1-T08 (from T07): emit finding event before tool_result; stop after the turn when result.finish set; collector.add is async. P1-T09: unescape fence attrs; import FINDING_SEVERITY_PENALTY/scoreFromFindings from agent/findings instead of mock.ts copy; output formats in handoffs/P1-T07.md
 - P1-T10 (from T08): pass label: formatTargetLabel(target) to runAgentReview; runAgentLoop never emits done/error (runAgentReview owns terminal); wall time counted per loop
 - stopReason enum value for normal end is 'finished'
+- P2 notes: rate limit shared /api/analyze+/api/review (demo credits may want own scope); sseResponse reusable for replay

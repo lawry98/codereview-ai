@@ -28,7 +28,7 @@ P1-T07 | done | 1 | 957f15f | agent findings + tools
 P1-T08 | done | 1 | 3df9bab | runAgentLoop/runAgentReview
 P1-T09 | done | 1 | 83f3e3e | mock default agent + integration test
 P1-T10 | done | 1 | 1dc77e2 | resolve + reviewTarget + barrel; repo fixture +3 files
-P1-T11 | in-progress | 0 | - |
+P1-T11 | done | 1 | 14e1cc1 | SSE helper + POST /api/review; live smoke ok
 P1-T12 | done | 1 | c80ec7a | RunTimeline component
-P1-T13 | todo | 0 | - |
-P1-T14 | todo | 0 | - |
+P1-T13 | in-progress | 0 | - |
+P1-T14 | in-progress | 0 | - |
