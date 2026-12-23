@@ -1,23 +1,13 @@
 # HANDOFF (orchestrator resume note)
-- Current phase: 1 (Make it an agent). 14 tasks P1-T01..T14.
-- Phase 1 starting sha: c7ac14e
-- Last pushed sha: c7ac14e (Phase 0 complete)
-- Done: P1-T01..T14 (last commit dd1e7a5)
-- In flight: P1-FIX-01 solo → gate round 2
-- Next: Phase 2 planner
+- Current phase: 2 (Recruiter-proof demo). Planning.
+- Phase 2 starting sha: daa6579
+- Last pushed sha: daa6579 (Phases 0-1 complete, gates green)
+- Done: Phase 0, Phase 1 (P1-T01..T14, P1-FIX-01, 2 gate rounds)
+- Next: Phase 2 PLANNER (template A) → tasks
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
-- Open risks: no AI key; no VERCEL_TOKEN (P0-F01); docker daemon down; GitHub proxy reaches only lawry98/codereview-ai
-- Notes: client components import from @/core/review/schema or @/core/source/types (barrel pulls SDKs); SSE route maxDuration set deliberately (300)
-- P1-T07: search_code maps InputError+SourceError → ok:false; '.'/'' invalid_path, null = root; read_file line numbering split('\n') strip '\r'; reuse availableAgentTools(hasDiff)
-- P1-T04: wrap Octokit calls as throw toSourceError(e, { authenticated, signal })
-- P1-T10: barrel adds SourceError, RUN_STOP_REASONS, isTerminalEvent, untrusted helpers, agent prompt builders
-- Subagents starting servers: free port, stop only own PID
+- Open risks: no AI key → recordings must be mock "simulated"; no VERCEL_TOKEN (P0-F01); docker daemon down (P4); GitHub proxy reaches only lawry98/codereview-ai; Node fetch needs NODE_USE_ENV_PROXY=1 for live GitHub here
+- Core entry points: reviewTarget(input,{provider,config,emit,signal,fetch}) in src/core/agent/review-target.ts; runAgentReview/runAgentLoop in run-agent.ts; reviewCode for snippets; createProvider({apiKey}) supports BYOK override; sseResponse/readRunEventStream in src/lib/sse.ts; RunTimeline component; useReviewRun hook
+- Notes for P2: rate limit shared /api/analyze+/api/review (demo credits may want own scope); a caller wrapping a source without budget before runAgentReview disables maxFileReads (first wrapper wins); client code imports SDK-free modules only; vitest.setup blocks unstubbed fetch; stopReason normal = 'finished'
+- Servers: free port; kill next-server child by PID too
 - GATE: npm run lint && npm run typecheck && npm test && npm run build
-- P1-T13 (from T12): RunTimeline renders nothing with 0 events → page shows hook error itself; status=error w/o terminal event → component shows 'Run interrupted', page must not double-alert. Category labels duplicated from AnalysisResults.tsx (dedupe in T13 or gate)
-- Env gotcha (T04): Node fetch ignores HTTPS_PROXY here; GITHUB_TOKEN is a proxy placeholder → live GitHub from node needs NODE_USE_ENV_PROXY=1. Fixtures in src/core/github/__fixtures__ (real recordings). authenticated auto-detected.
-- P1-T08 (from T07): emit finding event before tool_result; stop after the turn when result.finish set; collector.add is async. P1-T09: unescape fence attrs; import FINDING_SEVERITY_PENALTY/scoreFromFindings from agent/findings instead of mock.ts copy; output formats in handoffs/P1-T07.md
-- P1-T10 (from T08): pass label: formatTargetLabel(target) to runAgentReview; runAgentLoop never emits done/error (runAgentReview owns terminal); wall time counted per loop
-- stopReason enum value for normal end is 'finished'
-- P2 notes: rate limit shared /api/analyze+/api/review (demo credits may want own scope); sseResponse reusable for replay
-- next start leaves next-server child; kill child PID too. Orphan next-server PIDs 9011/10791 seen (from earlier subagents)

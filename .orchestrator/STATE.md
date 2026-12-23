@@ -1,7 +1,7 @@
 live_provider: no
 live_spend_usd: 0
 deployed_url: none
-current_phase: 1
+current_phase: 2
 env: GITHUB_TOKEN yes; VERCEL_TOKEN no; UPSTASH no; docker CLI yes, daemon not running; ffmpeg 6.1.1 yes
 
 # Tasks
@@ -33,4 +33,5 @@ P1-T12 | done | 1 | c80ec7a | RunTimeline component
 P1-T13 | done | 1 | f4b9cd1 | hook + form + page; labels in src/lib/categories.ts
 P1-T14 | done | 1 | 703e9ce | docs + P1-F01/F02
 P1-gate | partial | 1 | c00fb78 | round 1: added P1-FIX-01; net guard in vitest.setup
-P1-FIX-01 | in-progress | 0 | - | per-run maxFileReads budget
+P1-FIX-01 | done | 1 | daa6579 | per-run maxFileReads budget
+P1-gate2 | done | 1 | daa6579 | green, pushed

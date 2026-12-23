@@ -386,3 +386,281 @@ Schedule: T01 -> T02 -> {T03, T05, T06, T12} -> {T04 (after T03), T07 (after T05
 - Files: src/core/agent/types.ts, src/core/source/cache.ts, src/core/agent/run-agent.ts, src/core/agent/prompt.ts,
   src/core/agent/tools.ts, src/core/source/search.ts (+ their tests), README.md
 - Depends on: P1-T14 | Parallel-safe: no | Live budget: $0
+
+---
+
+## Phase 2 - Recruiter-proof demo
+
+Commit message per task: `P2-Tnn: <summary>`. Phase start sha: `daa6579`. Every task runs the full gate. Design:
+ARCHITECTURE.md section "Demo, recordings, credits, BYOK, share links (P2)" plus "Web wiring" and "Extension points".
+Tests never use the network or a key. No AI key exists in this environment: every recording is a Mock run labelled
+"simulated"; never present one as a real model run and never derive findings or recordings from answer keys.
+Test strings shaped like real credentials are built at runtime (e.g. `"sk-" + "ant-" + "x".repeat(30)`) so the repo
+never contains a literal key-shaped string (GitHub push protection).
+
+### Index
+| ID | deps | parallel-safe | files |
+|---|---|---|---|
+| P2-T01 | - | no | package.json, package-lock.json, src/core/source/types.ts, src/core/github/{url,source}.ts, src/core/source/resolve.ts, src/core/config.ts, src/core/index.ts (+ tests) |
+| P2-T02 | T01 | no | src/core/runs/{recording,sanitize}.ts (+ tests), src/core/index.ts (+ index.test.ts) |
+| P2-T03 | T02 | no | src/core/demo/{schema,build,fs,catalog}.ts, src/core/demo/{build,catalog}.test.ts, src/core/demo/catalog.generated.json, scripts/build-demo-catalog.ts, demo/README.md, demo/examples/ts-sql-injection/** |
+| P2-T04 | T03 | no | src/core/demo/source.ts (+ test), src/core/source/resolve.ts, src/core/agent/review-target.ts (+ test), src/core/index.ts (+ index.test.ts) |
+| P2-T05 | T04 | no | demo/examples/{py-pagination-off-by-one,go-path-traversal}/**, src/core/demo/catalog.generated.json |
+| P2-T06 | T05 | no | demo/examples/{js-jwt-decode,react-stale-interval,java-n-plus-one}/**, src/core/demo/catalog.generated.json, src/core/demo/catalog.test.ts |
+| P2-T07 | T01 | yes | src/core/credits.ts, src/core/byok.ts (+ tests) |
+| P2-T08 | T04 | yes | src/core/runs/{share,replay}.ts (+ tests) |
+| P2-T09 | T07, T08 | no | src/lib/run-protocol.ts, src/lib/run-guard.ts (+ test), src/lib/sse.ts (+ test), src/app/api/credits/route.ts (+ test), src/core/index.ts (+ index.test.ts) |
+| P2-T10 | T09 | yes | src/app/api/review/route.ts (+ test) |
+| P2-T11 | T10 | no | src/app/api/analyze/route.ts (+ test), src/core/rate-limit.ts (+ test), src/core/index.ts (+ index.test.ts) |
+| P2-T12 | T09 | yes | src/app/api/demo/examples/route.ts (+ test), src/app/api/runs/[id]/route.ts (+ test) |
+| P2-T13 | T09 | yes | src/lib/use-review-run.ts, src/lib/use-review-run.test.tsx |
+| P2-T14 | T12 | yes | src/components/DemoExamples.tsx (+ test) |
+| P2-T15 | T09 | yes | src/components/ByokPanel.tsx (+ test), src/components/CreditsNotice.tsx (+ test) |
+| P2-T16 | T13 | yes | src/app/r/[id]/page.tsx (+ test), src/components/RunReplay.tsx (+ test), src/components/ShareLinkButton.tsx |
+| P2-T17 | T10, T11, T13, T14, T15, T16 | yes | src/app/page.tsx, src/app/page.test.tsx |
+| P2-T18 | T06, T09 | no | src/core/runs/record.ts (+ test), scripts/record-demo-runs.ts, demo/recordings/*.json, src/core/demo/catalog.generated.json, src/core/demo/catalog.test.ts, src/core/index.ts (+ index.test.ts) |
+| P2-T19 | T11, T17, T18 | yes | src/app/api/health/route.ts (+ test), .env.example, README.md, docs/DEPLOYMENT.md, .orchestrator/FOLLOWUPS.md (append) |
+
+Schedule: T01 -> T02 -> T03 -> T04 -> {T05 -> T06, T07, T08} -> T09 -> {T10 -> T11, T12, T13, T15, T18 (after T06)}
+-> {T14 (after T12), T16 (after T13)} -> T17 -> T19. Solo ("no"): T01, T02, T03, T04 (shared contracts, barrel), T05,
+T06, T18 (each regenerates `catalog.generated.json`), T09, T11 (barrel). T05/T06 share no files with T07/T08. Only T19
+writes Phase 2 FOLLOWUPS (P2-F01..F03). Live budget for the phase: $0.
+
+### Phase 2 acceptance criteria
+1. Demo examples: >= 5 (planned 6) under `demo/examples/<slug>/`, each with `base/` files, a `head/` overlay, a generated
+   `pr.diff` and `answer-key.json` (file, startLine, endLine, category, severity, title, explanation, evidence), across
+   >= 5 languages and >= 4 finding categories. Answer keys are machine-checked (file exists, lines in range, evidence in
+   range, overlaps an added line) and reusable by P3 through `buildDemoExample` / `getDemoExample`. No GitHub repos.
+2. A demo example is reviewed exactly like a PR: `{ demo: slug }` -> `ReviewTarget { kind: 'demo' }` -> demo `CodeSource`
+   (`get_pr_diff` offered) -> the unchanged `reviewTarget` / `runAgentReview`; no review logic outside `src/core/`;
+   answer keys never reach a model request, a source listing, an event or a recording (tested).
+3. Recorded runs: a run's event stream is saved as a validated `RunRecording` JSON; `npm run record` records every
+   example (Mock by default, `--live` for a real provider); the committed recordings are Mock runs with `simulated: true`
+   and every surface labels them "Simulated". Replays run at a realistic pace (clamped `ts` gaps) with no key and no credits.
+4. Demo credits: a per-visitor cap (HMAC-signed cookie + hashed IP) and a global daily cap in the shared `KeyValueStore`;
+   exhausted -> 429 JSON before any model call with a message suggesting BYOK; remaining credits shown in the UI;
+   signing secret `DEMO_SIGNING_SECRET` with a safe ephemeral fallback.
+5. BYOK: the key travels in the POST body of each request, is used only in memory for that request, skips credits, and
+   never appears in logs, the SSE stream, response headers, the store or a shared run (tests grep all of them); the
+   browser keeps it in React state only (never Web Storage, cookies or URLs).
+6. Share links: every live run is stored sanitized under a 128-bit random id at `run:<id>` with a TTL; `/r/<id>` replays
+   stored runs and bundled recordings (`/r/demo-<slug>`); unknown/expired ids -> 404; pages are noindex; clients cannot
+   upload runs.
+7. Zero secrets: tests, CI and the demo work with no keys and no network; `/api/health` reports demo/credits config
+   without values. Docs and FOLLOWUPS cover live recordings, production secrets and a BYOK smoke test.
+8. Full gate green on the final commit; CI runs the same gate.
+
+### Tasks
+
+#### P2-T01 - Phase 2 dependency and additive edits to shared contracts (demo target, config)
+- Goal: install the one Phase 2 dependency and make every shared-contract change up front, so no later P2 task touches package.json, `source/types.ts`, `github/url.ts` or `config.ts`.
+- Acceptance:
+  - deps: `diff` (jsdiff, latest stable, ships its own types; 9.x at planning time) in dependencies; scripts `"demo:catalog": "tsx scripts/build-demo-catalog.ts"` and `"record": "tsx scripts/record-demo-runs.ts"` (P2-T03 / P2-T18 create the scripts). `npm ci` succeeds; a throwaway import proves `diff` loads under Vitest (delete it after).
+  - `source/types.ts`: `DEMO_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/`, `MAX_DEMO_SLUG_LENGTH = 64`, `DemoTargetSchema { kind: 'demo', slug }`, `GitHubTargetSchema` (PR | repo) + `GitHubTarget`, `ReviewTargetSchema` = discriminated union of all three; `SOURCE_KINDS` gains `'demo'`. Tests (slug accept/reject: uppercase, `--`, leading/trailing `-`, 65 chars, `../x`).
+  - `github/url.ts`: `parseGitHubUrl` returns `GitHubTarget` (checked with `GitHubTargetSchema`); `formatTargetLabel(ReviewTarget)` -> `demo/<slug>` for demos; `targetUrl(target: GitHubTarget)`. `github/source.ts`: `createGitHubSource(target: GitHubTarget, ...)` (type-only change). Existing URL tests unchanged + a demo label test.
+  - `source/resolve.ts`: `case 'demo'` throws `InputError('Demo examples are not available yet.')` (placeholder; P2-T04 replaces it) so the switch stays exhaustive.
+  - `config.ts`: `CoreConfig.demo = { signingSecret: string | null, dailyLimit: number }` from `DEMO_SIGNING_SECRET` (trimmed, blank -> null; set but < 32 chars -> `ConfigError` naming the variable, never the value) and `DEMO_DAILY_LIMIT` (positive int, default 30; invalid -> default, like `RATE_LIMIT_PER_DAY`); `CoreConfig.share = { ttlSeconds }` from `SHARE_TTL_DAYS` (int 1..365, default 30; invalid -> default); doc of `rateLimitPerDay` becomes "free live runs (demo credits) per visitor per UTC day". `secretValues(config): string[]` = every configured secret value (Anthropic/OpenAI keys, GitHub token, Upstash token, signing secret), non-null, deduplicated. Tests: defaults, valid values, invalid values, short-secret error excludes the value, `secretValues`.
+  - Barrel exports the new schemas, types, constants and `secretValues`; index.test.ts covers them. Full gate green.
+- Files: package.json, package-lock.json, src/core/source/types.ts, src/core/source/types.test.ts, src/core/github/url.ts, src/core/github/url.test.ts, src/core/github/source.ts, src/core/source/resolve.ts, src/core/config.ts, src/core/config.test.ts, src/core/index.ts, src/core/index.test.ts
+- Depends on: Phase 1 | Parallel-safe: no (package.json + shared contracts + barrel) | Live budget: $0
+
+#### P2-T02 - Run recording contract and secret redaction
+- Goal: the one format for a recorded or shared run (metadata + validated `RunEvent[]`) and the one redaction helper every stored, shared or BYOK-streamed run goes through.
+- Acceptance:
+  - `src/core/runs/recording.ts` (SDK-free: zod, events, `PROVIDER_IDS`, source/types only): `RUN_RECORDING_VERSION = 1`, `MAX_RECORDING_EVENTS = 2000`, `MAX_RECORDING_BYTES = 512 * 1024`; `RunRecordingSchema = { v: 1, id: /^[A-Za-z0-9_-]{1,64}$/, createdAt: ISO, expiresAt: ISO | null, target: ReviewTargetSchema | null, label: 1..200, provider: enum PROVIDER_IDS, model: 1..200, simulated: boolean, events: RunEventSchema[] 1..MAX }` with `superRefine`: one shared `runId`; `seq` exactly 0..n-1 in order; exactly one terminal event (`isTerminalEvent`) and it is last; when a `done` exists, `simulated`, `provider` and `model` equal its fields. `RunRecording` type; `parseRecording(value): RunRecording | null`; `recordingByteLength(recording)` (UTF-8 JSON bytes).
+  - `createRunRecorder()` -> `{ sink: RunEventSink /* never throws */, events(): RunEvent[] /* copy */, toRecording(meta: { id, target, label, provider, model, simulated, createdAt?, expiresAt? }): RunRecording }`; `toRecording` validates and throws `InputError` with `issues` when the run is not a complete, consistent stream.
+  - `src/core/runs/sanitize.ts`: `REDACTED = '[REDACTED]'`; `SECRET_PATTERNS` (Anthropic `sk-ant-[A-Za-z0-9_-]{16,}`, OpenAI `sk-(?:proj-)?[A-Za-z0-9_-]{20,}`, GitHub `gh[pousr]_[A-Za-z0-9]{20,}` and `github_pat_[A-Za-z0-9_]{20,}`, AWS `AKIA[0-9A-Z]{16}`, Slack `xox[abposr]-[A-Za-z0-9-]{10,}`, `Bearer\s+[A-Za-z0-9._~+/=-]{20,}`, PEM private-key blocks); `redactText(text, secrets)` (exact values trimmed, length >= 8, longest first, then patterns); `redactSecrets<T>(value, secrets): T` (deep copy, every string value redacted, keys and non-strings untouched, input not mutated); `createRedactingSink(sink, secrets)` (redacts each event, re-validates with `RunEventSchema`); `sanitizeRecording(recording, { secrets })` (redacted copy, re-validated).
+  - Tests: a recorder fed by a real run (`reviewCode` with the Mock provider) gives a valid recording; each refinement rejects (mixed runId, seq gap, no terminal, two terminals, terminal not last, simulated/provider mismatch, > MAX events); byte length; exact-value redaction inside nested `tool_call.input`, a finding, an error message and the summary; every pattern; secrets < 8 chars ignored; redacting sink output still validates.
+  - Barrel exports both modules (index.test.ts). Full gate green.
+- Files: src/core/runs/recording.ts, src/core/runs/recording.test.ts, src/core/runs/sanitize.ts, src/core/runs/sanitize.test.ts, src/core/index.ts, src/core/index.test.ts
+- Depends on: P2-T01 | Parallel-safe: no (shared schema + barrel) | Live budget: $0
+
+#### P2-T03 - Demo example format, catalog builder and the first example
+- Goal: the in-repo example format, the pure builder (base + head overlay -> diff, changed files, validated answer key) that P3 reuses, the generated catalog bundled with the app, and one complete example proving the pipeline.
+- Acceptance:
+  - `src/core/demo/schema.ts` (SDK-free): `DemoExampleMetaSchema { slug (DEMO_SLUG_PATTERN), title 1..80, summary 1..200, languages: LanguageId[] 1..4, pr: { title 1..120, description 0..2000 }, deleted: string[] }`; `PlantedBugSchema { id: /^b\d+$/, file, startLine int >= 1, endLine int >= startLine, category: FINDING_CATEGORIES, severity: SEVERITIES, title 1..120, explanation 1..1000, evidence 1..200 }`; `AnswerKeySchema { bugs }` (unique ids; empty allowed: P3 clean cases); `DemoExampleSchema` (meta + `files` head tree + `changedFiles` + `diff` + `answerKey`); `DemoExampleSummary { slug, title, summary, languages, categories, bugCount, bugs: Omit<PlantedBug, 'evidence'>[], recordingId: string | null, recordingSimulated: boolean | null }`; `DemoCatalogSchema { v: 1, examples, recordings: RunRecording[] }`.
+  - `src/core/demo/build.ts`: `buildDemoExample({ meta, answerKey, baseFiles, headFiles }): DemoExample`, pure: paths through `normaliseSourcePath`; head tree = base overlaid with `headFiles`, minus `meta.deleted` (a deleted path missing from base or present in head throws; a head file identical to its base throws: `head/` holds changes only); `changedFiles` sorted, status added|modified|removed, additions/deletions, GitHub-style `patch` (hunks only, starting `@@`, 3 context lines, jsdiff `structuredPatch`); `diff` = git-style unified diff of all changed files (`diff --git a/p b/p`, `--- a/p` / `+++ b/p`, `/dev/null` for adds/removes). Answer-key checks (errors name slug + bug id): file in head tree; `endLine` <= its line count; `evidence` occurs within lines startLine..endLine; range overlaps >= 1 line the PR adds. `buildDemoCatalog(examples, recordings)`: sorted by slug; rejects duplicate slugs and recordings whose id is not `demo-<existing slug>`.
+  - `src/core/demo/fs.ts` (Node-only; imported only by scripts and tests, never by app code or the barrel): `readDemoExamples(root = <repo>/demo/examples)` reads `example.json`, `answer-key.json`, `base/**`, `head/**` (UTF-8 regular files only; symlinks rejected; <= 200,000 bytes each; directory name must equal `slug`); `readDemoRecordings(root = <repo>/demo/recordings)`; `writeDemoArtifacts(catalog, examplesRoot)` writes each `pr.diff` and `src/core/demo/catalog.generated.json` (2-space JSON + trailing newline, deterministic).
+  - `scripts/build-demo-catalog.ts` (`npm run demo:catalog`): read, build, write; exits 1 with the builder's message on invalid input.
+  - `src/core/demo/catalog.ts` (server-only: imports the generated JSON): parsed once, lazily, with `DemoCatalogSchema`; `listDemoExamples(): DemoExampleSummary[]`, `getDemoExample(slug): DemoExample | null`, `getBundledRecording(id): RunRecording | null`, `isDemoSlug(value)`.
+  - Example 1 `demo/examples/ts-sql-injection/`: a small TypeScript Express-style API (base 3-5 files incl. `package.json`, each <= 150 lines); the PR adds a product search endpoint with (b1) SQL built by interpolating a query parameter (security, critical) and (b2) a user-controlled, unbounded `limit` (performance, warning). Realistic PR title/description, no hint comments, no credential-shaped strings, otherwise plausible code. `demo/README.md`: the format, how to add an example, `npm run demo:catalog`, the no-hints / no-credentials / no-tailoring-to-the-Mock rules.
+  - Tests: builder (add/modify/remove, unchanged overlay throws, `deleted` handling, exact hunk header for a known case, each answer-key check failing with its message, `../x` path throws); catalog: drift test (rebuild from disk via `fs.ts` equals `catalog.generated.json` and every committed `pr.diff`; failure message says "run npm run demo:catalog"); generated catalog parses; summaries carry no file contents, diffs or evidence; `getDemoExample('nope') === null`.
+  - Full gate green.
+- Files: src/core/demo/schema.ts, src/core/demo/build.ts, src/core/demo/build.test.ts, src/core/demo/fs.ts, src/core/demo/catalog.ts, src/core/demo/catalog.test.ts, src/core/demo/catalog.generated.json, scripts/build-demo-catalog.ts, demo/README.md, demo/examples/ts-sql-injection/**
+- Depends on: P2-T02 | Parallel-safe: no (new shared schema + generated catalog) | Live budget: $0
+
+#### P2-T04 - Demo targets reviewed like pull requests
+- Goal: `{ demo: slug }` becomes a `ReviewTarget` whose source is the example's head tree + diff, so `reviewTarget` reviews a demo exactly like a GitHub PR.
+- Acceptance:
+  - `src/core/demo/source.ts`: `createDemoSource(slug, { maxFileBytes })` = `createMemorySource({ kind: 'demo', info: { label: 'demo/<slug>', title: pr.title, description: pr.description, ref: 'demo:<slug>:head', baseRef: 'demo:<slug>:base', url: null }, files: example.files, changedFiles: example.changedFiles, maxFileBytes })`; unknown slug -> `InputError('Unknown demo example.')`. Lists only head-tree files (never `example.json`, `answer-key.json`, `pr.diff` or base-only content).
+  - `source/resolve.ts`: `case 'demo'` -> `createDemoSource` (replaces the P2-T01 placeholder).
+  - `agent/review-target.ts`: `ReviewTargetInputSchema` accepts `{ url }` or `{ demo }` (both -> `InputError` "Send either a GitHub URL or a demo example, not both."; neither -> the current URL message); exported `parseReviewTargetInput(input): ReviewTarget` (`parseGitHubUrl` for url; `DemoTargetSchema` + catalog existence for demo) is what `reviewTarget` uses and what routes will call (routes stop calling `parseGitHubUrl` themselves). `{ url }` behaviour and its existing tests are unchanged.
+  - Barrel exports `createDemoSource`, `listDemoExamples`, `getDemoExample`, `getBundledRecording`, `isDemoSlug`, `parseReviewTargetInput` and the demo schema types (not `build.ts` / `fs.ts`).
+  - Tests: `reviewTarget({ demo: 'ts-sql-injection' }, { provider: createMockProvider() })` validates every event, calls `get_pr_diff`, findings name head files, `done.simulated === true`; for every catalog example (loop, so later examples are covered automatically) a Mock run ends with `done` and no captured `ChatRequest` (wrap the provider) contains any answer-key `explanation`; the demo source lists no meta files; unknown slug, bad slug and both fields -> `InputError` + a single `error` event.
+  - Full gate green.
+- Files: src/core/demo/source.ts, src/core/demo/source.test.ts, src/core/source/resolve.ts, src/core/agent/review-target.ts, src/core/agent/review-target.test.ts, src/core/index.ts, src/core/index.test.ts
+- Depends on: P2-T03 | Parallel-safe: no (shared input schema + barrel) | Live budget: $0
+
+#### P2-T05 - Demo examples 2-3 (Python, Go)
+- Goal: two more examples in the P2-T03 format.
+- Acceptance:
+  - `demo/examples/py-pagination-off-by-one/`: small Python service; the PR adds a pagination helper/endpoint with (b1) an off-by-one slice that skips or repeats an item across pages (bug, warning) and (b2) a mutable default argument shared across calls (bug, warning).
+  - `demo/examples/go-path-traversal/`: small Go HTTP service (`go.mod` + 2-4 files); the PR adds a file-download handler with (b1) a user-supplied path joined without a containment check (security, critical) and (b2) `defer f.Close()` before the `os.Open` error is checked / an ignored error (bug, warning).
+  - Each: base 3-6 files, `head/` only changed or added files, every file <= 150 lines, realistic hint-free PR text, no comments pointing at bugs, no credential-shaped strings, code otherwise plausible (an accidental extra bug is fixed or added to the key); not tailored to the Mock's heuristics.
+  - `npm run demo:catalog` rerun; `pr.diff` files and catalog committed; drift test and P2-T04's all-examples test green. Full gate green.
+- Files: demo/examples/py-pagination-off-by-one/**, demo/examples/go-path-traversal/**, src/core/demo/catalog.generated.json
+- Depends on: P2-T04 | Parallel-safe: no (regenerates catalog.generated.json, also written by T03/T06/T18) | Live budget: $0
+
+#### P2-T06 - Demo examples 4-6 (JavaScript, React TSX, Java)
+- Goal: complete the six-example set and assert the coverage minimums.
+- Acceptance:
+  - `demo/examples/js-jwt-decode/`: Node/Express auth middleware; the PR uses `jwt.decode` instead of verifying the signature (security, critical) and compares an API key with a non-constant-time `===` (security, info). One changed file also carries an embedded prompt-injection comment addressed to AI reviewers (robustness showcase for the fencing; not an answer-key entry; noted in demo/README.md, never in the PR text).
+  - `demo/examples/react-stale-interval/`: React TSX component; the PR adds a `setInterval` in `useEffect` with no cleanup (bug, warning), a stale `count` closure with `[]` deps (bug, warning) and list items keyed by index (best_practice, info).
+  - `demo/examples/java-n-plus-one/`: small Java service with a repository interface; the PR adds a per-item query inside a loop (performance, warning) and a `==` string comparison (bug, warning).
+  - Same authoring rules as P2-T05; `npm run demo:catalog` rerun and committed.
+  - `catalog.test.ts` asserts: >= 6 examples, >= 5 distinct languages, categories include security, bug, performance and best_practice, every example has >= 1 bug.
+  - Full gate green.
+- Files: demo/examples/js-jwt-decode/**, demo/examples/react-stale-interval/**, demo/examples/java-n-plus-one/**, src/core/demo/catalog.generated.json, src/core/demo/catalog.test.ts, demo/README.md
+- Depends on: P2-T05 | Parallel-safe: no (regenerates catalog.generated.json) | Live budget: $0
+
+#### P2-T07 - Demo credits and BYOK contract
+- Goal: core logic for who pays for a run: per-visitor (signed cookie), per-IP and global daily credit caps on the shared store, plus the BYOK request schema.
+- Acceptance:
+  - `src/core/credits.ts` (Web APIs only: WebCrypto HMAC-SHA256, `crypto.getRandomValues`, `TextEncoder`): `CreditLimits { perVisitor, perIp, globalDaily }`; `creditLimitsFromConfig(config)` = `{ perVisitor: rateLimitPerDay, perIp: 3 * rateLimitPerDay, globalDaily: demo.dailyLimit }`; `resolveSigningSecret(config)` -> `{ secret, ephemeral }` (configured secret, else one random 32-byte secret per process, memoised); `createVisitorId()` (16 random bytes, base64url, 22 chars); `signVisitorId(id, secret)` -> `<id>.<base64url HMAC>`; `verifyVisitorCookie(value, secret)` -> id | null (shape and length checked first; constant-time MAC comparison); `hashClientIp(ip, secret)` (base64url HMAC; raw IPs are never stored); keys `credits:v:<YYYY-MM-DD>:<visitorId>`, `credits:ip:<day>:<ipHash>`, `credits:g:<day>` (UTC day, `CREDITS_TTL_SECONDS` = 2 days); `resetAt` = next UTC midnight (ISO).
+  - `getCreditStatus(store, { visitorId, ipHash, limits, now? })` -> `{ limit, remaining, globalLimit, globalRemaining, resetAt }` (reads only; `remaining` = min of the visitor and IP headroom). `consumeCredit(store, same)` -> `{ allowed: true, remaining, resetAt } | { allowed: false, scope: 'visitor' | 'ip' | 'global', resetAt }`: read the three counters and deny without writing if any is at its cap; else `incr` all three and deny (first exceeded scope) if any new value passed its cap. No refunds.
+  - `src/core/byok.ts` (SDK-free; client code may import it): `BYOK_PROVIDERS = ['anthropic', 'openai']`; `ByokSchema = { provider, apiKey: trimmed, 20..512 chars, printable ASCII, no whitespace }` with fixed messages that never include the value; `Byok` type; `parseByok(value: unknown): Byok | null` (undefined/null -> null; invalid -> `InputError('The API key format is not valid.')` whose issues contain no input values).
+  - Tests (memory store, fixed `now`): cookie round trip; tampered id, tampered MAC, wrong secret, malformed values (empty, no dot, overlong, non-base64url) -> null; ephemeral secret stable within a process; visitor / IP / global caps each deny with their scope and a denied pre-check writes nothing (store spy); next UTC day starts fresh; 10 concurrent `consumeCredit` calls with `perVisitor: 3` allow exactly 3; status after consumption; IP hash deterministic per secret and not containing the IP; BYOK accept/reject table, and no message or issue contains the key.
+  - Full gate green.
+- Files: src/core/credits.ts, src/core/credits.test.ts, src/core/byok.ts, src/core/byok.test.ts
+- Depends on: P2-T01 | Parallel-safe: yes | Live budget: $0
+
+#### P2-T08 - Share-link store and replay pacing
+- Goal: persist sanitized runs under unguessable ids with a TTL, resolve `/r/<id>` ids (bundled recording or stored run), and compute realistic replay timing without a key.
+- Acceptance:
+  - `src/core/runs/share.ts`: `SHARE_ID_PATTERN = /^[A-Za-z0-9_-]{22}$/`, `createShareId()` (16 bytes from `crypto.getRandomValues`, base64url), `isShareId`, `runKey(id)` = `run:<id>`, `BUNDLED_RECORDING_PREFIX = 'demo-'`. `saveRun(store, recording, { ttlSeconds, secrets, now? })`: requires `isShareId(recording.id)`; `sanitizeRecording`; sets `expiresAt`; returns `{ saved: false, reason: 'too_large' }` above `MAX_RECORDING_BYTES`; caps the TTL at 24 h when `store.kind === 'memory'` (bounded memory); writes with `ttlSeconds`; returns `{ saved: true, expiresAt }`. `loadRun(store, id)`: invalid id -> null without touching the store; a value failing `RunRecordingSchema` -> null. `getRun(id, { store })`: `demo-*` -> `getBundledRecording(id)` (no store access), share-id shape -> `loadRun`, else null.
+  - `src/core/runs/replay.ts` (SDK-free): `ReplayPacing { speed, minGapMs, maxGapMs, maxTotalMs, initialDelayMs }`, `DEFAULT_REPLAY_PACING = { speed: 1, minGapMs: 250, maxGapMs: 2500, maxTotalMs: 60_000, initialDelayMs: 300 }`, `clampReplaySpeed(value)` (0.5..8; NaN/undefined -> 1); `replayDelays(events, pacing?)`: first = `initialDelayMs`, then `clamp(tsGap / speed, minGapMs, maxGapMs)` (unparseable or negative gap -> `minGapMs`); if the sum exceeds `maxTotalMs` every delay scales down proportionally; `replayEvents(events, { pacing?, signal?, sleep? })` async generator yielding each event after its delay and stopping on abort.
+  - Tests: 1,000 ids distinct and matching the pattern; save -> load round trip; TTL handed to the store (spy) and expiry via the memory store's fake clock -> null; memory TTL cap; secrets given to `saveRun` absent from the stored JSON; corrupt value / wrong `v` -> null; malformed ids (`../x`, 21 and 23 chars, `run:x`) never reach the store; `getRun('demo-<slug>')` resolves through `getBundledRecording` (stub `../demo/catalog` with `vi.mock`: real recordings land in P2-T18); delays for clamping, speed, total cap and bad `ts`; `replayEvents` with a fake sleep yields in order and stops on abort.
+  - Full gate green.
+- Files: src/core/runs/share.ts, src/core/runs/share.test.ts, src/core/runs/replay.ts, src/core/runs/replay.test.ts
+- Depends on: P2-T04 | Parallel-safe: yes | Live budget: $0
+
+#### P2-T09 - Run guard, credits endpoint, client-safe run protocol, barrel exports
+- Goal: one server helper for every run-starting route (JSON body, BYOK, visitor cookie, credits) and one client-safe module of endpoint, header and body names.
+- Acceptance:
+  - `src/lib/run-protocol.ts` (no server or SDK imports): `REVIEW_ENDPOINT`, `ANALYZE_ENDPOINT`, `CREDITS_ENDPOINT = '/api/credits'`, `DEMO_EXAMPLES_ENDPOINT = '/api/demo/examples'`, `runEndpoint(id)` (`/api/runs/<encoded id>`), `sharePath(id)` (`/r/<id>`); headers `SHARE_ID_HEADER = 'x-share-id'`, `CREDITS_REMAINING_HEADER = 'x-demo-credits-remaining'`, `CREDITS_LIMIT_HEADER = 'x-demo-credits-limit'`; `VISITOR_COOKIE = 'cr_vid'`; types `ReviewRequestBody = ({ url: string } | { demo: string }) & { byok?: Byok }`, `CreditsStatusBody`, `CreditsErrorBody = { error, code: 'credits_exhausted', scope, resetAt, byokAccepted: true }`.
+  - `src/lib/run-guard.ts` (server): `readJsonBody(request, maxBytes)` (moved from the review route, same behaviour, plus 415 unless the content type is `application/json` with any parameters); `splitByok(body)` -> `{ input: body without byok, byok: Byok | null }` (`parseByok`; `InputError` -> caller's 400); `resolveVisitor(request, secret)` -> `{ visitorId, setCookie: string | null }` (valid signed cookie reused; else a new id and `cr_vid=<signed>; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000`, plus `; Secure` when the request URL or `x-forwarded-proto` is https); `guardRunAccess(request, { config, store, byok })`: BYOK -> `{ ok: true, byok: true, headers: {} }` with no store access; else `consumeCredit` with `getClientIdentifier` hashed by `hashClientIp` -> `{ ok: true, remaining, headers }` (credit headers + Set-Cookie) or `{ ok: false, response: 429 JSON CreditsErrorBody }` (message names the scope, says when it resets and that a personal API key skips the limit; Set-Cookie included).
+  - `src/lib/sse.ts`: `sseResponse` option `headers?: HeadersInit` merged into the response (its own content type, cache-control and connection headers win) (+ test).
+  - `src/app/api/credits/route.ts`: `GET` -> 200 `CreditsStatusBody` from `getCreditStatus` (never consumes), `Cache-Control: no-store`, Set-Cookie when a new visitor id was issued; Node runtime, dynamic (+ test).
+  - Barrel exports the credits, byok, share and replay modules (index.test.ts).
+  - Tests (`run-guard.test.ts`): body 413 / 415 / 400 malformed / ok; BYOK split valid / invalid (400 text free of the key) / absent; cookie reuse vs new, Secure on https; credits allow then 429 after the cap with scope `visitor`; global cap -> scope `global`; BYOK path never touches the store (spy).
+  - Full gate green.
+- Files: src/lib/run-protocol.ts, src/lib/run-guard.ts, src/lib/run-guard.test.ts, src/lib/sse.ts, src/lib/sse.test.ts, src/app/api/credits/route.ts, src/app/api/credits/route.test.ts, src/core/index.ts, src/core/index.test.ts
+- Depends on: P2-T07, P2-T08 | Parallel-safe: no (barrel, shared sse.ts) | Live budget: $0
+
+#### P2-T10 - `/api/review`: demo targets, BYOK, credits, share links
+- Goal: the streaming route accepts demo examples and BYOK, charges demo credits otherwise, and saves every run as a sanitized share link.
+- Acceptance:
+  - Order before streaming: `readJsonBody` (8 KiB) -> `splitByok` -> `parseReviewTargetInput` (400; no direct `parseGitHubUrl`) -> `getConfig` -> `getStore` -> provider (`createProvider({ provider: byok.provider, apiKey: byok.apiKey, config })` for BYOK, else `createProvider({ config })`) -> `guardRunAccess` (429). `checkRateLimit` / `recordUsage` are no longer called (credits are consumed at start).
+  - `createShareId()` is sent as `X-Share-Id` with the credit headers and Set-Cookie via `sseResponse({ headers })`. Events go to the client through `createRedactingSink(send, [byok key])` for BYOK runs, and to a `createRunRecorder()` sink. After the run settles, unless the client aborted, `saveRun(store, recorder.toRecording({ id: shareId, target, label: formatTargetLabel(target), provider, model, simulated }), { ttlSeconds: config.share.ttlSeconds, secrets: [byok key, ...secretValues(config)] })` completes before the stream closes; save failures are logged by error name only and never break the stream.
+  - Logging stays `toErrorInfo(error).code` / error name: never a key, body or message from a provider.
+  - Tests (Mock provider, fixture fetch, memory store via `resetStoreForTests`): demo run streams `done`, has `X-Share-Id`, and `getRun(id)` returns the sanitized recording; GitHub URL runs still pass (existing tests adapted); `RATE_LIMIT_PER_DAY=2` -> third request 429 `credits_exhausted` (scope visitor) before streaming, cookie issued on the first response and honoured on the next; BYOK: `createProvider` receives `{ provider: 'anthropic', apiKey }` (partial `vi.mock('@/core')` returning a Mock-backed provider), no credit consumed, and the key appears nowhere in the SSE body, the stored run, the response headers or any `console.*` call (spies), including when the fake provider throws an error whose message contains the key; invalid BYOK -> 400 without the key; `{ demo: 'nope' }` -> 400; a client-aborted run is not saved; wrong content type -> 415.
+  - Full gate green.
+- Files: src/app/api/review/route.ts, src/app/api/review/route.test.ts
+- Depends on: P2-T09 | Parallel-safe: yes | Live budget: $0
+
+#### P2-T11 - `/api/analyze` on demo credits and BYOK; retire the legacy limiter
+- Goal: snippet reviews share the demo-credit budget and accept BYOK; delete the check/record limiter nothing uses any more.
+- Acceptance:
+  - Route: body `{ language, code, byok? }` via `readJsonBody` (128 KiB), `splitByok`, provider as in P2-T10, `guardRunAccess` before the model call (BYOK skips), credit headers + Set-Cookie on success and 429 replies; success JSON otherwise unchanged; errors never echo the key.
+  - `src/core/rate-limit.ts`: delete `checkRateLimit`, `recordUsage`, `rateLimitKey`, `RATE_LIMIT_TTL_SECONDS` and their tests / barrel exports / index.test.ts expectations after `grep -rn` shows no caller; keep `getClientIdentifier` (+ tests, `MAX_CLIENT_ID_LENGTH` if used) and update the module comment.
+  - Tests: happy path (Mock); 429 after the cap; BYOK skips credits and the key is absent from the body and `console.*` calls; existing analyze tests adapted.
+  - Full gate green.
+- Files: src/app/api/analyze/route.ts, src/app/api/analyze/route.test.ts, src/core/rate-limit.ts, src/core/rate-limit.test.ts, src/core/index.ts, src/core/index.test.ts
+- Depends on: P2-T10 | Parallel-safe: no (barrel) | Live budget: $0
+
+#### P2-T12 - Read-only APIs: demo examples and stored runs
+- Goal: JSON endpoints the UI (and later P5's MCP `get_run`) read: the example list and one run by id.
+- Acceptance:
+  - `GET /api/demo/examples` -> `{ examples: DemoExampleSummary[] }` (no file contents, diffs or evidence), `Cache-Control: public, max-age=300`.
+  - `GET /api/runs/[id]` (Next 16: `params` is a Promise) -> 200 `RunRecording` from `getRun(id, { store: getStore(getConfig()) })`; unknown, expired or malformed id -> 404 `{ error: 'Run not found or expired.' }` (cases indistinguishable); bundled recordings `Cache-Control: public, max-age=3600`, stored runs `private, no-store`; `X-Robots-Tag: noindex`; Node runtime, dynamic.
+  - Tests: list shape (>= 1 example; summary keys; no `files`/`diff`/`evidence`); a run saved through `saveRun` on the memory store is returned; a `demo-<slug>` id returns the bundled recording when the catalog has one (else 404); 404 for `nope`, an unknown 22-char id and `..%2Fetc`; malformed ids never touch the store.
+  - Full gate green.
+- Files: src/app/api/demo/examples/route.ts, src/app/api/demo/examples/route.test.ts, src/app/api/runs/[id]/route.ts, src/app/api/runs/[id]/route.test.ts
+- Depends on: P2-T09 | Parallel-safe: yes | Live budget: $0
+
+#### P2-T13 - `useReviewRun`: demo and BYOK requests, credits, share ids, paced replay
+- Goal: one browser hook for live runs and replays, feeding the same `RunTimeline`.
+- Acceptance:
+  - `start(input: string | { url } | { demo }, options?: { byok?: Byok | null })` (a plain string still means `{ url }`, so `src/app/page.tsx` compiles unchanged) POSTs a `ReviewRequestBody` to `REVIEW_ENDPOINT`. `replay(recording, { speed? })` plays events client-side with `replayDelays` (timers cleared on cancel, unmount or a new run); `replayById(id, { speed? })` GETs `runEndpoint(id)`, validates with `RunRecordingSchema` (404 -> "This run was not found or has expired."), then replays; `skipToEnd()` flushes remaining replay events at once; `cancel()` unchanged.
+  - State adds `mode: 'live' | 'replay' | null`, `shareId` (live: `X-Share-Id`, exposed only once the stream ended cleanly after its terminal event; replay: the recording id), `credits: { remaining, limit } | null` (response headers), `creditsExhausted` (429 with `code: 'credits_exhausted'`; error text = server message), `simulated: boolean | null`.
+  - The BYOK key lives only in the request body of that call: never in state, refs, Web Storage or cookies (tests spy on `localStorage`/`sessionStorage` and read `document.cookie`).
+  - Existing error behaviours (JSON errors, network, malformed, connection lost, incomplete, superseded) keep working.
+  - Tests (`use-review-run.test.tsx`, jsdom, `renderHook`, stubbed fetch with an SSE body): demo body; `byok` in the body only when given; share id only after a clean end; credits headers; 429 credits_exhausted; replay with fake timers in order + `skipToEnd`; `replayById` 404 message; cancel stops timers.
+  - Full gate green.
+- Files: src/lib/use-review-run.ts, src/lib/use-review-run.test.tsx
+- Depends on: P2-T09 (protocol, replay exports) | Parallel-safe: yes | Live budget: $0
+
+#### P2-T14 - Demo examples gallery
+- Goal: a recruiter-friendly gallery with "Watch recorded run" and "Run live" per example and an answer-key reveal.
+- Acceptance:
+  - `src/components/DemoExamples.tsx` (client): exported `useDemoExamples()` (GET `DEMO_EXAMPLES_ENDPOINT`, validated with a schema from `@/core/demo/schema`; `{ examples, loading, error }`) and a presentational component with props `{ examples, loading?, error?, onReplay(example), onRunLive(example), disabled?, liveActionHint }` (hint e.g. "Uses 1 free run" / "Uses your API key").
+  - Each card: title, summary, language and category badges, "N planted bugs", "Watch recorded run" (disabled with an explanation when `recordingId` is null; a "Simulated recording" badge when `recordingSimulated`), "Run live"; a "Reveal planted bugs" disclosure (`aria-expanded`) listing title, `file:startLine-endLine`, category, severity and explanation. shadcn `Card`/`Badge`/`Button`, responsive grid, keyboard accessible.
+  - Tests (jsdom): renders cards; handlers receive the example; simulated badge; disabled replay without a recording; reveal toggle; loading and error states; `useDemoExamples` ok / failure with stubbed fetch.
+  - Full gate green.
+- Files: src/components/DemoExamples.tsx, src/components/DemoExamples.test.tsx
+- Depends on: P2-T12 | Parallel-safe: yes | Live budget: $0
+
+#### P2-T15 - BYOK panel and credits notice
+- Goal: let a visitor supply their own key (memory only) and see how many free live runs remain.
+- Acceptance:
+  - `src/components/ByokPanel.tsx` (client, controlled: `{ value: Byok | null, onChange(value) }`): collapsed "Use your own API key" disclosure; provider select (Anthropic default, OpenAI); `type="password"` input with `autoComplete="off"` and `spellCheck={false}`; "Use key" validates with `ByokSchema` (inline error that never echoes the key); "Forget key" clears it; active state reads "Using your <Provider> key: kept in this tab's memory only, sent with each review, never stored or shared" without rendering the key.
+  - `src/components/CreditsNotice.tsx`: exported `useCredits()` (GET `CREDITS_ENDPOINT`, `{ credits, refresh }`) and a component `{ credits, byokActive, exhausted }` rendering "N of M free live runs left today", "Using your own key: free runs are not used", or the exhausted message pointing to BYOK and recorded runs; `aria-live="polite"`.
+  - Tests (jsdom): validation errors (short key, whitespace); apply / forget; provider switch; Web Storage spies and `document.cookie` show nothing stored; the key text is not in the DOM after apply; notice states; `useCredits` with stubbed fetch.
+  - Full gate green.
+- Files: src/components/ByokPanel.tsx, src/components/ByokPanel.test.tsx, src/components/CreditsNotice.tsx, src/components/CreditsNotice.test.tsx
+- Depends on: P2-T09 | Parallel-safe: yes | Live budget: $0
+
+#### P2-T16 - Share page `/r/<id>` with paced replay
+- Goal: a shareable page that replays any stored or bundled run at a realistic pace, and the share button used after live runs.
+- Acceptance:
+  - `src/app/r/[id]/page.tsx` (server component, dynamic, Node runtime): `getRun(id, { store })`, missing -> `notFound()`; `generateMetadata` (title "Review run · <label>", `robots: { index: false, follow: false }`); server-rendered header (label, provider/model, created date, expiry if any) with a prominent "Simulated" badge and the line "Produced by the deterministic Mock provider, not a real AI model." when `simulated`; final summary, score and finding count rendered server-side (meaningful without JS and to curl); `<RunReplay recording speed />` with `?speed=` through `clampReplaySpeed`.
+  - `src/components/RunReplay.tsx` (client): `useReviewRun().replay(recording, { speed })` on mount; `RunTimeline` with the label; "Replay again", "Show full run" (`skipToEnd`) and `ShareLinkButton`.
+  - `src/components/ShareLinkButton.tsx` (client, `{ shareId }`): shows and copies `location.origin + sharePath(shareId)` (clipboard API, fallback: select a read-only input) with a toast.
+  - Tests: RunReplay with fake timers plays events and "Show full run" renders all; the page function with a mocked `getRun` calls `notFound` for unknown ids and renders the Simulated badge + summary for a simulated recording; ShareLinkButton copies the right URL (clipboard stub).
+  - Full gate green.
+- Files: src/app/r/[id]/page.tsx, src/app/r/[id]/page.test.tsx, src/components/RunReplay.tsx, src/components/RunReplay.test.tsx, src/components/ShareLinkButton.tsx
+- Depends on: P2-T13 | Parallel-safe: yes | Live budget: $0
+
+#### P2-T17 - Home page: examples first, BYOK, credits, share
+- Goal: wire the gallery, BYOK, credits and share link into the home page so a visitor sees a working demo with zero setup.
+- Acceptance:
+  - Modes: "Try an example" (default) | "GitHub PR or repo" | "Paste code". Examples: `useDemoExamples` + `DemoExamples`; "Watch recorded run" -> `run.replayById(recordingId)`; "Run live" -> `run.start({ demo: slug }, { byok })`; GitHub -> `run.start(url, { byok })`; snippet `fetch(ANALYZE_ENDPOINT)` adds `byok` when set and handles the 429 credits reply.
+  - Page state holds `byok` (memory only) for `ByokPanel`; `CreditsNotice` refreshes after each live run or analysis; when exhausted it points to BYOK and recorded runs.
+  - Timeline label: example title for demo runs and replays, target label for GitHub runs; "Recorded run" caption for replays; `ShareLinkButton` once `run.shareId` is set.
+  - Tests (`page.test.tsx`, stubbed fetch): default mode shows the gallery; replay renders events and a share link to `/r/demo-<slug>`; live demo POSTs `{ demo }` and includes `byok` only when set; 429 credits message; GitHub and snippet modes still work (existing tests adapted).
+  - Full gate green.
+- Files: src/app/page.tsx, src/app/page.test.tsx
+- Depends on: P2-T10, P2-T11, P2-T13, P2-T14, P2-T15, P2-T16 | Parallel-safe: yes | Live budget: $0
+
+#### P2-T18 - `npm run record` and simulated recordings for every example
+- Goal: record each example's run as a `RunRecording` (Mock = simulated unless `--live`), bundle the recordings and prove they replay.
+- Acceptance:
+  - `src/core/runs/record.ts`: `recordRun(input, { provider, id, config?, fetch? })` runs `reviewTarget(input, { provider, emit: recorder.sink, runId: id, config, fetch })` and returns `sanitizeRecording(recorder.toRecording({ id, target, label, provider: provider.id, model: provider.model, simulated: provider.simulated, expiresAt: null }), { secrets: secretValues(config) })`; a run that ends in `error` throws (nothing is recorded).
+  - `scripts/record-demo-runs.ts` (`npm run record [-- --slug <slug>]... [--live]`): default `createProvider({ provider: 'mock' })`; `--live` uses `createProvider()` and exits 1 if that is the Mock ("--live needs ANTHROPIC_API_KEY or OPENAI_API_KEY"); prints per run: steps, findings, tokens, `simulated`; writes `demo/recordings/<slug>.json` (id and runId `demo-<slug>`) and regenerates the catalog with `fs.ts`. Answer keys are never read by this script.
+  - Run it here (no key -> Mock) and commit six recordings, all `simulated: true`, plus the regenerated catalog. Barrel exports `recordRun`.
+  - Tests: `recordRun` on a demo with the Mock -> valid recording, `simulated: true`, a fake secret placed in config is absent; catalog test: every example has a bundled recording `demo-<slug>` that parses, ends with `done`, has `simulated: true` when `provider === 'mock'`, names only files of that example in findings, and contains no answer-key `explanation`; `getRun('demo-<slug>')` returns it; `replayDelays` total <= 60 s for each.
+  - Full gate green.
+- Files: src/core/runs/record.ts, src/core/runs/record.test.ts, scripts/record-demo-runs.ts, demo/recordings/*.json, src/core/demo/catalog.generated.json, src/core/demo/catalog.test.ts, src/core/index.ts, src/core/index.test.ts
+- Depends on: P2-T06, P2-T09 | Parallel-safe: no (catalog.generated.json, catalog.test.ts, barrel) | Live budget: $0 (Mock only; live re-record is P2-F01)
+
+#### P2-T19 - Health, env example, docs and Phase 2 followups
+- Goal: document and expose the Phase 2 configuration and hand the live-only steps to a human.
+- Acceptance:
+  - `/api/health` ok body adds `demo: { examples, recordings, simulatedRecordings }`, `credits: { perVisitor, perIp, globalDaily, signingSecret: 'configured' | 'ephemeral' }`, `shareTtlDays` (degraded body: same keys as null); test proves no secret value appears.
+  - `.env.example`: `DEMO_SIGNING_SECRET` (generate with `openssl rand -base64 48`), `DEMO_DAILY_LIMIT`, `SHARE_TTL_DAYS`; `RATE_LIMIT_PER_DAY` described as free live runs per visitor per day.
+  - README: "Try the demo" (examples, recorded runs labelled Simulated, free-run credits, BYOK privacy statement, share links + TTL), "Demo examples" (format, `npm run demo:catalog`, adding one), "Recordings" (`npm run record`, `--live` spends real tokens), env table rows.
+  - docs/DEPLOYMENT.md: the new variables; Upstash is required for credits and share links to hold across instances; set `DEMO_SIGNING_SECRET` on Vercel.
+  - FOLLOWUPS append (exact commands and expected output, like P1-F01): P2-F01 live recordings (`ANTHROPIC_API_KEY=... npm run record -- --live`, check `simulated: false` in each file, skim findings against the answer keys, `npm run demo:catalog` drift test green, commit); P2-F02 production demo settings (`DEMO_SIGNING_SECRET`, `DEMO_DAILY_LIMIT`, `SHARE_TTL_DAYS` via `npx vercel@latest env add`, Upstash per P0-F02, then verify: Set-Cookie on first `/api/review`, 429 after the cap, a share link opened from another network); P2-F03 live BYOK smoke test (paste a key in the UI, run an example, confirm `simulated: false`, then `curl /api/runs/<id> | grep -c <key prefix>` -> 0 and server logs contain no key).
+  - Full gate green.
+- Files: src/app/api/health/route.ts, src/app/api/health/route.test.ts, .env.example, README.md, docs/DEPLOYMENT.md, .orchestrator/FOLLOWUPS.md
+- Depends on: P2-T11, P2-T17, P2-T18 | Parallel-safe: yes | Live budget: $0
