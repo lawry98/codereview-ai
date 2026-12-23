@@ -86,7 +86,11 @@ P4-T01 | done | 1 | 25a1a3f | events + loop attribution
 P4-T04 | done | 1 | 8fb0d83 | verifier protocol + Mock verifier
 P4-T07 | done | 1 | dd2a3bb | sandbox contracts; T11: check token pool before each prover call; T11/T12: catch sandbox errors via sandboxErrorMessage
 P4-BV1 | done | 1 | 1107949 | reason cap single source; prover text cap 2000
-P4-T02 | implemented | 1 | - | awaiting BV2; T05/T06/T11: check run remaining tokens (actual usage) before each verifier/prover call
-P4-T03 | implemented | 1 | - | awaiting BV2; stale comment run-agent.ts:142 (no-op rewrap) → fix in BV2
-P4-T08 | implemented | 1 | - | awaiting BV2; P4-F01 cmds in handoff
-P4-BV2 | in-progress | 0 | - | verify T02+T03+T08
+P4-T02 | done | 1 | fba158f | T05/T06/T11: check run remaining tokens (actual usage) before each verifier/prover call
+P4-T03 | done | 1 | 5b56909 | scoped collector, strictest budget, merge
+P4-T08 | done | 1 | 570da4f | docker adapter (mocked); P4-F01 cmds in handoff
+P4-BV2 | done | 1 | 046c667 | comment fix + -Infinity test
+P4-T05 | implemented | 1 | - | awaiting BV3; T06 call sequence in handoff
+P4-T09 | implemented | 1 | - | awaiting BV3; @vercel/sandbox 5.4.1; T13 re-check build when route imports adapter; P4-F02 in handoff
+P4-T11 | implemented | 1 | - | awaiting BV3; T12: pass same T05 pool, do not recharge prover usage
+P4-BV3 | in-progress | 0 | - | verify T05+T09+T11
