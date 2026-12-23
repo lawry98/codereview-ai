@@ -28,6 +28,8 @@ export type CoreErrorCode =
   | "output_validation_error"
   | `provider_${ProviderErrorKind}`
   | `source_${SourceErrorKind}`
+  /** A model call was refused because it could exceed the eval budget (`EVAL_BUDGET_USD`, evals/budget.ts). */
+  | "budget_exceeded"
   | "internal_error";
 
 export interface CoreErrorOptions {

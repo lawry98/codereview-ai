@@ -125,6 +125,12 @@ describe("toErrorInfo", () => {
     expect(JSON.stringify(info)).not.toContain("ghp_secret-value");
   });
 
+  it("passes budget_exceeded through, not retryable by default", () => {
+    const error = new CoreError("budget_exceeded", "Eval budget reached.");
+    expect(error.retryable).toBe(false);
+    expect(toErrorInfo(error)).toEqual({ code: "budget_exceeded", message: "Eval budget reached.", retryable: false });
+  });
+
   it("hides details of unexpected errors", () => {
     const info = toErrorInfo(new Error("connect ECONNREFUSED 10.0.0.1 with key sk-secret"));
     expect(info).toEqual({ code: "internal_error", message: "An unexpected error occurred.", retryable: false });
