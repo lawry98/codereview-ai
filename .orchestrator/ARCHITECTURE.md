@@ -6,9 +6,10 @@ adapter that validates input, calls core, and renders core's typed `RunEvent` st
 ## Layers
 Surfaces (`src/app/**`, `src/lib/**`, `src/components/**`; later `src/cli/`, `src/mcp/`) call the barrel `src/core/index.ts`
 (server only: it pulls provider SDKs, Octokit and the demo catalog). Client code imports only SDK-free modules:
-`@/core/{events,review/schema,agent/types,source/types,github/url,byok,runs/recording,runs/replay,demo/schema}` and
-`@/lib/run-protocol`. `src/core/**` never imports `next*`, `react*`, `@/app`, `@/components`, `@/lib`, `@/types` (ESLint).
-Tests: colocated `src/**/*.test.ts(x)` (Vitest node; jsdom by docblock); never a key or network.
+`@/core/{events,review/schema,agent/types,source/types,github/url,byok,runs/recording,runs/replay,demo/schema,llm/pricing}`,
+`@/core/evals/{schema,rules,published}` (P3) and `@/lib/run-protocol`; Node-only `demo/fs`, `evals/{cases,results-fs,cli}`
+only from scripts/tests. `src/core/**` never imports `next*`, `react*`, `@/app`, `@/components`, `@/lib`, `@/types`
+(ESLint). Tests: colocated `src/**/*.test.ts(x)` (Vitest node; jsdom by docblock); never a key or network.
 
 ## Module layout (`(Pn)` = later phase, do not create early)
 ```
@@ -20,11 +21,13 @@ src/core/ index config errors events rate-limit(client id) untrusted(fenceUntrus
   agent/   types (limits, outcome), prompt, findings, tools, run-agent (runAgentLoop/runAgentReview), review-target
   demo/    (P2) schema (SDK-free), build (jsdiff), fs (Node-only; scripts+tests), catalog (+ .generated.json), source
   runs/    (P2) recording (RunRecording + recorder), sanitize (redaction), replay (pacing), share (KV runs), record
-  (P3) evals/, llm/pricing.ts   (P4) agent specialists + verifier, sandbox/   (P5) source/local.ts
+  evals/   (P3) rules, schema, match, budget, run, published (+ .generated.json); Node-only: cases, results-fs, cli
+  (P3) llm/pricing.ts   (P4) agent specialists + verifier, sandbox/   (P5) source/local.ts
 src/lib/   sse, use-review-run, categories; (P2) run-protocol (client-safe names/types), run-guard (server: body/BYOK/credits)
-src/app/   api/{analyze,health,review}; (P2) api/credits, api/demo/examples, api/runs/[id], r/[id] (share page)
-src/components/ RunTimeline, ReviewTargetForm, ...; (P2) DemoExamples, ByokPanel, CreditsNotice, RunReplay, ShareLinkButton
-demo/ (P2) examples/<slug>/, recordings/<slug>.json   scripts/ (tsx) record-github-fixtures, build-demo-catalog, record-demo-runs
+src/app/   api/{analyze,health,review}; (P2) api/credits, api/demo/examples, api/runs/[id], r/[id] (share page); (P3) evals
+src/components/ RunTimeline, ...; (P2) DemoExamples, ByokPanel, CreditsNotice, RunReplay, ShareLinkButton; (P3) evals/*
+demo/ (P2) examples/<slug>/, recordings/<slug>.json      evals/ (P3) cases/<id>/, results/ (real runs), local/ (gitignored)
+scripts/ (tsx) record-github-fixtures, build-demo-catalog, record-demo-runs; (P3) run-evals, build-eval-index
 ```
 
 ## LLMProvider (src/core/llm/types.ts; the code is the contract)
@@ -78,45 +81,40 @@ Tools: `get_pr_diff` (only when the source has a diff), `list_files`, `read_file
 policy plays diff|list -> read x<=3 -> report (heuristics) -> finish ("Simulated review ...").
 
 ## Demo, recordings, credits, BYOK, share links (P2)
-- **Examples** `demo/examples/<slug>/`: `example.json` `{ slug, title, summary, languages: LanguageId[], pr: { title,
-  description } /* realistic, no hints */, deleted: string[] }`; `answer-key.json` `{ bugs: [{ id: b1.., file, startLine,
-  endLine, category: FindingCategory, severity, title, explanation, evidence }] }` (1-based lines of the head file;
-  `evidence` = exact substring within them; each range overlaps a line the PR adds); `base/**` full base tree; `head/**`
-  only files the PR adds or modifies (full content, overlaid on base); `pr.diff` generated. Slug `^[a-z0-9]+(-[a-z0-9]+)*$`
-  <= 64. Six examples: TS, Python, Go, JS, TSX, Java; security, bug, performance, best_practice.
-- **Catalog**: `buildDemoExample({ meta, answerKey, baseFiles, headFiles })` (pure; jsdiff, 3 context lines) -> head tree,
-  `ChangedFile[]`, `diff`, validated key: the one builder (P3 eval cases reuse it; clean cases = `bugs: []`). `npm run
-  demo:catalog` writes each `pr.diff` and `src/core/demo/catalog.generated.json` `{ v: 1, examples, recordings }` (committed,
-  imported, bundled: no runtime fs; drift-tested). `listDemoExamples()`, `getDemoExample(slug)`, `getBundledRecording(id)`.
-- **Demo target**: `{ demo: slug }` -> `createDemoSource(slug)` = memory source (`kind: 'demo'`, PR title/description, head
-  tree, changedFiles): reviewed exactly like a PR. Answer keys never reach a model, a listing, an event or a recording.
-  The slug names the planted bug, so nothing model-facing contains it: `info.label` = the PR title, refs `demo:head` /
-  `demo:base`; only events and outcomes use the display label `demo/<slug>` (P2-T04-01).
+- **Examples** `demo/examples/<slug>/`: `example.json` `{ slug, title, summary, languages, pr: { title, description }
+  /* realistic, no hints */, deleted }`, `answer-key.json` `{ bugs: [{ id b1.., file, startLine, endLine, category,
+  severity, title, explanation, evidence }], neutral? (P3) }` (1-based head lines; `evidence` in range; range overlaps an
+  added line), `base/**` full tree, `head/**` changed files, generated `pr.diff`; six (TS, Python, Go, JS, TSX, Java).
+  `buildDemoExample` (pure, jsdiff) is the one builder; `npm run demo:catalog` -> `pr.diff`s + committed, drift-tested
+  `src/core/demo/catalog.generated.json` `{ v: 1, examples, recordings }` (no runtime fs); `getDemoExample(slug)` etc.
+- **Demo target**: `{ demo: slug }` -> `createDemoSource(slug)` (kind `demo`), reviewed like a PR; keys never reach a model,
+  listing, event or recording; the slug names the bug, so model-facing data holds the PR title and `demo:head` refs only.
 - **RunRecording** (`runs/recording.ts`): `{ v: 1, id, createdAt, expiresAt|null, target|null, label, provider, model,
-  simulated, events: RunEvent[] 1..2000 }`; refined: one runId, seq 0..n-1, exactly one terminal event and it is last,
-  `simulated/provider/model` equal `done`'s; <= 512 KiB; `createRunRecorder()`. `npm run record [--slug s] [--live]` writes
-  `demo/recordings/<slug>.json` (id `demo-<slug>`) via `recordRun` (`runs/record.ts`); without `--live` the Mock records
-  (`simulated: true`, shown "Simulated"); `--live` is capped by `--max-tokens` (default 600k, all runs).
-- **Sanitize**: `redactSecrets(value, secrets)` deep-replaces exact secrets (>= 8 chars: BYOK key + `secretValues(config)`)
-  and key-shaped patterns (sk-ant-, sk-, gh?_, github_pat_, AKIA, xox?-, Bearer, PEM) with `[REDACTED]`; `createRedactingSink`,
-  `sanitizeRecording`: every stored or shared run passes through it.
-- **Replay** (`runs/replay.ts`): `replayDelays(events, pacing)` from `ts` gaps (speed 0.5..8, gaps clamped 250..2500 ms,
-  total <= 60 s); `replayEvents` async iterable. The browser paces replays of `GET /api/runs/<id>` JSON: no key, no credits.
-- **Share links** (`runs/share.ts`): `/api/review` saves every non-aborted run on its terminal event, sanitized, at
-  `run:<id>` (TTL `SHARE_TTL_DAYS`, 24 h cap on the memory store); id = 16 random bytes base64url (22 chars), sent up front
-  in `X-Share-Id`; clients never upload runs. `getRun(id, { store })`: `demo-<slug>` -> bundled recording, share-id shape
-  -> `loadRun` (schema-checked), else null. `/r/<id>` (noindex) server-renders the summary and replays the run.
-- **Demo credits** (`credits.ts`): one budget for runs on the server's key (`/api/review`, `/api/analyze`): per visitor
-  `RATE_LIMIT_PER_DAY` (3) on signed cookie `cr_vid` (`<id>.<HMAC-SHA256>`, HttpOnly, SameSite=Lax), per IP 3x (IP
-  HMAC-hashed), global `DEMO_DAILY_LIMIT` (30) per UTC day. `consumeCredit`: read all (deny, no writes) -> incr all -> deny
-  if one passed its cap; consumed at run start, no refunds; replays/BYOK never consume. `DEMO_SIGNING_SECRET` (>= 32
-  chars) else a random per-process secret (`ephemeral`; IP + global caps still hold).
-- **BYOK** (`byok.ts`): body `byok: { provider: anthropic|openai, apiKey }` (20..512 printable chars; messages never echo
-  it) -> `createProvider({ provider, apiKey, config })` for that request only; skips credits; never logged, stored,
-  emitted or shared (redacting sink + sanitize; tests grep stream, logs, store). The browser holds it in React state only.
-- **Web glue**: `src/lib/run-guard.ts` (`readJsonBody`: JSON content type (415) + size cap; `splitByok`; `resolveVisitor`;
-  `guardRunAccess` -> 429 `{ error, code: 'credits_exhausted', scope, resetAt, byokAccepted }`, `X-Demo-Credits-*` headers);
-  `sseResponse({ headers })`; `GET /api/credits` (status, never consumes); names in `src/lib/run-protocol.ts`.
+  simulated, events 1..2000 }` (one runId, seq 0..n-1, one terminal event last, metadata = `done`'s; <= 512 KiB).
+  `npm run record [--slug s] [--live]` -> `demo/recordings/<slug>.json` via `recordRun`; default Mock ("Simulated").
+- **Sanitize**: `redactSecrets(value, secrets)` replaces exact secrets (>= 8 chars: BYOK key + `secretValues(config)`) and
+  key-shaped patterns with `[REDACTED]`; every stored, shared or written run (P3 results too) passes through it.
+- **Replay/share**: the browser paces `GET /api/runs/<id>` (`replayDelays`, total <= 60 s). `/api/review` saves each run
+  sanitized at `run:<id>` (`SHARE_TTL_DAYS`, 128-bit id in `X-Share-Id`); `getRun`: `demo-<slug>` -> bundled; `/r/<id>`.
+- **Credits/BYOK**: one budget for server-key runs (visitor `RATE_LIMIT_PER_DAY` 3 on HMAC cookie `cr_vid`, IP 3x, global
+  `DEMO_DAILY_LIMIT` 30/UTC day; at start; replays, BYOK free). BYOK `byok: { provider, apiKey }` = that request only, never
+  logged/stored/emitted/shared. `src/lib/run-guard.ts` (`readJsonBody`, `guardRunAccess` -> 429), `run-protocol.ts`.
+
+## Evals (P3; src/core/evals, `npm run eval`, /evals)
+- **Suite** = every `demo/examples/<slug>/` (6, reused in place) + every `evals/cases/<id>/` (34): 40 cases, 12 clean
+  (`bugs: []`, with decoys), one format and builder (`readDemoExamples(root)` -> `buildDemoExample`), unique ids. Keys may
+  hold `neutral` zones `{ id, file, startLine, endLine, categories, reason }` (js-jwt-decode: auth.js:4-9, security).
+  `loadEvalCases()` reads disk (never bundled); each case -> `createExampleSource` -> `runAgentReview`, sequentially.
+- **Matching** (`rules.ts`, `match.ts`): same file, finding `[line, endLine ?? line]` overlaps bug `[start-3, end+3]`,
+  compatible category (equal, bug~security|performance|best_practice, best_practice~refactoring); one-to-one maximum
+  matching = TP, unmatched bugs FN, unmatched findings neutral (zone +-3, listed category) else FP; severity unmatched.
+  Micro P/R/F1 over cases run (errors: bugs FN; skipped excluded; null when undefined).
+- **Cost/budget**: one table `llm/pricing.ts` + `costUsd(usage, price)` (`inputTokens` excludes cache in both adapters).
+  `createBudgetedProvider` meters responses and refuses a call (`budget_exceeded`) if spent + worst case (request bytes/2
+  x max input rate + maxTokens x output rate) > `EVAL_BUDGET_USD`; the rest of the suite is skipped (`complete: false`).
+- **Results** `EvalResults v1` (`schema.ts`): Mock (default) or `--case` subsets -> `evals/local/` (gitignored); `--live`
+  full suite -> `evals/results/<YYYY-MM-DD>-<mode>-<provider>-<model>.json` + `published.generated.json` (latest per config)
+  -> static `/evals` (`getPublishedEvals()`): tables, or "No results yet" + how to run; methodology from rules + price table.
 
 ## Web wiring
 - `POST /api/review`: `{ url } | { demo }` + optional `byok`, <= 8 KiB; 400/413/415/429/500 JSON before streaming, then
@@ -125,13 +123,11 @@ policy plays diff|list -> read x<=3 -> report (heuristics) -> finish ("Simulated
 - Home: "Try an example" (default gallery: "Watch recorded run" / "Run live") | GitHub URL | paste snippet; BYOK panel,
   credits notice, share button. `useReviewRun` (validated SSE or paced replay) -> `RunTimeline` (incl. "Simulated" badge).
 
-## Extension points (later phases reuse, never fork, the runner, the stream and the P2 formats)
-- P3: eval case = demo example format (`buildDemoExample`; reuse the six via `getDemoExample`) or memory source + answer
-  key -> `runAgentReview`; match findings to answer-key bugs (file, startLine..endLine, category); cost from `done.usage`;
-  transcripts may be stored as `RunRecording`s. P4: specialists = parallel `runAgentLoop`s on one
-  emitter + shared `FindingCollector` (`stepPrefix`, `focus`), then `verdict`s / `sandbox_result`s, one `done`.
-  P5: CLI/MCP call `reviewTarget`; MCP `get_run` = `getRun`; the App builds the client with an installation token; CLI
-  paths add `createLocalSource` (realpath in root). P6: GIF = Playwright on `/r/demo-<slug>?speed=2` (bundled recording).
+## Extension points (later phases reuse, never fork, the runner, the stream, the P2 formats and the P3 harness)
+- P4: specialists = parallel `runAgentLoop`s on one emitter + shared `FindingCollector` (`stepPrefix`, `focus`), then
+  `verdict`s / `sandbox_result`s, one `done`; evals add mode `multi-agent` (same cases, scorer, budget). P5: CLI/MCP call
+  `reviewTarget`; MCP `get_run` = `getRun`; the App builds the client with an installation token; CLI paths add
+  `createLocalSource` (realpath in root). P6: GIF = Playwright on `/r/demo-<slug>?speed=2`; README table = `/evals` data.
 
 ## Security baseline
 - Code, diffs, file names, PR titles/descriptions reach models only inside `fenceUntrusted` fences (tags neutralised);
@@ -150,4 +146,5 @@ policy plays diff|list -> read x<=3 -> report (heuristics) -> finish ("Simulated
 | `RATE_LIMIT_PER_DAY` | (P2) free live runs per visitor per UTC day (3); per IP 3x |
 | `DEMO_DAILY_LIMIT`, `DEMO_SIGNING_SECRET`, `SHARE_TTL_DAYS` | (P2) global daily runs (30); cookie HMAC secret (>= 32 chars, else ephemeral); share TTL (30, 1..365) |
 | `GITHUB_TOKEN` | Octokit auth (5,000 req/h, private repos); unset -> anonymous (60 req/h) |
-| `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`; later | deploy secrets; P3 `EVAL_BUDGET_USD`, P5 App id/key/secret |
+| `EVAL_BUDGET_USD` | (P3) `npm run eval` hard spend cap in USD (default 10; must be > 0, invalid -> exit 1) |
+| `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`; later | deploy secrets; P5 App id/key/secret |

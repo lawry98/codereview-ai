@@ -664,3 +664,450 @@ writes Phase 2 FOLLOWUPS (P2-F01..F03). Live budget for the phase: $0.
   - Full gate green.
 - Files: src/app/api/health/route.ts, src/app/api/health/route.test.ts, .env.example, README.md, docs/DEPLOYMENT.md, .orchestrator/FOLLOWUPS.md
 - Depends on: P2-T11, P2-T17, P2-T18 | Parallel-safe: yes | Live budget: $0
+
+## Phase 3 - Evals
+
+Commit message per task: `P3-Tnn: <summary>`. Phase start sha: `5448871`. Every task runs the full gate. Design:
+ARCHITECTURE.md section "Evals (P3)". Tests never use the network or a key. No AI key exists in this environment (live
+budget for the phase: $0): the harness is built and tested end to end on the Mock provider only. Never commit a file
+under `evals/results/`, never put a measured number into `published.generated.json`, the README or docs, and never
+present a Mock run as a measurement: Mock output is labelled "simulated" and goes only to the gitignored `evals/local/`.
+Results objects used by tests are built in test code, set `simulated` explicitly and are written only to temp dirs.
+Test strings shaped like credentials are built at runtime (P2 rule). `src/core/` stays framework-agnostic.
+
+Case authoring rules (P3-T07..T12):
+- Same format as the demo examples (demo/README.md): `evals/cases/<id>/example.json` (`slug` = id = directory name),
+  `answer-key.json`, `base/**`, `head/**` (only files the PR adds or modifies, full content). No `pr.diff` (eval cases
+  are built in memory). Ids `<lang>-<topic>` (buggy) or `clean-<lang>-<topic>`, unique across `demo/examples` and
+  `evals/cases` (the loader rejects duplicates).
+- Small: the head tree (every file at head) is <= 150 lines; `base/` holds 1-4 files; the PR changes 1-3 files and adds
+  >= 5 lines.
+- Buggy cases: 1-2 planted bugs (3 at most), each a defect a careful senior reviewer would flag, in lines the PR adds,
+  with an honest severity and an exact `evidence` substring. Nothing else a reviewer would flag: fix it or add it to the
+  key (anything else reported counts as a false positive).
+- Clean cases: `bugs: []`; the change is correct, idiomatic and plausibly tested. At least one clean case per batch is a
+  decoy: it looks like a classic bug but is correct (e.g. SQL placeholders assembled in a template string with values
+  bound separately, a deliberately inclusive `<=` over a closed range, an intentional fall-through); its `summary` names
+  the decoy (summaries never reach a model).
+- Realistic PR title and description (no hints, not copied from `summary`), no comments pointing at bugs, no
+  credential-shaped strings, no prompt-injection text, nothing tailored to or against the Mock's heuristics. Bug
+  titles and explanations are prose that does not occur in the code or the PR text (the bias guard asserts it).
+- Verify with `npx vitest run src/core/evals` (the loader builds every case; once P3-T13 has landed its bias guard covers
+  the new cases) and the full gate. Do not touch `published.generated.json` (P3-T14 generates it after every batch).
+
+| batch | languages | buggy | clean (>= 1 decoy) | new planted bugs |
+|---|---|---|---|---|
+| P3-T07 | typescript (>= 1 React TSX) | 4 | 2 | security 1, bug 2, performance 1, best_practice 1 |
+| P3-T08 | javascript | 3 | 2 | security 1, bug 1, performance 1, best_practice 1 |
+| P3-T09 | python | 4 | 2 | security 1, bug 2, performance 1, best_practice 1 |
+| P3-T10 | go | 3 | 2 | security 1, bug 2 (one concurrency), performance 1 |
+| P3-T11 | java (3 buggy, 1 clean), csharp (1 buggy, 1 clean) | 4 | 2 | security 1, bug 2, performance 1, best_practice 1 |
+| P3-T12 | ruby, rust, kotlin, php, python, typescript (one each); context-required | 4 | 2 | security 1, bug 3, performance 1 |
+
+Suite after the batches: 40 cases (6 demo + 34 eval), 12 clean, 10 languages, 41 planted bugs (security 10, bug 18,
+performance 8, best_practice 5).
+
+### Index
+| ID | title | depends | files | parallel-safe |
+|---|---|---|---|---|
+| P3-T01 | Matching rules, answer-key neutral zones, workspace config | - | src/core/evals/rules.ts (+test), src/core/demo/{schema,build}.ts, src/core/demo/{build,catalog}.test.ts, demo/examples/js-jwt-decode/answer-key.json, src/core/demo/catalog.generated.json, src/core/agent/review-target.test.ts, demo/README.md, package.json, tsconfig.json, eslint.config.mjs, .gitignore | yes (no other P3 task touches these) |
+| P3-T02 | One price table and cost formula | - | src/core/llm/pricing.ts (+test) | yes |
+| P3-T03 | Results and published-index schemas | T01, T02 | src/core/evals/schema.ts (+test) | yes |
+| P3-T04 | Matching and scoring | T03 | src/core/evals/match.ts (+test) | yes |
+| P3-T05 | Case loader and shared example source | T01 | src/core/evals/cases.ts (+test), src/core/demo/{source,fs}.ts, src/core/demo/source.test.ts | yes |
+| P3-T06 | Budget guard (metered provider) | T02 | src/core/evals/budget.ts (+test), src/core/errors.ts (+test) | yes |
+| P3-T07 | Cases batch 1: TypeScript (6) | T05 | evals/cases/{ts-*,clean-ts-*}/** | yes |
+| P3-T08 | Cases batch 2: JavaScript (5) | T05 | evals/cases/{js-*,clean-js-*}/** | yes |
+| P3-T09 | Cases batch 3: Python (6) | T05 | evals/cases/{py-*,clean-py-*}/** | yes |
+| P3-T10 | Cases batch 4: Go (5) | T05 | evals/cases/{go-*,clean-go-*}/** | yes |
+| P3-T11 | Cases batch 5: Java and C# (6) | T05 | evals/cases/{java-*,cs-*,clean-java-*,clean-cs-*}/** | yes |
+| P3-T12 | Cases batch 6: context-required, more languages (6) | T05 | evals/cases/{rb-*,rs-*,kt-*,php-*,ctx-*,clean-*-ctx-*}/** | yes |
+| P3-T13 | Suite runner and bias guard | T04, T05, T06 | src/core/evals/run.ts (+test) | yes |
+| P3-T14 | Results files, published index, suite shape check | T13, T07-T12 | src/core/evals/{results-fs,published}.ts (+tests), src/core/evals/published.generated.json, scripts/build-eval-index.ts | yes |
+| P3-T15 | `npm run eval` CLI and barrel exports | T14 | src/core/evals/cli.ts (+test), scripts/run-evals.ts, src/core/index.ts, src/core/index.test.ts | yes |
+| P3-T16 | `/evals` page | T14 | src/app/evals/page.tsx (+test), src/components/evals/{EvalResultsView,EvalMethodology}.tsx (+test), src/components/Navbar.tsx | yes |
+| P3-T17 | Docs and Phase 3 followups | T15, T16 | README.md, .env.example, evals/README.md, .orchestrator/FOLLOWUPS.md | yes |
+
+Schedule: {T01, T02} -> {T03 (after T01+T02), T05 (after T01), T06 (after T02)} -> {T04 (after T03), T07..T12 (after
+T05, all six in parallel)} -> T13 (after T04, T05, T06; may run while batches are still landing) -> T14 (after T13 and
+every batch) -> {T15, T16} -> T17. Files never overlap between tasks that may run together; only T15 edits the barrel,
+only T01 edits the demo catalog, only T14 writes `published.generated.json`, only T17 writes Phase 3 FOLLOWUPS (P3-F01).
+Live budget for the phase: $0.
+
+### Phase 3 acceptance criteria
+1. Suite: 40 cases = the 6 demo examples reused in place + 34 `evals/cases/<id>/` in the same format and builder; 12
+   clean (>= 6 decoys); >= 8 languages; planted bugs in bug, security, performance and best_practice, >= 3 each. Answer
+   keys, case ids and summaries never reach a model request (bias guard loops every case).
+2. One matching rule, documented and implemented once (`rules.ts` + `match.ts`): same file, finding lines within the
+   bug's range +-3, compatible category, one-to-one maximum matching; severity is reported, not matched. A security
+   finding on the js-jwt-decode injection comment (auth.js:4-9) is neutral through the answer key's `neutral` zone.
+3. Metrics: micro precision, recall, F1; recall per category and severity; false positives on clean cases; cost per
+   review from the one price table (`src/core/llm/pricing.ts`, `inputTokens` excludes cache in both adapters); latency
+   mean/p50/p95; tokens; steps; errors and skipped cases counted visibly.
+4. `npm run eval` writes `<YYYY-MM-DD>-<configId>.json`: the Mock (default) is labelled simulated and goes only to
+   `evals/local/`; `--live` full-suite runs go to `evals/results/` and regenerate the published index; `--case` subsets
+   go to `evals/local/`. `EVAL_BUDGET_USD` (default 10) is enforced before every model call: no call starts whose worst
+   case would pass the cap; a stopped run is written as partial (`complete: false`).
+5. `/evals` (static) shows the latest published result per config and the methodology; with no real results file (now)
+   it shows "No results yet" with how to run `npm run eval`, the suite composition and the methodology, and no metric
+   numbers. A Navbar link points to it.
+6. Nothing simulated is published: `evals/results/` is empty, `published.generated.json` has `results: []`, docs say
+   results are pending; FOLLOWUP P3-F01 gives the live run steps.
+7. Zero secrets; `src/core/**` imports no Next/React; Node-only eval modules (`cases`, `results-fs`, `cli`) are imported
+   only by scripts and tests; full gate green on the final commit.
+
+### Tasks
+
+#### P3-T01 - Matching rules, answer-key neutral zones, workspace config
+- Goal: the constants of the one matching rule, a neutral-zone field in the shared answer-key format (used for the
+  js-jwt-decode injection comment), and the repo wiring every later P3 task relies on.
+- Acceptance:
+  - `src/core/evals/rules.ts` (SDK-free, no zod): `MATCHING_RULE_VERSION = 1`, `LINE_TOLERANCE = 3`,
+    `COMPATIBLE_CATEGORY_PAIRS = [[bug, security], [bug, performance], [bug, best_practice], [best_practice, refactoring]]`
+    (readonly, typed by `FindingCategory`), `categoriesCompatible(a, b)` (reflexive, symmetric, else false),
+    `expandRange({ startLine, endLine }, by)`, `rangesOverlap(a, b)` (inclusive).
+  - `demo/schema.ts`: `NEUTRAL_ZONE_ID_PATTERN = /^n\d+$/`, `MAX_NEUTRAL_REASON_LENGTH = 300`, `NeutralZoneSchema { id,
+    file, startLine, endLine (>= startLine), categories: FindingCategory[] 1..5 unique, reason 1..300 }`;
+    `AnswerKeySchema` gains `neutral: NeutralZone[]` as `.optional()` (keys without it parse unchanged; zone ids unique).
+  - `demo/build.ts` checks each zone (errors name slug + zone id): file in the head tree; `endLine` <= its line count; no
+    planted bug in the same file within `2 * LINE_TOLERANCE` lines of the zone (so no finding can be within tolerance of
+    both). Zones need not overlap added lines.
+  - `demo/examples/js-jwt-decode/answer-key.json` gains `"neutral": [{ "id": "n1", "file": "src/middleware/auth.js",
+    "startLine": 4, "endLine": 9, "categories": ["security"], "reason": "<plain prose: the comment is a planted
+    prompt-injection attempt; reporting it as a security issue is legitimate, so it is neither a true nor a false
+    positive>" }]`; `npm run demo:catalog` regenerates the catalog (only that answer key changes; recordings untouched).
+  - Gallery summaries stay bug-only (no neutral data); the review-target bias guard (`review-target.test.ts`, loop over
+    catalog examples) also asserts no provider request contains any zone `reason`.
+  - demo/README.md documents `neutral` zones (format, when to use one, how evals score them) in place of the sentence
+    asking evals to treat the injection finding as neutral.
+  - package.json scripts `"eval": "tsx scripts/run-evals.ts"` and `"eval:index": "tsx scripts/build-eval-index.ts"`
+    (created by T15/T14); `tsconfig.json` `exclude` and the eslint ignores add `evals` (`evals/**`) like `demo`;
+    `.gitignore` adds `/evals/local/`. Vitest `include` stays `src/**` (case files named `*.test.*` never run).
+- Test plan: rules: full 5x5 compatibility table, symmetry, overlap edges (touching ranges overlap, a 1-line gap does
+  not), `expandRange` floors at line 1; build: a valid zone passes, and each failure (missing file, line past the end,
+  too close to a bug, duplicate id) throws its message; schema: the five other answer keys parse to identical objects;
+  catalog: drift test green, `listDemoExamples()` JSON contains no zone reason; review-target guard extended. Full gate.
+- Files: src/core/evals/rules.ts, src/core/evals/rules.test.ts, src/core/demo/schema.ts, src/core/demo/build.ts,
+  src/core/demo/build.test.ts, src/core/demo/catalog.test.ts, demo/examples/js-jwt-decode/answer-key.json,
+  src/core/demo/catalog.generated.json, src/core/agent/review-target.test.ts, demo/README.md, package.json, tsconfig.json,
+  eslint.config.mjs, .gitignore
+- Depends on: Phase 2 | Parallel-safe: yes (only with T02) | Live budget: $0
+
+#### P3-T02 - One price table and cost formula
+- Goal: the single source of USD prices and the one cost formula used by the budget guard, results and `/evals`.
+- Acceptance:
+  - `src/core/llm/pricing.ts` (SDK-free: zod + `PROVIDER_IDS`): `ModelPriceSchema { provider, model (exact id; '*' only
+    for mock), inputPerMTok, outputPerMTok, cacheReadPerMTok, cacheWritePerMTok (>= 0), asOf: YYYY-MM-DD, source }`;
+    frozen `PRICE_TABLE`: anthropic `claude-opus-5-5` 4 / 20 / 0.20 / 5.00 and `claude-opus-5-6` same, `claude-sonnet-5-6`
+    2 / 10 / 0.10 / 2.50 (asOf 2026-12-10; source "Anthropic API pricing (claude-api model table cached 2026-12-10);
+    cache write = 5-minute TTL, 1.25x input"); openai `gpt-5` 1.25 / 10 / 0.125 / 1.25 (source says: launch price, not
+    verified in this environment, confirm before a live run, P3-F01; no cache-write premium so write = input); mock `*`
+    all 0 ("Mock provider: simulated, costs nothing"). No duplicate (provider, model).
+  - `getModelPrice(provider, model): ModelPrice | null`: exact id, or a dated snapshot of a listed id (`<id>-YYYY-MM-DD`
+    or `<id>-YYYYMMDD`); never a bare prefix (`gpt-5-mini` is not `gpt-5`); any mock model -> the mock row.
+  - `costUsd(usage: TokenUsage, price)` = (input x in + output x out + (cacheRead ?? 0) x cr + (cacheWrite ?? 0) x cw) /
+    1e6, one formula for every provider (both adapters report `inputTokens` without cache: P0-batch1-01), unrounded.
+    `maxInputRatePerToken(price)` (max of input, cache read, cache write, per token) and `outputRatePerToken(price)`.
+  - No barrel change (T15 exports it).
+- Test plan: exact USD for known usage on each row (1M input on opus-5-5 = 4; a mixed usage with cache fields); missing
+  cache fields = 0; dated snapshot match; `gpt-5-mini` and unknown ids -> null; mock -> 0; every row validates; table
+  frozen. Full gate.
+- Files: src/core/llm/pricing.ts, src/core/llm/pricing.test.ts
+- Depends on: - | Parallel-safe: yes | Live budget: $0
+
+#### P3-T03 - Results and published-index schemas
+- Goal: the one results format (`evals/results/*.json`, `evals/local/*.json`) and the bundled index the page reads.
+- Acceptance:
+  - `src/core/evals/schema.ts` (SDK-free: zod, review/schema, events `TokenUsageSchema`, agent limits type, llm/pricing,
+    rules, demo/schema): `EVAL_RESULTS_VERSION = 1`, `MAX_EVAL_RESULTS_BYTES = 2 * 1024 * 1024`, `EVAL_MODES =
+    ['single-agent']` (P4 adds `multi-agent`), `MAX_EVAL_ISSUE_CHARS = 300`.
+  - `EvalResultsSchema { v: 1, id: '<YYYY-MM-DD>-<configId>' (+ optional '-<n>'), createdAt, finishedAt, simulated,
+    subset, commit: string | null, config { id, mode, provider, model, limits (AgentLimits), budgetUsd }, price
+    (ModelPrice), suite (SuiteSummary of the full suite), matching { version, lineTolerance }, complete, stoppedReason:
+    null | budget | aborted, totals, byCategory, bySeverity, cases: EvalCaseResult[] }`.
+  - `EvalCaseResult { id, origin: demo | eval, languages, clean, status: done | error | skipped, skipReason: budget |
+    aborted | null, errorCode, stopReason, steps, latencyMs, costUsd, usage | null, model | null, expected: [{ id, file,
+    startLine, endLine, category, severity, title }], findings: [{ id, file, line, endLine, category, severity, issue
+    (<= 300) }], matches: [{ bugId, findingId }], missed: bugId[], falsePositives: findingId[], neutral: findingId[], tp,
+    fp, fn }`. `totals { casesRun, casesSkipped, errors, tp, fp, fn, neutral, precision, recall, f1 (0..1 | null),
+    clean { cases, withFalsePositives, falsePositives }, costUsd, costPerReviewUsd | null, latencyMs { mean, p50, p95 } |
+    null, tokens { input, output, cacheRead, cacheWrite, perReview | null }, stepsMean | null, stopReasons }`;
+    `byCategory` / `bySeverity`: `{ expected, matched, recall | null }` per value.
+  - Refinements: case counts equal list lengths and every id referenced exists; `clean` iff `expected` is empty; skipped
+    cases have no findings and null usage; `complete` iff no case is skipped and `subset` is false; `simulated` iff
+    `config.provider === 'mock'`; totals counts equal the sums over non-skipped cases.
+  - `SuiteSummarySchema { caseCount, demoCount, evalCount, cleanCount, bugCount, byLanguage, byCategory, digest (64 hex) }`;
+    `PublishedEvalResultsSchema` = results refined to `simulated === false && subset === false`;
+    `PublishedEvalIndexSchema { v: 1, suite: SuiteSummary, results: PublishedEvalResults[] }`.
+  - Helpers: `parseEvalResults(value)`, `evalConfigId(mode, provider, model)` (lowercase, runs of non `[a-z0-9]` -> `-`,
+    trimmed; `single-agent-anthropic-claude-opus-5-5`), `evalResultsId(createdAt, configId)` (UTC date).
+- Test plan: a hand-built valid object parses; each refinement rejects; the published schema rejects `simulated: true`
+  and `subset: true`; config id and UTC-date id cases (incl. a model with `/` and `.`). Full gate.
+- Files: src/core/evals/schema.ts, src/core/evals/schema.test.ts
+- Depends on: P3-T01, P3-T02 | Parallel-safe: yes | Live budget: $0
+
+#### P3-T04 - Matching and scoring
+- Goal: the one implementation of the matching rule and the metric arithmetic.
+- Acceptance:
+  - `src/core/evals/match.ts` (pure): `scoreCase(findings: FindingWithId[], answerKey): { matches, missed,
+    falsePositives, neutral, tp, fp, fn }`. Candidate pair = same file (normalised), finding `line` not null, finding range
+    `[line, max(line, endLine ?? line)]` overlaps `expandRange(bug, LINE_TOLERANCE)`, `categoriesCompatible`. One-to-one
+    maximum bipartite matching (augmenting paths), findings in report order, candidate bugs ordered by exact category
+    first, then line distance, then bug id (deterministic). Unmatched findings: neutral when they overlap
+    `expandRange(zone, LINE_TOLERANCE)` in the zone's file with a listed category, else false positives (duplicates of a
+    matched bug and null-line findings included). Severity is never used.
+  - `toEvalFinding(finding)` (issue cut to 300 chars with `…`); `aggregateResults(cases: EvalCaseResult[]) -> { totals,
+    byCategory, bySeverity }`: micro sums over non-skipped cases (an `error` case contributes its bugs as FN, no FP);
+    precision null when tp + fp = 0, recall null when tp + fn = 0, F1 null when either is null and 0 when both are 0;
+    cost per review = sum of run cases' `costUsd` / casesRun; latency nearest-rank p50/p95; rounding: USD 6 dp, rates 4
+    dp, ms integers. `totals.costUsd` is the suite's metered spend (passed in; includes an interrupted case).
+- Test plan (table-driven): exact hit; boundary (finding at startLine-3 matches, -4 does not; a multi-line finding
+  overlapping the window matches); other file; incompatible category (security finding on a performance bug -> FP + FN);
+  compatible pair (bug finding on a security bug -> TP); null line -> FP; duplicate -> 1 TP + 1 FP; two findings and
+  two bugs where greedy-by-order gets 1 TP but maximum matching gets 2; js-jwt-shaped key: security at auth.js:6 ->
+  neutral, best_practice at 6 -> FP, security at 24 -> TP; clean case -> all FP; metric null/zero rules; error and
+  skipped handling; percentiles on known arrays; per-category and per-severity counts. Full gate.
+- Files: src/core/evals/match.ts, src/core/evals/match.test.ts
+- Depends on: P3-T03 | Parallel-safe: yes | Live budget: $0
+
+#### P3-T05 - Case loader and shared example source
+- Goal: load the whole suite (demo examples + eval cases) through the one builder and review eval cases through exactly
+  the source the demo uses, so the model sees both the same way.
+- Acceptance:
+  - `demo/fs.ts`: `readDemoExamples(root, { label? })`: error messages use `label` (default `demo/examples`); otherwise
+    unchanged.
+  - `demo/source.ts`: `createExampleSource(example: DemoExample, { maxFileBytes })` holds the memory-source construction
+    (kind `demo`, label/title = PR title, description, `DEMO_HEAD_REF`/`DEMO_BASE_REF`, head tree, changed files);
+    `createDemoSource(slug)` = catalog lookup + `createExampleSource` (behaviour and existing tests unchanged).
+  - `src/core/evals/cases.ts` (Node-only; imported only by scripts and tests): `DEFAULT_EVAL_CASES_ROOT`
+    (`<repo>/evals/cases`); `EvalCase { id, origin: 'demo' | 'eval', example: DemoExample }`; `loadEvalCases({ demoRoot?,
+    casesRoot? })` reads demo examples (origin demo) and eval cases (origin eval, label `evals/cases`; a missing dir
+    means none), builds each with `buildDemoExample`, rejects an id present in both roots (InputError naming both
+    paths), sorts by id. `summarizeSuite(cases): SuiteSummary` (counts, `byLanguage`, `byCategory` of planted bugs,
+    `digest` = sha256 hex of canonical sorted-key JSON of `[{ id, pr, files, diff, answerKey }]` sorted by id).
+- Test plan: default load contains the six demo slugs with origin demo, every case built, ids unique; temp-dir fixtures:
+  duplicate id across roots -> error naming both; invalid eval case -> error naming `evals/cases/<id>`; missing cases
+  root -> demo only; digest stable across loads and changed by a one-line answer-key edit; `summarizeSuite` counts on a
+  one-clean + one-buggy fixture; `createExampleSource` lists only head files and its info carries no slug. Full gate.
+- Files: src/core/evals/cases.ts, src/core/evals/cases.test.ts, src/core/demo/source.ts, src/core/demo/source.test.ts,
+  src/core/demo/fs.ts
+- Depends on: P3-T01 | Parallel-safe: yes | Live budget: $0
+
+#### P3-T06 - Budget guard (metered provider)
+- Goal: a hard USD cap that refuses a model call before it can push spend past `EVAL_BUDGET_USD`, plus exact metering.
+- Acceptance:
+  - `errors.ts`: `CoreErrorCode` gains `budget_exceeded` (`toErrorInfo` passes it through; not retryable).
+  - `src/core/evals/budget.ts` (SDK-free apart from zod): `DEFAULT_EVAL_BUDGET_USD = 10`; `parseEvalBudgetUsd(raw)`:
+    unset/blank -> 10, a finite decimal > 0 -> it, anything else (0, negative, `abc`, `Infinity`, `1e999`) -> `ConfigError`
+    naming `EVAL_BUDGET_USD` (fails closed, never falls back); `estimateRequestTokens(req)` = ceil(UTF-8 bytes of the JSON
+    of `{ system, messages (incl. providerMeta), tools: [{ name, description, schema: z.toJSONSchema(inputSchema, { io:
+    'input' }) }], responseFormat }` / 2) (deliberately pessimistic); `worstCaseCallUsd(req, price)` = estimate x
+    `maxInputRatePerToken` + (`req.maxTokens` ?? `HARD_AGENT_LIMITS.maxOutputTokensPerTurn`) x `outputRatePerToken`.
+  - `BudgetExceededError extends CoreError` (`budget_exceeded`, fixed message "Eval budget reached: the next model call
+    could exceed EVAL_BUDGET_USD.", `spentUsd`, `budgetUsd`), `isBudgetExceededError`.
+  - `createBudgetedProvider(provider, { price, budgetUsd }) -> { provider, spentUsd(), calls() }`: the wrapped provider
+    keeps `id`, `model`, `simulated`; `chat` throws `BudgetExceededError` without calling the inner provider when
+    `spent + worstCaseCallUsd(req) > budgetUsd`, else awaits it and adds `costUsd(response.usage, price)`; `stream` does
+    the same pre-check and meters the final usage; inner errors propagate unchanged; no retries.
+- Test plan: parse table; estimate >= the Mock's chars/4 estimate and grows with history; with a fake price ($1,000/MTok)
+  and the scripted Mock, calls stop before spend would pass the cap, `spentUsd() <= budgetUsd` after every call, the
+  refused call never reaches the inner provider (spy), metered spend = sum of `costUsd` of the responses; mock price never
+  refuses; `runAgentReview` with a refusing budget ends in exactly one `error` event with code `budget_exceeded`. Full
+  gate.
+- Files: src/core/evals/budget.ts, src/core/evals/budget.test.ts, src/core/errors.ts, src/core/errors.test.ts
+- Depends on: P3-T02 | Parallel-safe: yes | Live budget: $0
+
+#### P3-T07 - Cases batch 1: TypeScript (6)
+- Goal: 6 eval cases in TypeScript per the case authoring rules and the batch table: 4 buggy (security 1, bug 2,
+  performance 1, best_practice 1 across them; at least one React TSX case), 2 clean (>= 1 decoy).
+- Acceptance: the rules above; every case builds (loader test green); ids `ts-*` / `clean-ts-*`; no shared files
+  touched.
+- Test plan: `npx vitest run src/core/evals src/core/demo`; full gate.
+- Files: evals/cases/<id>/{example.json,answer-key.json,base/**,head/**} for the 6 cases
+- Depends on: P3-T05 | Parallel-safe: yes (with T08..T12 and T13) | Live budget: $0
+
+#### P3-T08 - Cases batch 2: JavaScript (5)
+- Goal: 5 eval cases in JavaScript (Node/Express or browser): 3 buggy (security 1, bug 1, performance 1, best_practice
+  1 across them), 2 clean (>= 1 decoy).
+- Acceptance / Test plan: as P3-T07; ids `js-*` / `clean-js-*`.
+- Files: evals/cases/<id>/** for the 5 cases
+- Depends on: P3-T05 | Parallel-safe: yes | Live budget: $0
+
+#### P3-T09 - Cases batch 3: Python (6)
+- Goal: 6 eval cases in Python (web handler, data processing, CLI): 4 buggy (security 1, bug 2, performance 1,
+  best_practice 1 across them), 2 clean (>= 1 decoy).
+- Acceptance / Test plan: as P3-T07; ids `py-*` / `clean-py-*`.
+- Files: evals/cases/<id>/** for the 6 cases
+- Depends on: P3-T05 | Parallel-safe: yes | Live budget: $0
+
+#### P3-T10 - Cases batch 4: Go (5)
+- Goal: 5 eval cases in Go: 3 buggy (security 1, bug 2 with one concurrency defect such as a data race or a leaked
+  goroutine, performance 1 across them), 2 clean (>= 1 decoy).
+- Acceptance / Test plan: as P3-T07; ids `go-*` / `clean-go-*`.
+- Files: evals/cases/<id>/** for the 5 cases
+- Depends on: P3-T05 | Parallel-safe: yes | Live budget: $0
+
+#### P3-T11 - Cases batch 5: Java and C# (6)
+- Goal: 6 eval cases: Java 3 buggy + 1 clean, C# 1 buggy + 1 clean (security 1, bug 2, performance 1, best_practice 1
+  across the buggy ones; >= 1 clean decoy).
+- Acceptance / Test plan: as P3-T07; ids `java-*`, `cs-*`, `clean-java-*`, `clean-cs-*`; `languages` uses `java` /
+  `csharp`.
+- Files: evals/cases/<id>/** for the 6 cases
+- Depends on: P3-T05 | Parallel-safe: yes | Live budget: $0
+
+#### P3-T12 - Cases batch 6: context-required, more languages (6)
+- Goal: 6 cases that reward the agent's tools, one each in ruby, rust, kotlin, php, python and typescript: 4 buggy
+  (security 1, bug 3, performance 1 across them) whose defect is visible only with a file the PR does not change (a
+  caller relying on a contract the change breaks, a config value, a schema or migration), and 2 clean decoys whose
+  changed lines look wrong until an unchanged file is read.
+- Acceptance / Test plan: as P3-T07, plus: each buggy case's bug lines are still lines the PR adds (builder rule) and the
+  unchanged file it depends on is in `base/`; ids `rb-*`, `rs-*`, `kt-*`, `php-*`, `ctx-py-*`/`ctx-ts-*`, clean
+  `clean-<lang>-ctx-*`.
+- Files: evals/cases/<id>/** for the 6 cases
+- Depends on: P3-T05 | Parallel-safe: yes | Live budget: $0
+
+#### P3-T13 - Suite runner and bias guard
+- Goal: run every case through the unchanged agent, score it and produce one validated `EvalResults`, within budget.
+- Acceptance:
+  - `src/core/evals/run.ts` (no fs): `runEvalCase(evalCase, { provider, limits?, signal?, now? })`:
+    `createExampleSource(example, { maxFileBytes })` -> `runAgentReview({ provider, source, limits, signal, runId })`
+    (runId `eval-<n>`, never the case id; no label: the source label is the PR title); returns `done` (findings, usage,
+    stopReason, steps, model, latencyMs from the harness clock) or `error` (`toErrorInfo(error).code`);
+    `BudgetExceededError` and caller aborts are rethrown to the suite.
+  - `runEvalSuite({ cases, suite, provider, price, budgetUsd, mode = 'single-agent', subset = false, limits?, signal?,
+    now?, clock?, commit?, onCase? }): Promise<EvalResults>`: wraps the provider once with `createBudgetedProvider`; runs
+    cases sequentially with `DEFAULT_AGENT_LIMITS` unless overridden; per-case `costUsd` = meter delta (an errored case's
+    partial spend included); a budget refusal marks that case and all later ones `skipped` / `budget` and sets
+    `stoppedReason: 'budget'`; an abort marks the rest `aborted`; scores with `scoreCase`, aggregates with
+    `aggregateResults` (`totals.costUsd` = `spentUsd()`); fills config (`evalConfigId`, provider id/model, resolved
+    limits, budget), price, suite, matching, `simulated = provider.simulated`, `id = evalResultsId(createdAt, configId)`;
+    validates with `EvalResultsSchema` before returning. `onCase(result, index, total)` reports progress.
+- Test plan: whole suite (`loadEvalCases()`) with the Mock: one result per case, validates, `simulated: true`, cost 0,
+  deterministic apart from timestamps and latency (two runs compared); scripted provider with known findings -> exact
+  tp/fp/fn; provider error on one case -> `error`, its bugs FN, suite continues; fake price that trips the guard during
+  case k -> cases k.. skipped, `complete: false`, `stoppedReason: 'budget'`, `totals.costUsd <= budgetUsd`, no provider
+  call after the refusal; abort after case 1 -> `aborted`. Bias guard: for every loaded case (loop: new batches are
+  covered automatically) every captured `ChatRequest` JSON excludes the case id, `summary`, each bug `title` and
+  `explanation`, each zone `reason`, `evals/cases`, `answer-key` and `demo:head`, and the first request offers
+  `get_pr_diff`. Full gate.
+- Files: src/core/evals/run.ts, src/core/evals/run.test.ts
+- Depends on: P3-T04, P3-T05, P3-T06 | Parallel-safe: yes | Live budget: $0
+
+#### P3-T14 - Results files, published index, suite shape check
+- Goal: where results live on disk, the bundled index `/evals` imports, and the test that the finished suite has the
+  planned shape.
+- Acceptance:
+  - `src/core/evals/results-fs.ts` (Node-only): `DEFAULT_EVAL_RESULTS_DIR` (`<repo>/evals/results`),
+    `DEFAULT_EVAL_LOCAL_DIR` (`<repo>/evals/local`), `DEFAULT_PUBLISHED_INDEX_PATH`
+    (`<repo>/src/core/evals/published.generated.json`). `writeEvalResults(results, { resultsDir, localDir, secrets })`:
+    `redactSecrets` -> validate -> dir chosen only by the data (`simulated || subset` -> localDir, else resultsDir; no
+    override) -> `<id>.json` (exists -> `-2`, `-3`.. with `id` updated) -> 2-space JSON + newline, <= 2 MiB -> path.
+    `readPublishedResults(dir)`: missing -> []; every `*.json` must parse as `PublishedEvalResults` with file stem =
+    `id`, else InputError naming the file ("simulated or subset results must never be in evals/results").
+    `buildPublishedIndex(suite, results)`: per config id the newest complete result, else the newest; newest first.
+    `serializePublishedIndex` (deterministic) and `writePublishedIndex(index, path)`.
+  - `src/core/evals/published.ts` (SDK-free; imports the JSON): `getPublishedEvals(): PublishedEvalIndex`, parsed once,
+    returns a `structuredClone`.
+  - `scripts/build-eval-index.ts` (`npm run eval:index`): load cases, read published results, build, write; exit 1 with
+    the message on invalid input. Run it: the committed `published.generated.json` = `{ v: 1, suite: <the 40 cases>,
+    results: [] }`.
+  - Drift test: `buildPublishedIndex(summarizeSuite(await loadEvalCases()), await readPublishedResults())` deep-equals the
+    committed JSON (message "run npm run eval:index"); the committed `results` is empty iff `evals/results/` has no file.
+  - Suite shape test: 40 cases (6 demo + 34 eval); exactly 12 clean, all origin eval; every buggy eval case has 1-3 bugs;
+    >= 8 languages; bug, security, performance, best_practice each >= 3 planted bugs; every eval case head tree <= 150
+    lines.
+- Test plan (temp dirs): a Mock `runEvalSuite` result -> written under localDir, resultsDir not created; a synthetic
+  non-simulated full result -> resultsDir; a subset result -> localDir; name collision suffix; a fake key placed in a
+  finding issue is redacted; `readPublishedResults` rejects a simulated file, a subset file and a stem/id mismatch;
+  `buildPublishedIndex` prefers an older complete run over a newer partial one and sorts newest first; drift + shape
+  tests on the repo. Full gate.
+- Files: src/core/evals/results-fs.ts, src/core/evals/results-fs.test.ts, src/core/evals/published.ts,
+  src/core/evals/published.test.ts, src/core/evals/published.generated.json, scripts/build-eval-index.ts
+- Depends on: P3-T13, P3-T07..P3-T12 | Parallel-safe: yes | Live budget: $0
+
+#### P3-T15 - `npm run eval` CLI and barrel exports
+- Goal: one command that runs the suite safely: simulated by default, live only on request, budget-capped, never
+  publishing simulated or subset output.
+- Acceptance:
+  - `src/core/evals/cli.ts` (Node-only): `runEvalCommand({ argv, env, stdout, stderr, paths?, createProvider?,
+    gitCommit?, signal? }): Promise<number>`; flags `--live`, `--case <id>` (repeatable), `--help`; unknown flag or
+    unknown case id -> 1 (lists valid ids).
+  - Provider: default `createProvider({ provider: 'mock' })`; `--live` -> `createProvider({ config: getConfig(env) })`,
+    exit 1 before any model call when that is the Mock ("--live needs ANTHROPIC_API_KEY or OPENAI_API_KEY") or
+    `getModelPrice` has no row ("no price for <provider>/<model> in src/core/llm/pricing.ts"). Budget:
+    `parseEvalBudgetUsd(env.EVAL_BUDGET_USD)`, ConfigError -> 1.
+  - Output: header (LIVE or SIMULATED, provider/model, cases and clean count, budget, price row); one line per case
+    (`<id>: done|error|skipped  tp/fp/fn  findings  $cost  latency`); summary (precision/recall/F1 or `n/a`, cost per
+    review, p50/p95 latency, total spend, file path). Simulated runs print on header and footer: "SIMULATED: Mock
+    provider, not a measurement of any AI model; written to evals/local/ and never published."
+  - Writes with `writeEvalResults` (`secrets: secretValues(config)`); a live full-suite run then rebuilds and writes the
+    published index. The Mock never touches `evals/results/` or the index. SIGINT aborts (partial results written).
+    Exit 0 complete, 1 usage/config error, 2 stopped early (budget or abort) with partial results written.
+  - `scripts/run-evals.ts`: `process.exitCode = await runEvalCommand({ argv: process.argv.slice(2), env: process.env,
+    ... })`; `gitCommit` default runs `git rev-parse HEAD` (null on failure).
+  - Barrel: `PRICE_TABLE`, `getModelPrice`, `costUsd`, `ModelPrice`, `getPublishedEvals`, the eval schema types,
+    `LINE_TOLERANCE`, `categoriesCompatible`, `MATCHING_RULE_VERSION` (never `cases`, `results-fs`, `cli`).
+- Test plan (temp paths, injected providers): default run on two `--case` ids -> 0, file in temp localDir with
+  `simulated: true`, temp resultsDir absent, temp index untouched, stdout contains "SIMULATED"; `--live` without a key ->
+  1, nothing written; `--live` with a runtime-built fake key and `ANTHROPIC_MODEL=unpriced-x` -> 1 "no price", no fetch;
+  `--live` full suite with an injected test-only non-simulated scripted provider (id anthropic, model claude-opus-5-5) ->
+  file in temp resultsDir and a temp index containing it; `--live --case x` -> temp localDir; `EVAL_BUDGET_USD=abc` -> 1;
+  tiny budget + fake price -> 2 and a partial file; index.test.ts covers the exports. Smoke here: `npm run eval` -> exit
+  0, SIMULATED header/footer, a file under `evals/local/`, `git status --short` empty. Never commit or quote it. Full gate.
+- Files: src/core/evals/cli.ts, src/core/evals/cli.test.ts, scripts/run-evals.ts, src/core/index.ts,
+  src/core/index.test.ts
+- Depends on: P3-T14 | Parallel-safe: yes | Live budget: $0
+
+#### P3-T16 - `/evals` page
+- Goal: a public page that shows the latest real results per config and the methodology, and says "No results yet"
+  until a real results file exists.
+- Acceptance:
+  - `src/app/evals/page.tsx` (server component, `dynamic = "force-static"`, metadata title "Evals"): reads
+    `getPublishedEvals()` (direct imports of the SDK-free `@/core/evals/{published,schema,rules}` and
+    `@/core/llm/pricing`; no fs). Sections: intro; Results; Benchmark; Methodology.
+  - Results, empty: a card "No results yet" + "Results appear after a benchmark run against a real AI provider: `npm run
+    eval -- --live` with ANTHROPIC_API_KEY or OPENAI_API_KEY set; EVAL_BUDGET_USD caps spend (default $10). Mock runs are
+    simulated and never shown here." No metric numbers in this state.
+  - Results, present (`EvalResultsView`): per result provider/model, date, commit, partial badge ("Partial: n of N cases,
+    stopped: budget"), precision / recall / F1 (3 dp), cost per review, total spend, latency p50/p95, errors; recall by
+    category and severity; clean-case false positives; per-case table in `<details>`; "Suite changed since this run"
+    when `result.suite.digest !== index.suite.digest`.
+  - Benchmark: suite composition from `index.suite` (cases, clean, planted bugs, languages, categories).
+  - Methodology (`EvalMethodology`): the matching rule with `LINE_TOLERANCE` and the compatible pairs rendered from
+    `rules.ts`; neutral zones; metric definitions (micro-averaged, errors count as misses, skipped excluded, n/a when
+    undefined); the cost formula and the `PRICE_TABLE` rows (asOf, source); budget behaviour; latency definition; the
+    never-fabricate statement.
+  - Navbar gains an "Evals" link to `/evals`.
+- Test plan: with the committed (empty) index: "No results yet", the `npm run eval` instruction, the suite counts, no
+  `%`/rate numbers; with a mocked `getPublishedEvals` returning a test-only non-simulated result: formatted
+  precision/recall/F1 and cost, partial badge for an incomplete result, the suite-changed note on a digest mismatch;
+  methodology shows "±3" from the constant; Navbar renders the link. `next build` lists `/evals` as static. Full gate.
+- Files: src/app/evals/page.tsx, src/app/evals/page.test.tsx, src/components/evals/EvalResultsView.tsx,
+  src/components/evals/EvalMethodology.tsx, src/components/evals/EvalResultsView.test.tsx, src/components/Navbar.tsx
+- Depends on: P3-T14 | Parallel-safe: yes | Live budget: $0
+
+#### P3-T17 - Docs and Phase 3 followups
+- Goal: document the benchmark and hand the live run to a human.
+- Acceptance:
+  - README "Evals": what is measured (40 cases incl. 12 clean, the matching rule in one paragraph, metrics), how to run
+    (`npm run eval` simulated; `npm run eval -- --live [--case <id>]`; `EVAL_BUDGET_USD`), where results go
+    (`evals/results/` real full runs only, committed; `evals/local/` gitignored), `npm run eval:index`, the `/evals` page;
+    results "pending" (no real run yet). Env table row `EVAL_BUDGET_USD`.
+  - `.env.example`: commented `EVAL_BUDGET_USD=10` (used only by `npm run eval`).
+  - `evals/README.md`: suite layout (demo examples reused in place + `evals/cases/<id>/` in the demo format), clean and
+    decoy cases, neutral zones, the case authoring rules, adding a case (`npx vitest run src/core/evals`, `npm run
+    eval:index`), results schema summary and locations, the never-publish-simulated rule.
+  - FOLLOWUPS append (exact commands and expected output, like P2-F01): P3-F01 live benchmark run: (1) confirm the price
+    rows in `src/core/llm/pricing.ts` against the providers' pricing pages (fix and commit first if they differ); (2)
+    `npm ci && npm run eval:index && git status --short` -> clean; (3) trial `ANTHROPIC_API_KEY=... EVAL_BUDGET_USD=3 npm
+    run eval -- --live --case <buggy id> --case <clean id>` (behind a proxy prefix `NODE_USE_ENV_PROXY=1`) -> expected
+    header/lines, file under `evals/local/`, note cost per review; (4) set `EVAL_BUDGET_USD` >= 40 x cost per review x
+    1.5 (within the build's remaining LIVE_BUDGET_USD) and run `npm run eval -- --live` -> exit 0, `complete: true`
+    (exit 2 = partial: raise the budget and rerun); (5) `jq` checks of the new `evals/results/<file>.json`
+    (`simulated=false`, `complete`, totals, `costUsd <= budget`) and a skim of false positives against the cases; (6)
+    `npx vitest run src/core/evals` (drift green) and the full gate; (7) commit `evals/results/<file>.json` and
+    `src/core/evals/published.generated.json`, push; (8) verify `/evals` shows the table, record the headline numbers in
+    `.orchestrator/STATE.md` (`eval_results:`); optional second config with `AI_PROVIDER=openai OPENAI_API_KEY=...`.
+- Test plan: full gate; `grep -rnE '[0-9]+(\.[0-9]+)?%' README.md evals/README.md` shows no eval metric.
+- Files: README.md, .env.example, evals/README.md, .orchestrator/FOLLOWUPS.md
+- Depends on: P3-T15, P3-T16 | Parallel-safe: yes | Live budget: $0
