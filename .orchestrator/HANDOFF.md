@@ -1,14 +1,19 @@
 # HANDOFF (orchestrator resume note)
-- Current phase: 1 (Make it an agent). Planning.
+- Current phase: 1 (Make it an agent). 14 tasks P1-T01..T14.
 - Phase 1 starting sha: c7ac14e
-- Last pushed sha: c7ac14e (Phase 0 complete, gate green)
-- Done: Phase 0 (P0-plan, T01-T09, gate)
-- Next: Phase 1 PLANNER (template A) → tasks
+- Last pushed sha: c7ac14e (Phase 0 complete)
+- Done: P1-T01, T02, T03, T05, T06 (last commit 8402277)
+- In flight: batch {T04, T07, T12} parallel → batch verifier
+- Next: {T08, T09} parallel → T10 solo → T11 → {T13, T14} parallel → PHASE GATE
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
-- Open risks: no AI key → adapters tested with fakes only; no VERCEL_TOKEN → deploy FOLLOWUP P0-F01; docker daemon down → P4 sandbox via mocks; GITHUB_TOKEN is set (Octokit live reads possible)
-- Notes: client components import from @/core/review/schema (barrel pulls SDKs); getStore() can throw ConfigError; inputTokens excludes cache in both adapters; SSE route should set own maxDuration (P0-gate-01); CI runs only on master push + PRs
+- Open risks: no AI key; no VERCEL_TOKEN (P0-F01); docker daemon down; GitHub proxy reaches only lawry98/codereview-ai
+- Notes: client components import from @/core/review/schema or @/core/source/types (barrel pulls SDKs); SSE route maxDuration set deliberately (300)
+- P1-T07: search_code maps InputError+SourceError → ok:false; '.'/'' invalid_path, null = root; read_file line numbering split('\n') strip '\r'; reuse availableAgentTools(hasDiff)
+- P1-T04: wrap Octokit calls as throw toSourceError(e, { authenticated, signal })
+- P1-T10: barrel adds SourceError, RUN_STOP_REASONS, isTerminalEvent, untrusted helpers, agent prompt builders
+- Subagents starting servers: free port, stop only own PID
 - GATE: npm run lint && npm run typecheck && npm test && npm run build
-- P1-T07 notes (from T05): search_code must map InputError (bad query) + SourceError → ok:false; '.'/'' are invalid_path, null = root; read_file numbers lines by split('\n') stripping trailing '\r'
-- P1-T07 notes (from T06): reuse availableAgentTools(hasDiff) from agent/prompt.ts. P1-T10: barrel may add untrusted helpers + agent prompt builders
-- P1-T04 notes (from T03): wrap Octokit calls as throw toSourceError(e, { authenticated, signal }); 403 w/o rate-limit → auth
+- P1-T13 (from T12): RunTimeline renders nothing with 0 events → page shows hook error itself; status=error w/o terminal event → component shows 'Run interrupted', page must not double-alert. Category labels duplicated from AnalysisResults.tsx (dedupe in T13 or gate)
+- Env gotcha (T04): Node fetch ignores HTTPS_PROXY here; GITHUB_TOKEN is a proxy placeholder → live GitHub from node needs NODE_USE_ENV_PROXY=1. Fixtures in src/core/github/__fixtures__ (real recordings). authenticated auto-detected.
+- P1-T08 (from T07): emit finding event before tool_result; stop after the turn when result.finish set; collector.add is async. P1-T09: unescape fence attrs; import FINDING_SEVERITY_PENALTY/scoreFromFindings from agent/findings instead of mock.ts copy; output formats in handoffs/P1-T07.md
