@@ -29,6 +29,11 @@ All are read on the server at request time, never at build time, and none is exp
 | `SHARE_TTL_DAYS` | Days a finished run stays available at its share link `/r/<id>`. Integer 1-365, default `30`; invalid values fall back to the default. The in-memory store keeps runs for at most 24 hours whatever this says. |
 | `SANDBOX_PROVIDER` | Sandbox for [sandbox proofs](#sandbox-proofs) in multi-agent runs: `auto` (default; Docker when the app is not on Vercel and Docker is ready, otherwise off), `docker`, `vercel` (opt-in, billed to your Vercel team) or `off`. Any other value turns proofs off with a reason that names the variable (never its value). |
 | `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | Vercel Sandbox credentials, read by the app only when `SANDBOX_PROVIDER=vercel` and it is **not** running on Vercel (on Vercel the deployment's OIDC token is used and these are ignored). All three are required there. `VERCEL_TOKEN` is a secret: it is redacted from run events and saved runs and never reported by `/api/health`; the two ids are identifiers. |
+| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET` | Turn on the [GitHub App webhook](#github-app-webhook-apigithubwebhook) when **all three** are set and valid: the App ID (digits only), the App's PEM private key (multi-line, or one line with `\n` escapes; it must be the RSA key GitHub generates) and the webhook secret (trimmed). Otherwise `/api/github/webhook` answers `503` and nothing else changes. The key and the secret are redacted everywhere and never reported. Setup: [docs/GITHUB_APP.md](GITHUB_APP.md). |
+| `GITHUB_APP_REVIEW_MODE` | Review mode of App reviews: `single-agent` (default) or `multi-agent` (case-insensitive; any other value means the default). App reviews never use a sandbox. |
+| `GITHUB_APP_DAILY_LIMIT` | App review attempts per installation per UTC day. Positive integer, default `20`; invalid values fall back to the default. |
+| `MCP_AUTH_TOKEN` | Protects the [MCP endpoint](#mcp-endpoint-apimcp). At least 32 characters (`openssl rand -hex 32`): every request needs `Authorization: Bearer <token>` and no demo credits are used. Unset: the endpoint is open and each review call uses one demo credit. Set but shorter than 32 characters: `/api/mcp` answers `503` (it never falls back to open). Redacted everywhere. |
+| `PUBLIC_BASE_URL` | Public base URL for the share links (`<base>/r/<id>`) that MCP tools return, for example `https://reviews.example.com`. An absolute `http(s)` URL without credentials, query or fragment; anything else is ignored. Unset: `/api/mcp` uses the request's origin, which behind a proxy can be an internal address, so set it when self-hosting. |
 
 The deploy workflow also uses `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` as **GitHub Actions secrets**; see [Option 1C](#c-through-the-github-actions-deploy-workflow). That use is separate: the app itself reads them only for Vercel Sandbox off Vercel, as above.
 
@@ -69,13 +74,15 @@ curl -s https://<your-app>/api/health
   "demo": { "examples": 6, "recordings": 6, "simulatedRecordings": 6 },
   "credits": { "perVisitor": 3, "perIp": 9, "globalDaily": 30, "signingSecret": "configured" },
   "shareTtlDays": 30,
-  "sandbox": { "available": false, "kind": null }
+  "sandbox": { "available": false, "kind": null },
+  "githubApp": { "configured": true },
+  "mcp": { "auth": "token" }
 }
 ```
 
 | Field | Meaning |
 | --- | --- |
-| `status` | `ok`, or `degraded` when the configuration is invalid (for example `AI_PROVIDER=openai` without `OPENAI_API_KEY`, a `UPSTASH_REDIS_REST_URL` that isn't an http(s) URL, or a `DEMO_SIGNING_SECRET` shorter than 32 characters). A degraded response is still HTTP 200, sets `provider`, `model`, `simulated`, `store`, `demo`, `credits`, `shareTtlDays` and `sandbox` to `null`, and adds an `error` message that names the variable to fix (never its value). |
+| `status` | `ok`, or `degraded` when the configuration is invalid (for example `AI_PROVIDER=openai` without `OPENAI_API_KEY`, a `UPSTASH_REDIS_REST_URL` that isn't an http(s) URL, or a `DEMO_SIGNING_SECRET` shorter than 32 characters). A degraded response is still HTTP 200, sets `provider`, `model`, `simulated`, `store`, `demo`, `credits`, `shareTtlDays`, `sandbox`, `githubApp` and `mcp` to `null`, and adds an `error` message that names the variable to fix (never its value). |
 | `provider` / `model` | The provider and model `/api/analyze` and `/api/review` will use. |
 | `simulated` | `true` when the Mock provider is active (zero-key mode). |
 | `store` | `upstash` (shared credits and share links) or `memory` (per instance). |
@@ -84,6 +91,8 @@ curl -s https://<your-app>/api/health
 | `credits` | The daily caps in force (`perVisitor`, `perIp`, `globalDaily`) and `signingSecret`: `configured` when `DEMO_SIGNING_SECRET` is set, `ephemeral` when each process uses a random one. Never the secret itself. |
 | `shareTtlDays` | `SHARE_TTL_DAYS` as applied (at most 1 day of it is kept on the `memory` store). |
 | `sandbox` | Whether multi-agent runs get a sandbox for [proofs](#sandbox-proofs): `available` and `kind` (`docker`, `vercel`, or `null` when unavailable). Never the reason, a token or an env value (run `npm run sandbox:check` on the host for the reason). The route waits at most 2 seconds for sandbox detection and otherwise answers `{ "available": false, "kind": null }` while the check carries on; a cold Docker check can take longer than that, so right after a start the field can read `false` and turn `true` on the next call. Detection results are kept for 60 seconds. |
+| `githubApp` | `configured`: `true` when `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` and `GITHUB_APP_WEBHOOK_SECRET` are all set and valid, so the [webhook](#github-app-webhook-apigithubwebhook) accepts deliveries. Never which variable is missing (the webhook's log line names it). |
+| `mcp` | `auth`: how [`/api/mcp`](#mcp-endpoint-apimcp) authenticates: `token` (`MCP_AUTH_TOKEN` set, Bearer required), `credits` (no token: open, review calls use demo credits) or `misconfigured` (token shorter than 32 characters: every request answers `503`). |
 
 Responses are never cached (`Cache-Control: no-store`), so the endpoint is safe to use for uptime monitors. It does not report `GITHUB_TOKEN`; to check GitHub access, run the [stream check](#check-the-stream) below.
 
@@ -121,6 +130,29 @@ curl -sN -X POST $BASE/api/review -H 'content-type: application/json' -d '{"url"
 It must print `event: done`. If it prints `event: error`, run the first command to see that frame's `data:` line: its `code` and `message` name the cause (for example `source_rate_limit`: set `GITHUB_TOKEN`). Without an AI key the `done` data contains `"simulated":true`; with one, `"simulated":false`. If everything arrives at once at the end, something between you and the app is buffering the response.
 
 A multi-agent run is checked the same way with `-d '{"demo":"js-jwt-decode","mode":"multi-agent"}'` (a bundled example, so no GitHub requests). Its `done` data contains `"mode":"multi-agent"` and `"sandbox":"off"`, `"docker"` or `"vercel"`.
+
+---
+
+## GitHub App webhook (`/api/github/webhook`)
+
+The optional [GitHub App](GITHUB_APP.md) posts one `COMMENT` review per pull request head commit on the repositories it is installed on. Registering and installing the App is done on GitHub by hand (step by step in [docs/GITHUB_APP.md](GITHUB_APP.md#set-up)); the deployment only needs the variables and a public HTTPS URL. In this build the App has only been exercised with the Mock provider and recorded or hand-written GitHub fixtures; no live delivery has been made (FOLLOWUPS P5-F01).
+
+- **Variables.** `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` and `GITHUB_APP_WEBHOOK_SECRET` (all three, or the route answers `503`), optionally `GITHUB_APP_REVIEW_MODE` and `GITHUB_APP_DAILY_LIMIT` ([Environment variables](#environment-variables)). The private key can be added from its file: `npx vercel@latest env add GITHUB_APP_PRIVATE_KEY production < /path/to/<app>.private-key.pem`; where one line is required, use `\n` escapes (`awk '{printf "%s\\n", $0}' <file>`).
+- **Webhook URL.** `https://<your-app>/api/github/webhook`, `POST` only. Point it at the public domain: per-deployment URLs may sit behind Deployment Protection, which GitHub cannot pass.
+- **Runtime.** Node.js, never cached, `maxDuration = 300`. The route answers GitHub within milliseconds and runs the review after the response (`after()`), inside the same 300 seconds next to the 240-second run limit. On Vercel that needs **Fluid compute** (as for [`/api/review`](#github-pr-reviews-apireview)); without it a review can be cut off and nothing is posted.
+- **Outbound access.** `api.github.com` (installation token, `GET /app`, the pull request, posting the review) and the AI provider when a key is set.
+- **Shared store.** Set [Upstash](#shared-store-with-upstash) in production: the duplicate claim and the per-installation daily cap live in the store, so with the in-memory store they only hold per instance.
+- **Check.** `/api/health` → `"githubApp": { "configured": true }`, then redeliver the App's `ping` from **Recent Deliveries** (expect `200` `{"ok":true}`). A `202` for a pull request only means "accepted": the outcome is the log line `GitHub App review posted|skipped|failed (installation <id>, <owner>/<repo>#<n>)...` ([log reference](GITHUB_APP.md#logs)).
+
+## MCP endpoint (`/api/mcp`)
+
+Every deployment serves the [MCP server](MCP.md) at `https://<your-app>/api/mcp` (Streamable HTTP, stateless: each `POST` stands alone, replies are Server-Sent Events, `GET`/`DELETE` answer `405`). In this build it has only been exercised with the Mock provider, in tests and on a local production build; no real MCP client has connected yet (FOLLOWUPS P5-F02, P5-F06).
+
+- **Authentication.** Set `MCP_AUTH_TOKEN` (at least 32 characters, `openssl rand -hex 32 | npx vercel@latest env add MCP_AUTH_TOKEN production`) to require `Authorization: Bearer <token>`; token holders use no demo credits. Without it the endpoint is open and each `review_pr` / `review_repo` call uses one [demo credit](#demo-credits-byok-and-share-links) (MCP clients keep no cookie, so the per-IP and global caps are what bind; `initialize`, `tools/list` and `get_run` are free). A token shorter than 32 characters makes every request answer `503`. There is no bring-your-own-key over MCP: reviews run on the deployment's key, or the Mock without one.
+- **Share links.** Set `PUBLIC_BASE_URL` to the public URL (for example `https://<project>.vercel.app`) so the `shareUrl` the tools return points at it; otherwise the request's origin is used, which behind a proxy or under `next start` can be an internal address. Share links need [Upstash](#shared-store-with-upstash) to open on every instance.
+- **Runtime.** Node.js, never cached, `maxDuration = 300` (Fluid compute on Vercel), request bodies up to 64 KiB, one JSON-RPC message per request (batches get `400`). Replies stream, so proxies must not buffer them (see [Unbuffered streaming](#github-pr-reviews-apireview)).
+- **Browsers.** No CORS: the endpoint answers no `OPTIONS` preflight, so only server-side connectors and local clients can call it.
+- **Check.** `/api/health` → `"mcp": { "auth": "token" }` (or `"credits"`), then the `initialize` request in [docs/MCP.md](MCP.md#check-it-with-curl).
 
 ---
 
@@ -246,6 +278,7 @@ Vercel is built by the Next.js team and needs no configuration for this project.
    - `DEMO_SIGNING_SECRET` (generate with `openssl rand -base64 48`) so visitor cookies verify on every instance
    - *(optional)* `AI_PROVIDER`, `ANTHROPIC_MODEL`, `OPENAI_MODEL`, `RATE_LIMIT_PER_DAY`, `DEMO_DAILY_LIMIT`, `SHARE_TTL_DAYS`
    - *(optional, billed)* `SANDBOX_PROVIDER=vercel` for [sandbox proofs](#vercel-sandbox) on Vercel Sandbox; without it proofs are off on Vercel
+   - *(optional)* `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET` (plus `GITHUB_APP_REVIEW_MODE`, `GITHUB_APP_DAILY_LIMIT`) for the [GitHub App](#github-app-webhook-apigithubwebhook); `MCP_AUTH_TOKEN` and `PUBLIC_BASE_URL` for the [MCP endpoint](#mcp-endpoint-apimcp)
 5. Click **Deploy**. You'll get a URL like `https://codereview-ai-<you>.vercel.app`. Open `/api/health` on it to confirm the modes.
 
 From then on:
@@ -349,7 +382,7 @@ Without Upstash each serverless instance keeps its own in-memory store, which re
 - **Custom domain:** Project → Settings → Domains.
 - **Rename the URL:** Project → Settings → General → Project Name controls the `*.vercel.app` subdomain.
 - **Analytics:** enable Web Analytics in the project dashboard for page-view stats.
-- **Function duration:** `/api/analyze` sets `maxDuration = 60` seconds, which every plan allows. If reviews of very large files time out (`504` in the logs), raise it in `src/app/api/analyze/route.ts` to whatever your plan permits; with Fluid compute that's up to 300 seconds. `/api/review` already sets `maxDuration = 300` and needs Fluid compute (see [GitHub PR reviews](#github-pr-reviews-apireview)).
+- **Function duration:** `/api/analyze` sets `maxDuration = 60` seconds, which every plan allows. If reviews of very large files time out (`504` in the logs), raise it in `src/app/api/analyze/route.ts` to whatever your plan permits; with Fluid compute that's up to 300 seconds. `/api/review`, `/api/github/webhook` and `/api/mcp` already set `maxDuration = 300` and need Fluid compute (see [GitHub PR reviews](#github-pr-reviews-apireview)).
 
 > **Note:** Vercel's Hobby plan is for non-commercial use. For a portfolio project that's fine; move to Pro if you monetize it.
 
@@ -431,7 +464,7 @@ docker run -p 3000:3000 -e ANTHROPIC_API_KEY=sk-ant-... -e GITHUB_TOKEN=github_p
 curl -s http://localhost:3000/api/health
 ```
 
-The image uses Next.js [standalone output](https://nextjs.org/docs/app/api-reference/config/next-config-js/output), runs as a non-root user, and listens on `$PORT` (default `3000`). It contains no `docker` CLI, so [sandbox proofs](#sandbox-proofs) on Docker are off in it (`/api/health` shows `"sandbox": { "available": false, "kind": null }`); for Docker proofs run the app on a dedicated host instead ([Self-hosted Docker](#self-hosted-docker)), or pass `-e SANDBOX_PROVIDER=vercel` and the three `VERCEL_*` credentials for Vercel Sandbox.
+The image uses Next.js [standalone output](https://nextjs.org/docs/app/api-reference/config/next-config-js/output), runs as a non-root user, and listens on `$PORT` (default `3000`). It contains no `docker` CLI, so [sandbox proofs](#sandbox-proofs) on Docker are off in it (`/api/health` shows `"sandbox": { "available": false, "kind": null }`); for Docker proofs run the app on a dedicated host instead ([Self-hosted Docker](#self-hosted-docker)), or pass `-e SANDBOX_PROVIDER=vercel` and the three `VERCEL_*` credentials for Vercel Sandbox. The image serves the web app, the GitHub App webhook and `/api/mcp`; it does not contain the `codereview` and `codereview-mcp` bins (build those from a clone: [docs/CLI.md](CLI.md), [docs/MCP.md](MCP.md)).
 
 ---
 
@@ -445,5 +478,7 @@ The image uses Next.js [standalone output](https://nextjs.org/docs/app/api-refer
 - [ ] **Set `DEMO_SIGNING_SECRET`** (`openssl rand -base64 48`) so visitor cookies verify on every instance and after restarts; `/api/health` should show `"signingSecret": "configured"`.
 - [ ] **Decide on sandbox proofs.** Leave them off (the default on Vercel and wherever Docker is not ready), or enable them deliberately: Docker only on a dedicated host or with rootless Docker, Vercel Sandbox only with `SANDBOX_PROVIDER=vercel` and a look at its billing. Run `npm run sandbox:check -- --smoke` where they will run, then check `/api/health` → `sandbox` ([Sandbox proofs](#sandbox-proofs)).
 - [ ] **Know what share links expose.** Anyone with a `/r/<id>` link can view that run, private-repository runs included, until `SHARE_TTL_DAYS` pass.
+- [ ] **GitHub App (if used).** Set the three `GITHUB_APP_*` credentials and Upstash, check `/api/health` → `"githubApp": { "configured": true }`, redeliver the `ping` (expect `200`), and pick `GITHUB_APP_DAILY_LIMIT` with your AI spend in mind ([GitHub App webhook](#github-app-webhook-apigithubwebhook)).
+- [ ] **Decide how `/api/mcp` is exposed.** Open (review calls use demo credits) or token-protected with `MCP_AUTH_TOKEN` (at least 32 characters); `/api/health` → `mcp.auth` shows which (`misconfigured` means every request is refused). Set `PUBLIC_BASE_URL` so returned share links use your public URL ([MCP endpoint](#mcp-endpoint-apimcp)).
 - [ ] **Never expose keys client-side.** Don't rename them to `NEXT_PUBLIC_*`; they're only read on the server.
 - [ ] **Watch the logs.** Configuration errors, provider errors and AI output that fails validation are logged with `console.error` (never with key values) and appear in your platform's log viewer.

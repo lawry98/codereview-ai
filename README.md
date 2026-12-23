@@ -22,6 +22,7 @@ An AI-powered code reviewer. Try it on a bundled example pull request with plant
 - **Share links:** every streamed run gets a link (`/r/<id>`) that replays it step by step.
 - **Multi-agent review (opt-in):** four specialists (Security, Correctness, Performance, Maintainability) review a pull request in parallel, duplicates are merged and a verifier re-checks every finding before it is kept (see [Multi-agent review and verification](#multi-agent-review-and-verification)).
 - **Sandbox proofs (when the server has a sandbox):** in a multi-agent run, a few serious findings in JavaScript, TypeScript or Python can get a model-written failing test and a fix, run in an isolated Docker container or Vercel Sandbox with no network and no secrets; off when no sandbox is available (see [Sandbox proofs](#sandbox-proofs)).
+- **GitHub App, MCP server and CLI:** a GitHub App that posts one review per pull request head commit, an MCP server (local stdio or the deployment's `/api/mcp`) for AI clients, and a `codereview` command line, all on the same engine (so far exercised only in simulated mode; see [GitHub App, MCP server and CLI](#github-app-mcp-server-and-cli)).
 - **Benchmark:** a 40-case eval suite (12 clean cases) scores the agent's findings for precision, recall, false positives on clean code and cost per review, in single-agent or multi-agent mode; results are published on `/evals` (pending: no live run yet, see [Evals](#evals)).
 
 **Supported languages:** JavaScript, TypeScript, Python, Java, C++, Go, Rust, C#, PHP, Ruby, Swift, Kotlin
@@ -127,6 +128,36 @@ On a machine without a running Docker daemon it prints `Sandbox: unavailable. Do
 
 > **Not yet verified on real infrastructure.** In this build no Docker daemon and no Vercel credentials were available: both adapters, the smoke checks and the proof flow are tested only against fake runners, a fake SDK and fake sandboxes, and no real sandbox has been started. Treat sandbox proofs as unverified until `npm run sandbox:check -- --smoke` passes on your Docker host or Vercel team.
 
+## GitHub App, MCP server and CLI
+
+The same review engine is available outside the web app in three ways. **Status:** in this build all three have only been exercised with the Mock provider (simulated results) and recorded or hand-written GitHub fixture data. The App has not been registered on GitHub, no MCP client has connected yet, nothing is published on npm, and no run with a real AI key has been made; those steps are listed in `.orchestrator/FOLLOWUPS.md` (P5-F01 to P5-F06).
+
+### GitHub App
+
+Install it on your repositories and it posts **one `COMMENT` review per pull request head commit** (on `opened` and `synchronize`): findings on lines of the diff become inline comments, the rest go in the review body. It never approves or blocks a merge, never runs pull request code, and reviews in single-agent mode unless `GITHUB_APP_REVIEW_MODE=multi-agent`. Without an AI key its reviews are labelled **Simulated** (a banner in the body and `[Simulated]` on every comment). A per-installation daily cap (`GITHUB_APP_DAILY_LIMIT`, default 20) bounds spend.
+
+Quick start: deploy this app, register a GitHub App by hand with the values in [`app.yml`](app.yml) (webhook `https://<your-deployment>/api/github/webhook`, permissions Contents read, Metadata read, Pull requests write, event Pull request), set `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` and `GITHUB_APP_WEBHOOK_SECRET`, install the App on a repository and open a pull request. Full guide, security model and troubleshooting: **[docs/GITHUB_APP.md](docs/GITHUB_APP.md)**.
+
+### MCP server
+
+Three read-only tools for AI clients: `review_pr`, `review_repo` and `get_run`, each returning the structured run report (plus `shareId` / `shareUrl`).
+
+- **Local (stdio):** build the bin from a clone (`npm ci && npm run build:bins`), then add it to your client, for example `claude mcp add codereview-ai -e ANTHROPIC_API_KEY=<your key> -- node /absolute/path/to/codereview-ai/dist/mcp-stdio.mjs`. Reviews run on your key; without one they are simulated.
+- **Remote:** every deployment serves `https://<your-deployment>/api/mcp` (Streamable HTTP, stateless). Set `MCP_AUTH_TOKEN` (at least 32 characters) to require a Bearer token; without it the endpoint is open and each review call uses one demo credit.
+
+Claude Desktop and Claude Code configuration, the remote endpoint, auth and output: **[docs/MCP.md](docs/MCP.md)**.
+
+### CLI
+
+```bash
+npm ci && npm run build:bins
+node dist/cli.mjs --demo js-jwt-decode                         # zero keys: simulated
+node dist/cli.mjs https://github.com/<owner>/<repo>/pull/<n>    # a pull request
+node dist/cli.mjs ./my-project --json --fail-on warning         # a local directory (whole tree)
+```
+
+stdout carries only the report (text, or one JSON document with `--json`); exit codes are `0` ok, `1` `--fail-on` met, `2` usage or configuration error, `3` run failed, `130` interrupted. A local review sends file contents to the chosen AI provider (common secret files are skipped; the Mock sends nothing anywhere). Flags, the JSON shape, local path rules and a GitHub Actions example: **[docs/CLI.md](docs/CLI.md)**.
+
 ## Tech Stack
 
 | Layer      | Technology                                                        |
@@ -160,7 +191,7 @@ With no API key the app runs on a deterministic **Mock** provider; its results a
 
 ### Prerequisites
 
-- Node.js 20.9 or later
+- Node.js 20.9 or later for the web app; Node.js 22.18 or later for `npm run build`, which also builds the CLI and MCP bins with tsup
 - Optional: an [Anthropic API key](https://console.anthropic.com/settings/keys) or OpenAI API key for real reviews (without one, reviews are simulated)
 
 ### Run locally
@@ -194,15 +225,21 @@ All variables are optional; with none set the app runs in simulated (Mock) mode.
 | `EVAL_BUDGET_USD`                                    | `10`           | Hard spend cap in USD for `npm run eval -- --live` (read only by `npm run eval`, never by the app). Must be a number greater than 0; an invalid value exits 1. See [Evals](#evals). |
 | `SANDBOX_PROVIDER`                                   | `auto`         | Sandbox for [sandbox proofs](#sandbox-proofs) in multi-agent runs: `auto` (Docker when available and not on Vercel), `docker`, `vercel` (billed to your Vercel team) or `off`. Any other value turns proofs off. |
 | `VERCEL_TOKEN` / `VERCEL_ORG_ID` / `VERCEL_PROJECT_ID` | —            | Vercel Sandbox credentials, read only when `SANDBOX_PROVIDER=vercel` and the app is not running on Vercel (on Vercel the deployment's OIDC token is used). `VERCEL_TOKEN` is a secret and is redacted like the other keys. The same names are the deploy workflow's GitHub Actions secrets. |
+| `GITHUB_APP_ID` / `GITHUB_APP_PRIVATE_KEY` / `GITHUB_APP_WEBHOOK_SECRET` | — | Turn on the [GitHub App](docs/GITHUB_APP.md) webhook when all three are set and valid (App ID, the App's RSA private key, multi-line or with `\n` escapes, and the webhook secret); otherwise `/api/github/webhook` answers `503`. The key and secret are redacted like the other keys. |
+| `GITHUB_APP_REVIEW_MODE`                             | `single-agent` | Review mode of App reviews: `single-agent` or `multi-agent` (never with a sandbox). |
+| `GITHUB_APP_DAILY_LIMIT`                             | `20`           | App review attempts per installation per UTC day. |
+| `MCP_AUTH_TOKEN`                                     | —              | At least 32 characters: `/api/mcp` requires `Authorization: Bearer <token>` and uses no demo credits. Unset: open, one demo credit per review call. Shorter: `/api/mcp` answers `503`. See [docs/MCP.md](docs/MCP.md). |
+| `PUBLIC_BASE_URL`                                    | request origin | Public base URL for the share links MCP tools return (`<base>/r/<id>`); http(s), no credentials, query or fragment. |
 
-See [`.env.example`](.env.example) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for details. `GET /api/health` reports the active provider, model, store, whether output is simulated, the demo catalog (examples, recordings, simulated recordings), the credit caps, whether the signing secret is `configured` or `ephemeral`, the share TTL, and whether multi-agent runs get a sandbox (`sandbox: { available, kind }`). It never returns a secret value.
+See [`.env.example`](.env.example) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for details. `GET /api/health` reports the active provider, model, store, whether output is simulated, the demo catalog (examples, recordings, simulated recordings), the credit caps, whether the signing secret is `configured` or `ephemeral`, the share TTL, whether multi-agent runs get a sandbox (`sandbox: { available, kind }`), whether the GitHub App is configured (`githubApp: { configured }`) and how `/api/mcp` authenticates (`mcp: { auth }`: `token`, `credits` or `misconfigured`). It never returns a secret value.
 
 ### Scripts
 
 | Command             | Description                      |
 | ------------------- | -------------------------------- |
 | `npm run dev`       | Start the development server     |
-| `npm run build`     | Create a production build        |
+| `npm run build`     | Create a production build (`next build`, then `npm run build:bins`) |
+| `npm run build:bins` | Build the `codereview` and `codereview-mcp` bins into `dist/` and smoke-check them (see [docs/CLI.md](docs/CLI.md), [docs/MCP.md](docs/MCP.md)) |
 | `npm start`         | Serve the production build       |
 | `npm run lint`      | Run ESLint                       |
 | `npm run typecheck` | Run the TypeScript compiler      |
@@ -343,6 +380,8 @@ src/
 │   ├── api/review/route.ts    # GitHub PR/repo review: streams the agent run over SSE
 │   ├── api/health/route.ts    # Health check (modes, demo catalog, credit caps, share TTL; no secrets)
 │   ├── api/runs/[id]/route.ts # A saved or bundled run as JSON, for replays and share links
+│   ├── api/github/webhook/route.ts # GitHub App webhook: verify, acknowledge, review after the response
+│   ├── api/mcp/route.ts       # Remote MCP endpoint (Streamable HTTP, stateless)
 │   ├── layout.tsx             # Root layout, metadata, navbar/footer
 │   ├── page.tsx               # Home page: Try an example (default), GitHub URL and Paste code modes
 │   ├── r/[id]/page.tsx        # Share page: summary and replay of one run
@@ -360,10 +399,10 @@ src/
 ├── core/                      # Framework-agnostic review engine (no Next.js imports)
 │   ├── agent/                 # Review agent: tools, loop with hard limits, reviewTarget(); multi-agent specialists, merge, verifier
 │   ├── sandbox/               # Sandbox proofs: Docker and Vercel Sandbox adapters, detection, prover flow, sandbox:check
-│   ├── github/                # GitHub URL parsing, Octokit client, GitHub code source
+│   ├── github/                # GitHub URL parsing, Octokit client, GitHub code source; App webhook, tokens, review builder and poster
 │   ├── llm/                   # LLMProvider interface + Anthropic, OpenAI, Mock adapters, price table
 │   ├── review/                # Review schema, prompt, reviewCode()
-│   ├── source/                # CodeSource interface, path guards, in-memory source, search
+│   ├── source/                # CodeSource interface, path guards, in-memory and local-directory sources, search
 │   ├── store/                 # Key-value store (memory, Upstash)
 │   ├── demo/                  # Demo example format, builder and bundled catalog
 │   ├── runs/                  # Run recordings, sanitizing, replay pacing, share links
@@ -371,6 +410,8 @@ src/
 │   ├── credits.ts, byok.ts    # Demo credits (visitor/IP/global caps) and bring-your-own-key
 │   ├── config.ts, events.ts, errors.ts
 │   └── index.ts               # Public API
+├── mcp/                       # MCP server (review_pr, review_repo, get_run) and the stdio bin
+├── cli/                       # The codereview command line
 ├── lib/                       # UI helpers, SSE encoding/parsing (sse.ts), useReviewRun hook, category labels
 └── types/index.ts             # UI types and constants (derived from core)
 ```
@@ -387,6 +428,8 @@ src/
 - [ ] Live evals of both review modes, then a decision on the default mode
 - [ ] Live multi-agent demo recordings (the bundled ones are simulated)
 - [ ] Sandbox images pinned by digest
+- [x] GitHub App, MCP server and CLI (built and tested with the Mock provider and fixture data; not yet run live)
+- [ ] Register the GitHub App and publish the CLI / MCP server (npm, MCP Registry, GitHub Marketplace)
 
 ## License
 
