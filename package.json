@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.74.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@octokit/rest": "^22.0.1",
     "@upstash/redis": "^1.41.1",
     "@vercel/sandbox": "^5.4.1",
