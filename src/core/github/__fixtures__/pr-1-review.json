@@ -1,0 +1,40 @@
+{
+  "recordedAt": "2026-12-23T00:00:00.000Z",
+  "description": "Pull request review for lawry98/codereview-ai#1: GET /repos/lawry98/codereview-ai/pulls/1/reviews (page 1, per_page 100) -> 200 [] (no reviews yet), POST /repos/lawry98/codereview-ai/pulls/1/reviews -> 200 (the created COMMENT review on head a9c2f7f811d69645b124b4553b378d1f93051f39); hand-written from the GitHub REST docs response shape; not recorded. The review id, node id, bot login, user id, body and timestamps are placeholders.",
+  "entries": [
+    {
+      "method": "GET",
+      "path": "/repos/lawry98/codereview-ai/pulls/1/reviews?page=1&per_page=100",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": []
+    },
+    {
+      "method": "POST",
+      "path": "/repos/lawry98/codereview-ai/pulls/1/reviews",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "id": 1001,
+        "node_id": "PRR_fixture_review_1001",
+        "user": {
+          "login": "codereview-ai-fixture[bot]",
+          "id": 1002,
+          "type": "Bot",
+          "site_admin": false
+        },
+        "body": "Placeholder review body (GitHub echoes the posted body here).",
+        "state": "COMMENTED",
+        "html_url": "https://github.com/lawry98/codereview-ai/pull/1#pullrequestreview-1001",
+        "pull_request_url": "https://api.github.com/repos/lawry98/codereview-ai/pulls/1",
+        "author_association": "NONE",
+        "submitted_at": "2026-12-23T12:00:00Z",
+        "commit_id": "a9c2f7f811d69645b124b4553b378d1f93051f39"
+      }
+    }
+  ]
+}
