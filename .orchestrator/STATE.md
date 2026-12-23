@@ -112,7 +112,11 @@ P4-BV7 | done | 1 | 93abf28 | barrel consts; model field recap leftover (P4-BV7-
 P4-T20 | done | 1 | 7dfead6 | docs + P4-F01..F05
 P4-gate | done | 1 | 4509819 | pushed; vitest.setup forces SANDBOX_PROVIDER=off
 P5-plan | done | 1 | bff4cb8 | 15 tasks, 4 waves, 20 decisions
-P5-T01 | implemented | 1 | - | awaiting BV1; T08 must export githubAppStatus + new types
-P5-T02 | implemented | 1 | - | awaiting BV1; RunReport.runId exists → MCP/CLI share id key must differ (e.g. shareId)
-P5-T03 | implemented | 1 | - | awaiting BV1; T13: use (await source.info()).label
-P5-BV1 | in-progress | 0 | - | verify T01+T02+T03
+P5-T01 | done | 1 | 74e7981 | config + lint guard; T08 must export githubAppStatus + new types
+P5-T02 | done | 1 | f359402 | reviewSource + RunReport; share id key must differ from runId (e.g. shareId)
+P5-T03 | done | 1 | fe5373f | local source; T13: use (await source.info()).label
+P5-BV1 | done | 1 | 3a394f9 | resolve.ts comment fix
+P5-T04 | implemented | 1 | - | awaiting BV2; T09: pass raw body Uint8Array, answer 413 first; T08: barrel exports
+P5-T05 | implemented | 1 | - | awaiting BV2; T08: one provider per process, add installation token to redaction, repo name w/o owner
+P5-T06 | implemented | 1 | - | awaiting BV2; T08: builder only for done reports inside never-throw wrapper
+P5-BV2 | in-progress | 0 | - | verify T04+T05+T06
