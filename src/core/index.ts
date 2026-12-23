@@ -191,16 +191,8 @@ export {
   type StoreKind,
 } from "./store";
 
-// Rate limiting
-export {
-  checkRateLimit,
-  getClientIdentifier,
-  RATE_LIMIT_TTL_SECONDS,
-  rateLimitKey,
-  recordUsage,
-  type CheckRateLimitOptions,
-  type RateLimitResult,
-} from "./rate-limit";
+// Client identification (demo credits hash it for the per-IP cap)
+export { getClientIdentifier } from "./rate-limit";
 
 // Errors
 export {

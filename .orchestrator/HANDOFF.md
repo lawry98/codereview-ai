@@ -2,8 +2,8 @@
 - Current phase: 2 (Recruiter-proof demo). 19 tasks P2-T01..T19.
 - Phase 2 starting sha: daa6579
 - Last pushed sha: daa6579 (Phases 0-1 complete)
-- Done: P2-T01..T09 (last commit aa0c88f)
-- In flight: batch {P2-T10, T12, T13}
+- Done: P2-T01..T10, T12, T13 (last commit cca43de)
+- In flight: P2-T11 solo
 - Order: T05 → T06 (solo, catalog regen) → T09 solo → {T10,T12,T13} → T11 solo → {T14,T15,T16} → T18 solo → T17 → T19 → GATE
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
@@ -15,3 +15,4 @@
 - Servers: free port; kill next-server child by PID too. vitest.setup blocks unstubbed fetch
 - GATE: npm run lint && npm run typecheck && npm test && npm run build
 - P3: injection comment in js-jwt-decode auth.js:4-9 → security finding there counts neutral, not FP (P2-T06-01)
+- next start warns with output: standalone; final verifier may need node .next/standalone/server.js

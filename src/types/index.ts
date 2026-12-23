@@ -5,7 +5,7 @@
  * This module is imported by client components, so values come from `@/core/review/schema` (zod only) and
  * everything else from core is `import type` (the `@/core` barrel pulls in the provider SDKs).
  */
-import type { ProviderId, ReviewResultWithIds } from '@/core';
+import type { Byok, ProviderId, ReviewResultWithIds } from '@/core';
 import { LANGUAGE_IDS, type FindingWithId, type LanguageId } from '@/core/review/schema';
 
 export { MAX_CODE_LENGTH } from '@/core/review/schema';
@@ -28,6 +28,8 @@ export type AnalysisResponse = ReviewResultWithIds & {
 export interface AnalyzeRequest {
   code: string;
   language: SupportedLanguage;
+  /** The visitor's own provider key for this request only (skips demo credits); never stored client-side. */
+  byok?: Byok;
 }
 
 export interface RateLimitInfo {
@@ -36,7 +38,8 @@ export interface RateLimitInfo {
 }
 
 export interface AnalyzeResponse extends AnalysisResponse {
-  rateLimit: RateLimitInfo;
+  /** Demo credits left today after this review; absent for BYOK reviews, which are not capped. */
+  rateLimit?: RateLimitInfo;
 }
 
 // UI types

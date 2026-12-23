@@ -13,27 +13,26 @@ describe("core public API", () => {
     expect(new core.InputError("bad")).toBeInstanceOf(core.CoreError);
   });
 
-  it("exposes the store and rate limiter", async () => {
+  it("exposes the store and the client identifier, not the retired daily limiter", async () => {
     for (const name of [
       "getStore",
       "createStore",
       "createMemoryStore",
       "createUpstashStore",
       "resetStoreForTests",
-      "checkRateLimit",
-      "recordUsage",
       "getClientIdentifier",
-      "rateLimitKey",
     ]) {
       expect(typeof core[name as keyof typeof core], name).toBe("function");
     }
-    expect(core.RATE_LIMIT_TTL_SECONDS).toBeGreaterThan(0);
+    // Demo credits (`consumeCredit`) replaced the check-then-record limiter in P2-T11.
+    for (const name of ["checkRateLimit", "recordUsage", "rateLimitKey", "RATE_LIMIT_TTL_SECONDS"]) {
+      expect(name in core, name).toBe(false);
+    }
 
     const store = core.createStore({ kind: "memory" });
     expect(store.kind).toBe("memory");
-    expect(await core.checkRateLimit(store, "client", { limit: 1 })).toMatchObject({ allowed: true, remaining: 0 });
-    await core.recordUsage(store, "client");
-    expect(await core.checkRateLimit(store, "client", { limit: 1 })).toMatchObject({ allowed: false, remaining: 0 });
+    expect(await store.incr("counter")).toBe(1);
+    expect(core.getClientIdentifier(new Headers({ "x-real-ip": "192.0.2.1" }))).toBe("192.0.2.1");
   });
 
   it("exposes the agent, source and GitHub entry points (P1)", () => {
