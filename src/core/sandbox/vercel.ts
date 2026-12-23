@@ -11,6 +11,12 @@
  * are uploaded as in-memory content under `/vercel/sandbox` (never `localPath`), and commands are argv under an
  * in-sandbox `timeout -s KILL` plus the SDK's own kill and a local watchdog.
  *
+ * Exit status: the SDK reports `exitCode ?? 0`, so a code lost on its reconnect path would read as a passing test.
+ * `run` therefore wraps the fixed argv in a constant `sh` script that prints the real status after the command, on a
+ * last stdout line carrying a per-run random marker (`VERCEL_RUN_SCRIPT`; the argv is passed as positional
+ * parameters, never interpolated into the script). Only that line decides the exit code; it is removed from the
+ * output, and a missing or garbled line is `run_failed`, never an exit code (DECISIONS orchestrator-02).
+ *
  * Every call after `create` goes through the create call's `Session`, never the `Sandbox` wrapper: the wrapper
  * resumes a stopped sandbox and retries, which here would rerun a test in a fresh, empty VM and could present
  * "file not found" as a failing test.
@@ -20,6 +26,7 @@
  * the HTTP status only (SDK errors carry the response body). Aborts reject with the signal's reason. Tests inject a
  * fake SDK, so no Vercel API call is made.
  */
+import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
 
 import { normaliseSourcePath } from "../source/paths";
@@ -148,6 +155,20 @@ export const VERCEL_CREDENTIALS_MISSING_REASON =
   "Vercel Sandbox needs VERCEL_TOKEN, VERCEL_ORG_ID and VERCEL_PROJECT_ID when not running on Vercel";
 export const VERCEL_SDK_UNAVAILABLE_REASON = "Vercel Sandbox SDK (@vercel/sandbox) could not be loaded";
 
+/**
+ * The constant script `run` executes as `sh -c VERCEL_RUN_SCRIPT sh <marker> timeout -s KILL <s> <argv...>`: it runs
+ * the positional parameters as one command (no word splitting, globbing or parsing of the argv), then prints a newline,
+ * the marker and the command's exit status as the last line of stdout. The shell finds `timeout` even with `env: {}`
+ * (shells fall back to a default PATH).
+ */
+export const VERCEL_RUN_SCRIPT = `m=$1; shift; "$@"; printf '\\n%s%s\\n' "$m" "$?"`;
+/** Start of the per-run exit marker (`<prefix><32 random hex digits>=`, followed by the status). */
+export const VERCEL_EXIT_MARKER_PREFIX = "CODEREVIEW_AI_EXIT_";
+/** Trailing stdout bytes kept apart from the capped output, so the exit line is found after any amount of output. */
+const EXIT_LINE_TAIL_BYTES = 256;
+/** The exit line after its marker: a plain status 0..255 and the final newline, nothing else. */
+const EXIT_STATUS_PATTERN = /^(0|[1-9][0-9]{0,2})\n$/;
+
 /** Exit codes of a command ended by the time limit or SIGKILL: `timeout` (124) and 128 + 9 (time or memory kill). */
 const KILLED_EXIT_CODES: ReadonlySet<number> = new Set([124, 137]);
 /**
@@ -218,23 +239,75 @@ function capUtf8(text: string, maxBytes: number): string {
   return truncateUtf8(Buffer.from(text, "utf8"), maxBytes).toString("utf8");
 }
 
-/** A writable stream that keeps a stream's first `maxBytes` bytes (plus a few for a character boundary). */
-function cappedSink(maxBytes: number): { stream: Writable; text(): string } {
+interface CappedSink {
+  stream: Writable;
+  /** The first `maxBytes` bytes as text, cut on a character boundary. */
+  text(): string;
+  /** The first `maxBytes + 3` bytes (raw). */
+  head(): Buffer;
+  /** The last `tailBytes` bytes (raw). */
+  tail(): Buffer;
+  /** Every byte written, counted. */
+  total(): number;
+}
+
+/**
+ * A writable stream that keeps a stream's first `maxBytes` bytes (plus a few for a character boundary), its last
+ * `tailBytes` bytes and its total size.
+ */
+function cappedSink(maxBytes: number, tailBytes = 0): CappedSink {
   const keep = maxBytes + 3;
   const chunks: Buffer[] = [];
   let size = 0;
+  let total = 0;
+  let tail = Buffer.alloc(0);
   const stream = new Writable({
     write(chunk: Buffer | string, _encoding, callback) {
+      const buffer = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
       if (size < keep) {
-        const buffer = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
         const part = buffer.subarray(0, keep - size);
         chunks.push(part);
         size += part.length;
       }
+      total += buffer.length;
+      if (tailBytes > 0) {
+        tail = Buffer.concat([tail, buffer.subarray(Math.max(0, buffer.length - tailBytes))]);
+        tail = tail.subarray(Math.max(0, tail.length - tailBytes));
+      }
       callback();
     },
   });
-  return { stream, text: () => truncateUtf8(Buffer.concat(chunks), maxBytes).toString("utf8") };
+  const head = () => Buffer.concat(chunks);
+  return {
+    stream,
+    text: () => truncateUtf8(head(), maxBytes).toString("utf8"),
+    head,
+    tail: () => tail,
+    total: () => total,
+  };
+}
+
+/**
+ * Splits `run`'s exit line off the stdout `sink`: the stdout the command itself wrote (the first `maxBytes`, without
+ * the exit line) and the status printed after `marker`. `exitCode` is null when the last line is missing or is not
+ * exactly `<marker><0..255>` followed by the final newline (output after it, a cut stream, any other text).
+ */
+function splitExitLine(
+  sink: CappedSink,
+  marker: string,
+  maxBytes: number,
+): { stdout: string; exitCode: number | null } {
+  const tail = sink.tail();
+  const at = tail.lastIndexOf(`\n${marker}`);
+  if (at < 0) return { stdout: sink.text(), exitCode: null };
+  const match = EXIT_STATUS_PATTERN.exec(tail.subarray(at + 1 + marker.length).toString("latin1"));
+  const status = match ? Number(match[1]) : null;
+  // The command's own stdout ends where the exit line's leading newline starts.
+  const ownBytes = sink.total() - (tail.length - at);
+  return {
+    stdout: truncateUtf8(sink.head().subarray(0, Math.max(0, ownBytes)), maxBytes).toString("utf8"),
+    exitCode: status !== null && status <= 255 ? status : null,
+  };
 }
 
 /** stdout then stderr (a newline between them when stdout does not end with one), capped at `maxBytes`. */
@@ -471,14 +544,16 @@ function vercelSandbox({ sandbox, session, limits, now }: VercelSandboxContext):
       const seconds = Math.ceil(limitMs / 1_000);
 
       commandRan = true;
-      const stdout = cappedSink(limits.maxOutputBytes);
+      const marker = `${VERCEL_EXIT_MARKER_PREFIX}${randomUUID().replaceAll("-", "")}=`;
+      const stdout = cappedSink(limits.maxOutputBytes, EXIT_LINE_TAIL_BYTES);
       const stderr = cappedSink(limits.maxOutputBytes);
       const started = now();
       const outcome = await settleSdkCall(
         (callSignal) =>
           session.runCommand({
-            cmd: "timeout",
-            args: ["-s", "KILL", String(seconds), ...argv],
+            cmd: "sh",
+            // The argv stays separate positional parameters: never part of the script text.
+            args: ["-c", VERCEL_RUN_SCRIPT, "sh", marker, "timeout", "-s", "KILL", String(seconds), ...argv],
             cwd: VERCEL_SANDBOX_ROOT,
             env: {},
             sudo: false,
@@ -492,16 +567,19 @@ function vercelSandbox({ sandbox, session, limits, now }: VercelSandboxContext):
       );
       signal?.throwIfAborted();
       const durationMs = Math.max(0, Math.round(now() - started));
-      const output = combinedOutput(stdout.text(), stderr.text(), limits.maxOutputBytes);
+      const exitLine = splitExitLine(stdout, marker, limits.maxOutputBytes);
+      const output = combinedOutput(exitLine.stdout, stderr.text(), limits.maxOutputBytes);
 
       // No result long after the limit: the in-sandbox and SDK kills did not end the call. Unknown outcome, killed.
       if (outcome.status === "timeout") return { exitCode: null, output, durationMs, timedOut: true };
       if (outcome.status === "error") {
         throw new SandboxError("run_failed", { cause: sdkFailure("runCommand", outcome.error) });
       }
-      const exitCode = outcome.value?.exitCode;
-      // Anything but a plain process exit status (e.g. a negative "killed by a signal" code) is an unknown fate.
-      if (!Number.isInteger(exitCode) || exitCode < 0 || exitCode > 255) {
+      // Only the exit line gives the exit code, never the SDK's `exitCode` (it defaults a lost code to 0). No exit line
+      // (the shell was killed, e.g. by the SDK's kill, or the logs were lost) or a garbled one is an unknown fate. The
+      // shell itself exits 0 once it printed the line; any other status it reports means it did not end normally.
+      const { exitCode } = exitLine;
+      if (exitCode === null || outcome.value?.exitCode !== 0) {
         throw new SandboxError("run_failed", { cause: new Error("Vercel Sandbox runCommand gave no exit status.") });
       }
       // The in-sandbox `timeout` at the limit, or SIGKILL (memory) before it.

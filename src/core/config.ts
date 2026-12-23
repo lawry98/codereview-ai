@@ -24,6 +24,22 @@ export const MAX_SHARE_TTL_DAYS = 365;
 
 const SECONDS_PER_DAY = 86_400;
 
+/** `SANDBOX_PROVIDER` values: `auto` (unset) picks Docker off Vercel when it is usable; `off` turns proofs off. */
+export const SANDBOX_PROVIDER_SETTINGS = ["auto", "docker", "vercel", "off"] as const;
+export type SandboxProviderSetting = (typeof SANDBOX_PROVIDER_SETTINGS)[number];
+
+/** Sandbox proofs (P4): which adapter `resolveSandbox` (`sandbox/detect.ts`) may use. Holds the Vercel token. */
+export interface SandboxConfig {
+  /** The setting; an invalid `SANDBOX_PROVIDER` resolves to `off` (see `invalidProvider`). */
+  provider: SandboxProviderSetting;
+  /** The trimmed `SANDBOX_PROVIDER` value when it is not a setting, else null. Never shown (names only). */
+  invalidProvider: string | null;
+  /** Running on Vercel (`VERCEL` set, as the platform does): Vercel Sandbox then authenticates with OIDC. */
+  onVercel: boolean;
+  /** Vercel Sandbox API credentials off Vercel (`VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`). */
+  vercel: { token: string | null; teamId: string | null; projectId: string | null };
+}
+
 export type StoreConfig =
   | { kind: Extract<StoreKind, "memory"> }
   | { kind: Extract<StoreKind, "upstash">; url: string; token: string };
@@ -45,6 +61,8 @@ export interface CoreConfig {
   demo: { signingSecret: string | null; dailyLimit: number };
   /** Share links: how long a stored run stays available, in seconds. */
   share: { ttlSeconds: number };
+  /** Sandbox proofs (P4): the `SANDBOX_PROVIDER` setting, whether this runs on Vercel, Vercel Sandbox credentials. */
+  sandbox: SandboxConfig;
 }
 
 /** Environment shape accepted by `getConfig` (`process.env` fits). */
@@ -78,6 +96,38 @@ const EnvSchema = z.object({
 
 const HttpUrlSchema = z.url({ protocol: /^https?$/ });
 
+const isSandboxProviderSetting = (value: string): value is SandboxProviderSetting =>
+  (SANDBOX_PROVIDER_SETTINGS as readonly string[]).includes(value);
+
+/**
+ * The sandbox part of the configuration; never throws (an invalid sandbox setting must not fail every route).
+ * `SANDBOX_PROVIDER` is trimmed and lower-cased: unset or blank -> `auto`; one of `auto|docker|vercel|off` -> that;
+ * anything else -> `off` with `invalidProvider` set. `VERCEL` (non-blank) -> `onVercel`. `VERCEL_TOKEN`,
+ * `VERCEL_ORG_ID` (the team id) and `VERCEL_PROJECT_ID` are trimmed; blank means unset. `getConfig` uses it, and
+ * `npm run sandbox:check` calls it alone so unrelated configuration errors cannot hide the sandbox state.
+ */
+export function getSandboxConfig(env: Env = process.env): SandboxConfig {
+  const text = (name: string): string | null => optionalString.parse(env[name]) ?? null;
+  const setting = text("SANDBOX_PROVIDER");
+  let provider: SandboxProviderSetting = "auto";
+  let invalidProvider: string | null = null;
+  if (setting !== null) {
+    const lowered = setting.toLowerCase();
+    if (isSandboxProviderSetting(lowered)) {
+      provider = lowered;
+    } else {
+      provider = "off";
+      invalidProvider = setting;
+    }
+  }
+  return {
+    provider,
+    invalidProvider,
+    onVercel: text("VERCEL") !== null,
+    vercel: { token: text("VERCEL_TOKEN"), teamId: text("VERCEL_ORG_ID"), projectId: text("VERCEL_PROJECT_ID") },
+  };
+}
+
 const KEY_VARS: Record<Exclude<ProviderId, "mock">, string> = {
   anthropic: "ANTHROPIC_API_KEY",
   openai: "OPENAI_API_KEY",
@@ -92,7 +142,7 @@ const KEY_VARS: Record<Exclude<ProviderId, "mock">, string> = {
  * GitHub: `GITHUB_TOKEN` (trimmed; blank means unset) authenticates Octokit, else requests are anonymous.
  * Demo: `DEMO_SIGNING_SECRET` (trimmed; blank means unset; set but shorter than 32 characters throws `ConfigError`),
  * `DEMO_DAILY_LIMIT` (positive integer, default 30). Share: `SHARE_TTL_DAYS` (integer 1..365, default 30). Invalid
- * numbers fall back to their defaults, like `RATE_LIMIT_PER_DAY`.
+ * numbers fall back to their defaults, like `RATE_LIMIT_PER_DAY`. Sandbox: `getSandboxConfig` (never throws).
  *
  * Error messages name variables, never their values.
  */
@@ -148,16 +198,17 @@ export function getConfig(env: Env = process.env): CoreConfig {
     github: { token: vars.GITHUB_TOKEN ?? null },
     demo: { signingSecret, dailyLimit: vars.DEMO_DAILY_LIMIT },
     share: { ttlSeconds: vars.SHARE_TTL_DAYS * SECONDS_PER_DAY },
+    sandbox: getSandboxConfig(env),
   };
 }
 
 /**
- * Every secret value in `config` (Anthropic and OpenAI keys, GitHub token, Upstash token, demo signing secret):
- * non-null and deduplicated. Redaction (`redactSecrets`) uses it so no configured secret can reach a stored run,
- * a shared run or a stream. Never log or return the result.
+ * Every secret value in `config` (Anthropic and OpenAI keys, GitHub token, Upstash token, demo signing secret, Vercel
+ * token): non-null and deduplicated. Redaction (`redactSecrets`) uses it so no configured secret can reach a stored
+ * run, a shared run or a stream. Never log or return the result.
  */
 export function secretValues(
-  config: Pick<CoreConfig, "anthropic" | "openai" | "github" | "store" | "demo">,
+  config: Pick<CoreConfig, "anthropic" | "openai" | "github" | "store" | "demo" | "sandbox">,
 ): string[] {
   const values = [
     config.anthropic.apiKey,
@@ -165,6 +216,7 @@ export function secretValues(
     config.github.token,
     config.store.kind === "upstash" ? config.store.token : null,
     config.demo.signingSecret,
+    config.sandbox.vercel.token,
   ];
   return [...new Set(values.filter((value): value is string => value !== null && value !== ""))];
 }

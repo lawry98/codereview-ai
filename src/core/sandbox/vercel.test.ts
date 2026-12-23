@@ -24,8 +24,10 @@ import {
   VERCEL_COMMAND_KILL_GRACE_MS,
   VERCEL_CREATE_TIMEOUT_MS,
   VERCEL_CREDENTIALS_MISSING_REASON,
+  VERCEL_EXIT_MARKER_PREFIX,
   VERCEL_HELPER_TIMEOUT_MS,
   VERCEL_NETWORK_POLICY,
+  VERCEL_RUN_SCRIPT,
   VERCEL_SANDBOX_IMAGES,
   VERCEL_SANDBOX_ROOT,
   VERCEL_SDK_UNAVAILABLE_REASON,
@@ -71,6 +73,22 @@ function sdkError(status = 403): Error {
 
 type CommandScript = (params: VercelSandboxCommandParams) => Promise<VercelSandboxCommandFinished>;
 
+/** The per-run exit marker `run` passes to its wrapper script (`sh -c VERCEL_RUN_SCRIPT sh <marker> ...`). */
+const markerOf = (params: VercelSandboxCommandParams): string => params.args[3];
+
+/**
+ * What the real wrapper does after the command: the exit line `\n<marker><status>\n` as the last stdout output,
+ * then the shell's own exit 0 (`sdkExitCode` overrides what the SDK reports).
+ */
+function finish(
+  params: VercelSandboxCommandParams,
+  status: number | string,
+  sdkExitCode: unknown = 0,
+): Promise<VercelSandboxCommandFinished> {
+  params.stdout.write(`\n${markerOf(params)}${status}\n`);
+  return Promise.resolve({ exitCode: sdkExitCode } as VercelSandboxCommandFinished);
+}
+
 interface FakeScript {
   create?: (params: VercelSandboxCreateParams, instance: VercelSandboxInstance) => Promise<VercelSandboxInstance>;
   currentSession?: () => unknown;
@@ -93,7 +111,8 @@ function fakeSdk(script: FakeScript = {}) {
     runCommand: vi.fn((params: VercelSandboxCommandParams) => {
       calls.runCommand.push(params);
       calls.order.push(`run:${params.cmd}`);
-      return script.runCommand ? script.runCommand(params) : Promise.resolve({ exitCode: 0 });
+      if (script.runCommand) return script.runCommand(params);
+      return params.cmd === "sh" ? finish(params, 0) : Promise.resolve({ exitCode: 0 });
     }),
     writeFiles: vi.fn((files: VercelSandboxFileWrite[], opts?: { signal?: AbortSignal }) => {
       calls.writeFiles.push({ files, opts });
@@ -559,7 +578,7 @@ describe("Sandbox.writeFiles", () => {
   });
 
   it("removes paths before rewriting them once a command has run (a symlink is replaced, not followed)", async () => {
-    const fake = fakeSdk({ runCommand: () => Promise.resolve({ exitCode: 1 }) });
+    const fake = fakeSdk({ runCommand: (params) => finish(params, 1) });
     const sandbox = await newSandbox(fake);
     await sandbox.writeFiles([{ path: "a.js", content: "bug" }]);
     await sandbox.run(["node", "--test", "a.test.js"], { timeoutMs: 1_000 });
@@ -569,7 +588,7 @@ describe("Sandbox.writeFiles", () => {
       return Promise.resolve({ exitCode: 0 });
     });
     await sandbox.writeFiles([{ path: "lib/a.js", content: "fix" }]);
-    expect(fake.calls.order).toEqual(["create", "writeFiles", "run:timeout", "run:rm", "run:mkdir", "writeFiles"]);
+    expect(fake.calls.order).toEqual(["create", "writeFiles", "run:sh", "run:rm", "run:mkdir", "writeFiles"]);
     const rm = fake.calls.runCommand[1];
     expect(rm).toMatchObject({
       cmd: "rm",
@@ -590,15 +609,16 @@ describe("Sandbox.writeFiles", () => {
 });
 
 describe("Sandbox.run", () => {
-  it("runs argv under `timeout -s KILL` in /vercel/sandbox (env {}, no sudo) with the SDK kill 5 s later", async () => {
+  it("runs argv under `timeout -s KILL` via the exit-line wrapper in /vercel/sandbox (env {}, no sudo)", async () => {
     const fake = fakeSdk();
     const sandbox = await newSandbox(fake);
     const result = await sandbox.run(["node", "--test", "a.test.js"], { timeoutMs: 30_000 });
     expect(result).toMatchObject({ exitCode: 0, output: "", timedOut: false });
     const params = fake.calls.runCommand[0];
+    const wrapper = ["-c", VERCEL_RUN_SCRIPT, "sh", markerOf(params)];
     expect(params).toMatchObject({
-      cmd: "timeout",
-      args: ["-s", "KILL", "30", "node", "--test", "a.test.js"],
+      cmd: "sh",
+      args: [...wrapper, "timeout", "-s", "KILL", "30", "node", "--test", "a.test.js"],
       cwd: "/vercel/sandbox",
       sudo: false,
       timeoutMs: 30_000 + VERCEL_COMMAND_KILL_GRACE_MS,
@@ -607,23 +627,61 @@ describe("Sandbox.run", () => {
     expect(params.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it("uses one constant wrapper script and a fresh random marker per run", async () => {
+    // The script runs "$@" (the positional parameters as one command), then prints newline + marker + status.
+    expect(VERCEL_RUN_SCRIPT).toBe(`m=$1; shift; "$@"; printf '\\n%s%s\\n' "$m" "$?"`);
+    const fake = fakeSdk();
+    const sandbox = await newSandbox(fake);
+    await sandbox.run(["node", "--test", "a.test.js"], { timeoutMs: 1_000 });
+    await sandbox.run(["node", "--test", "a.test.js"], { timeoutMs: 1_000 });
+    const [first, second] = fake.calls.runCommand.map(markerOf);
+    for (const marker of [first, second]) {
+      expect(marker).toMatch(new RegExp(`^${VERCEL_EXIT_MARKER_PREFIX}[0-9a-f]{32}=$`));
+    }
+    expect(first).not.toBe(second);
+  });
+
+  it("passes argv with spaces, quotes, semicolons and shell syntax as separate parameters, not script", async () => {
+    const tricky = [
+      "node",
+      "--test",
+      "a b.test.js",
+      `it's "quoted"; rm -rf / && echo $HOME`,
+      "$(id) `id` | cat > /tmp/x",
+      "*",
+      "\n",
+      "",
+    ];
+    const fake = fakeSdk();
+    const sandbox = await newSandbox(fake);
+    await sandbox.run(tricky, { timeoutMs: 1_000 });
+    const { args } = fake.calls.runCommand[0];
+    expect(args.slice(0, 2)).toEqual(["-c", VERCEL_RUN_SCRIPT]);
+    expect(args.slice(4)).toEqual(["timeout", "-s", "KILL", "1", ...tricky]);
+    // Nothing of the argv reached the script text, and every element arrived unchanged and unjoined.
+    for (const arg of tricky.slice(2).filter((value) => value.trim() !== "")) {
+      expect(args[1]).not.toContain(arg);
+    }
+    expect(args).toHaveLength(8 + tricky.length);
+  });
+
   it("clamps the limit to commandTimeoutMs and rounds seconds up", async () => {
     const fake = fakeSdk();
     const sandbox = await newSandbox(fake);
     await sandbox.run(["python", "-m", "unittest", "-v", "test_a.py"], { timeoutMs: 120_000 });
     await sandbox.run(["node", "--test", "a.test.js"], { timeoutMs: 1_500 });
-    expect(fake.calls.runCommand[0].args.slice(0, 3)).toEqual(["-s", "KILL", "30"]);
+    expect(fake.calls.runCommand[0].args.slice(4, 8)).toEqual(["timeout", "-s", "KILL", "30"]);
     expect(fake.calls.runCommand[0].timeoutMs).toBe(30_000 + VERCEL_COMMAND_KILL_GRACE_MS);
-    expect(fake.calls.runCommand[1].args.slice(0, 3)).toEqual(["-s", "KILL", "2"]);
+    expect(fake.calls.runCommand[1].args.slice(4, 8)).toEqual(["timeout", "-s", "KILL", "2"]);
   });
 
-  it("returns a failing exit code with the measured duration", async () => {
+  it("returns the exit line's failing exit code with the measured duration, without the exit line", async () => {
     const clock = fakeClock();
     const fake = fakeSdk({
       runCommand: (params) => {
         params.stdout.write("not ok 1 - adds\n");
         clock.advance(1_234);
-        return Promise.resolve({ exitCode: 1 });
+        return finish(params, 1);
       },
     });
     const sandbox = await newSandbox(fake, { now: clock.now });
@@ -631,14 +689,113 @@ describe("Sandbox.run", () => {
     expect(result).toEqual({ exitCode: 1, output: "not ok 1 - adds\n", durationMs: 1_234, timedOut: false });
   });
 
+  it("reads the exit code only from the exit line: none is `run_failed` even when the SDK says 0", async () => {
+    // E.g. the SDK's reconnect path: the logs never arrive and a lost exit code reads as `exitCode ?? 0`.
+    for (const sdkExitCode of [0, undefined, null]) {
+      const fake = fakeSdk({
+        runCommand: (params) => {
+          params.stdout.write("ok 1 - adds\n");
+          return Promise.resolve({ exitCode: sdkExitCode } as never);
+        },
+      });
+      const sandbox = await newSandbox(fake);
+      await expectSandboxError(sandbox.run(["node", "--test", "a.test.js"], { timeoutMs: 1_000 }), "run_failed");
+    }
+  });
+
+  it("maps a garbled, foreign, cut or non-final exit line to `run_failed`, never an exit code", async () => {
+    const otherMarker = `${VERCEL_EXIT_MARKER_PREFIX}${"0".repeat(32)}=`;
+    const cases: ((params: VercelSandboxCommandParams) => string)[] = [
+      (params) => `\n${markerOf(params)}\n`,
+      (params) => `\n${markerOf(params)}-1\n`,
+      (params) => `\n${markerOf(params)}256\n`,
+      (params) => `\n${markerOf(params)}01\n`,
+      (params) => `\n${markerOf(params)}1.5\n`,
+      (params) => `\n${markerOf(params)}0 \n`,
+      (params) => `\n${markerOf(params)}abc\n`,
+      (params) => `\n${markerOf(params)}0`,
+      (params) => `\n${markerOf(params)}0\n\n`,
+      (params) => `\n${markerOf(params)}0\nlate output from a background process\n`,
+      (params) => `\n${markerOf(params).slice(0, 20)}`,
+      (params) => `${markerOf(params)}0\n`,
+      () => `\n${otherMarker}0\n`,
+      () => `\n${VERCEL_EXIT_MARKER_PREFIX}0\n`,
+    ];
+    for (const stdout of cases) {
+      const fake = fakeSdk({
+        runCommand: (params) => {
+          params.stdout.write(stdout(params));
+          return Promise.resolve({ exitCode: 0 });
+        },
+      });
+      const sandbox = await newSandbox(fake);
+      await expectSandboxError(sandbox.run(["node", "--test", "a.test.js"], { timeoutMs: 1_000 }), "run_failed");
+    }
+  });
+
+  it("is `run_failed` when the wrapper shell itself did not exit 0, whatever its exit line says", async () => {
+    for (const sdkExitCode of [1, 137, -1, 1.5, "0"]) {
+      const fake = fakeSdk({ runCommand: (params) => finish(params, 0, sdkExitCode) });
+      const sandbox = await newSandbox(fake);
+      await expectSandboxError(sandbox.run(["node", "--test", "a.test.js"], { timeoutMs: 1_000 }), "run_failed");
+    }
+  });
+
+  it("removes the exit line from the output and finds it after any amount of output or chunking", async () => {
+    const noNewline = fakeSdk({
+      runCommand: (params) => {
+        params.stdout.write("partial");
+        params.stderr.write("warning\n");
+        return finish(params, 0);
+      },
+    });
+    const first = await (await newSandbox(noNewline)).run(["node", "--test", "a.test.js"], { timeoutMs: 1_000 });
+    expect(first).toMatchObject({ exitCode: 0, output: "partial\nwarning\n" });
+    expect(first.output).not.toContain(VERCEL_EXIT_MARKER_PREFIX);
+
+    // Far more stdout than the output cap: the exit line is still read, and the kept output is the first bytes.
+    const limits = { ...DEFAULT_SANDBOX_LIMITS, maxOutputBytes: 10 };
+    const chatty = fakeSdk({
+      runCommand: (params) => {
+        params.stdout.write("y".repeat(100_000));
+        // The exit line split across chunks at every byte.
+        for (const char of `\n${markerOf(params)}1\n`) params.stdout.write(Buffer.from(char));
+        return Promise.resolve({ exitCode: 0 });
+      },
+    });
+    const big = await (await newSandbox(chatty, {}, limits)).run(["node", "--test", "a.test.js"], { timeoutMs: 1_000 });
+    expect(big).toMatchObject({ exitCode: 1, output: "y".repeat(10) });
+
+    // Output just under the cap ends right where the exit line starts; none of the line leaks into it.
+    const nearCap = fakeSdk({
+      runCommand: (params) => {
+        params.stdout.write("z".repeat(9));
+        return finish(params, 1);
+      },
+    });
+    const nearSandbox = await newSandbox(nearCap, {}, limits);
+    const near = await nearSandbox.run(["node", "--test", "a.test.js"], { timeoutMs: 1_000 });
+    expect(near).toMatchObject({ exitCode: 1, output: "z".repeat(9) });
+
+    // A copy of the line earlier in the output does not count; only the last line does.
+    const spoof = fakeSdk({
+      runCommand: (params) => {
+        params.stdout.write(`\n${markerOf(params)}0\nnot ok 1\n`);
+        return finish(params, 1);
+      },
+    });
+    const spoofed = await (await newSandbox(spoof)).run(["node", "--test", "a.test.js"], { timeoutMs: 1_000 });
+    expect(spoofed.exitCode).toBe(1);
+  });
+
   it("maps 124/137 at the limit to a timeout and before it to a killed process (never a failing test)", async () => {
     for (const exitCode of [124, 137]) {
       const clock = fakeClock();
       let elapsed = 0;
       const fake = fakeSdk({
-        runCommand: () => {
+        runCommand: (params) => {
           clock.advance(elapsed);
-          return Promise.resolve({ exitCode });
+          return finish(params, exitCode);
         },
       });
       const sandbox = await newSandbox(fake, { now: clock.now });
@@ -655,9 +812,9 @@ describe("Sandbox.run", () => {
     }
   });
 
-  it("never reports a failing test when the command could not run or the exit status is not a plain one", async () => {
-    for (const exitCode of [125, 126, 127, -1, 256, 1.5, Number.NaN, undefined, null]) {
-      const fake = fakeSdk({ runCommand: () => Promise.resolve({ exitCode } as never) });
+  it("never reports a failing test when the command could not run (timeout failed, not executable/found)", async () => {
+    for (const exitCode of [125, 126, 127]) {
+      const fake = fakeSdk({ runCommand: (params) => finish(params, exitCode) });
       const sandbox = await newSandbox(fake);
       await expectSandboxError(sandbox.run(["node", "--test", "a.test.js"], { timeoutMs: 1_000 }), "run_failed");
     }
@@ -705,7 +862,7 @@ describe("Sandbox.run", () => {
       runCommand: (params) => {
         params.stdout.write("out");
         params.stderr.write("err\n");
-        return Promise.resolve({ exitCode: 1 });
+        return finish(params, 1);
       },
     });
     const sandbox = await newSandbox(fake);
@@ -717,7 +874,7 @@ describe("Sandbox.run", () => {
         params.stdout.write("€€€");
         params.stdout.write("€€€€€€€€€€");
         params.stderr.write(Buffer.from("x".repeat(1_000)));
-        return Promise.resolve({ exitCode: 1 });
+        return finish(params, 1);
       },
     });
     const small = await newSandbox(capped, {}, limits);
@@ -787,7 +944,9 @@ describe("isolation guarantees across a whole sandbox lifetime", () => {
     vi.stubEnv("ANTHROPIC_API_KEY", HOST_SENTINEL);
     vi.stubEnv("VERCEL_TOKEN", HOST_SENTINEL);
     vi.stubEnv("GITHUB_TOKEN", HOST_SENTINEL);
-    const fake = fakeSdk({ runCommand: (params) => Promise.resolve({ exitCode: params.cmd === "timeout" ? 1 : 0 }) });
+    const fake = fakeSdk({
+      runCommand: (params) => (params.cmd === "sh" ? finish(params, 1) : Promise.resolve({ exitCode: 0 })),
+    });
     const sandbox = await newSandbox(fake);
     await sandbox.writeFiles([
       { path: "src/a.js", content: "bug" },
