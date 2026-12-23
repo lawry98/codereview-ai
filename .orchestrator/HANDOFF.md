@@ -2,12 +2,13 @@
 - Current phase: 3 (Evals). 17 tasks P3-T01..T17 (plan 3549e2e).
 - Phase 3 starting sha: 5448871
 - Last pushed sha: 5448871 (Phases 0-2 complete, gates green, 1423 tests)
-- Done: Phases 0-2; P3-T01..T11 (last bk f5bcda5; per-task shas in STATE)
+- Done: Phases 0-2; P3-T01..T14 (T14 80bd6d2) (last bk b0c3160; suite 40 cases/12 clean/41 bugs/10 langs)
 - Order: {T01,T02} → {T03,T05,T06} → {T04,T07..T12 parallel, max 3 at once} → T13 → T14 → {T15,T16} → T17 → GATE
 - Mock eval output → gitignored evals/local/; only --live full-suite → evals/results/; /evals shows "No results yet"
 - Case authoring: avoid duplicate defects (read existing answer-key titles first); TS cases with plain tsc: no "type":"module" + extensionless imports (P3-BV3)
 - Parallel tasks: each uses its own scratch subdirectory (shared scratchpad clobbered in B4)
-- In flight: P3-T12 + P3-T13 (batch 5); then T14 solo → {T15,T16} → T17 → GATE
+- Any case edit changes suite digest → rerun `npm run eval:index` (drift test)
+- In flight: P3-T15 + P3-T16 (batch 6); then T17 → GATE
 - Retries in flight: none
 - Live spend: $0 (live_provider: no)
 - Open risks: no AI key → recordings mock "simulated"; no VERCEL_TOKEN (P0-F01); docker daemon down (P4); GitHub proxy only lawry98/codereview-ai; live GitHub from node needs NODE_USE_ENV_PROXY=1

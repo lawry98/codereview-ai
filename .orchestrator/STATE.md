@@ -72,6 +72,10 @@ P3-T09 | done | 1 | 9a72733 | 6 py cases
 P3-T10 | done | 1 | 1896d83 | 5 go cases (+neutral zones flag-refresh)
 P3-T11 | done | 1 | 57ecf27 | 6 java/cs cases; C# uncompiled (no dotnet)
 P3-BV4 | done | 1 | f5bcda5 | suite 34 cases/36 bugs
-P3-T12 | implemented | 1 | - | awaiting BV5; suite 40/12/41/10; kotlin read-only
-P3-T13 | implemented | 1 | - | awaiting BV5; T15: exit 2 from stoppedReason!==null (subset always complete:false)
-P3-BV5 | in-progress | 0 | - | verify T12+T13
+P3-T12 | done | 1 | 270ab85 | 6 ctx cases; suite 40/12/41/10; kotlin read-only
+P3-T13 | done | 1 | 14737d0 | runner + bias guard; T15: exit 2 from stoppedReason!==null (subset always complete:false)
+P3-BV5 | done | 1 | b0c3160 | gallery title in bias guard; PHP PR text fix
+P3-T14 | done | 1 | 80bd6d2 | results fs + published index (results: [])
+P3-T15 | implemented | 1 | - | awaiting BV6; P3-F01: do not commit 0-case early-Ctrl-C file
+P3-T16 | implemented | 1 | - | awaiting BV6; /evals static, "No results yet"
+P3-BV6 | in-progress | 0 | - | verify T15+T16
