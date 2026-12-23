@@ -20,6 +20,7 @@ An AI-powered code reviewer. Try it on a bundled example pull request with plant
 - **One-click copy:** for any suggestion or the improved code.
 - **Free-run credits and bring-your-own-key:** capped free live runs per visitor, per IP and per day keep API costs predictable; visitors with their own key skip the cap.
 - **Share links:** every streamed run gets a link (`/r/<id>`) that replays it step by step.
+- **Benchmark:** a 40-case eval suite (12 clean cases) scores the agent's findings for precision, recall, false positives on clean code and cost per review; results are published on `/evals` (pending: no live run yet, see [Evals](#evals)).
 
 **Supported languages:** JavaScript, TypeScript, Python, Java, C++, Go, Rust, C#, PHP, Ruby, Swift, Kotlin
 
@@ -119,6 +120,7 @@ All variables are optional; with none set the app runs in simulated (Mock) mode.
 | `DEMO_SIGNING_SECRET`                                | ephemeral      | HMAC key for the visitor cookie and IP hashes, at least 32 characters (`openssl rand -base64 48`). Unset: a random secret per server process, so cookies stop verifying after a restart. |
 | `SHARE_TTL_DAYS`                                     | `30`           | Days a share link (`/r/<id>`) stays available (1-365).             |
 | `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | —             | Shared store for credits and share links; without them each instance keeps its own in memory (share links last at most 24 hours). |
+| `EVAL_BUDGET_USD`                                    | `10`           | Hard spend cap in USD for `npm run eval -- --live` (read only by `npm run eval`, never by the app). Must be a number greater than 0; an invalid value exits 1. See [Evals](#evals). |
 
 See [`.env.example`](.env.example) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for details. `GET /api/health` reports the active provider, model, store, whether output is simulated, the demo catalog (examples, recordings, simulated recordings), the credit caps, whether the signing secret is `configured` or `ephemeral`, and the share TTL. It never returns a secret value.
 
@@ -134,6 +136,8 @@ See [`.env.example`](.env.example) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) 
 | `npm test`          | Run the Vitest suite             |
 | `npm run demo:catalog` | Rebuild the demo catalog from `demo/` (see [Demo examples](#demo-examples)) |
 | `npm run record`    | Re-record the demo runs (see [Recordings](#recordings)) |
+| `npm run eval`      | Run the eval suite: simulated (Mock) by default, `-- --live` for a real model (see [Evals](#evals)) |
+| `npm run eval:index` | Rebuild the published eval index from `evals/results/` (see [Evals](#evals)) |
 
 ## Demo examples
 
@@ -151,6 +155,39 @@ To add an example: create the directory as above (3-6 small base files, no hints
 - `npm run record -- --live` records with the configured provider (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`; it exits with an error if only the Mock is available). **It spends real tokens**, capped by a spend guard: `--max-tokens <n>` (default 600,000 tokens across all runs); examples left once the cap is reached are skipped. Behind an HTTPS proxy, prefix it with `NODE_USE_ENV_PROXY=1`.
 
 Both regenerate the catalog afterwards. Every recording is sanitized of keys and tokens before it is written.
+
+## Evals
+
+A fixed benchmark measures how well the review agent finds planted bugs without flagging correct code. The `/evals` page shows the published results, the suite and the methodology.
+
+**Results: pending.** No live run has been committed yet, so there are no measured numbers. Numbers appear here and on `/evals` only from a live results file committed under `evals/results/`. `npm run eval` without `--live` is a simulated Mock run: it measures no AI model and is never published.
+
+| Config | Precision | Recall | F1 | Clean cases with false positives | Cost per review | Latency p50 / p95 | Results file |
+| ------ | --------- | ------ | -- | -------------------------------- | --------------- | ----------------- | ------------ |
+| pending | pending | pending | pending | pending | pending | pending | none yet |
+
+**What is measured.** The suite has 40 cases: the 6 [demo examples](#demo-examples), reused in place, and 34 cases in `evals/cases/<id>/` in the same format. 12 cases are clean (no planted bugs; each is a decoy that looks like a classic bug but is correct), so flagging correct code costs precision. The other 28 carry 41 planted bugs (bug 18, security 10, performance 8, best_practice 5) across 10 languages. Each case is reviewed by the unchanged agent exactly like a demo pull request, one case at a time with the product's run limits; answer keys, case ids and summaries never reach the model. Layout, authoring rules and the results format: [evals/README.md](evals/README.md).
+
+**Matching rule.** A finding matches a planted bug when it names the same file, its lines (`line` to `endLine`) overlap the bug's line range widened by 3 lines on each side, and its category is compatible (equal, `bug` with `security`, `performance` or `best_practice`, or `best_practice` with `refactoring`). Bugs and findings are paired one to one (a maximum matching): matched bugs are true positives and unmatched bugs are misses. An unmatched finding is a false positive, unless it falls in one of the answer key's neutral zones (within 3 lines, with a category the zone lists), where it counts as neither. Severity is not part of matching; recall is also reported per severity.
+
+**Metrics.** Precision, recall and F1, micro-averaged over the cases that ran (a review that fails counts its bugs as misses; cases skipped by the budget or Ctrl-C are excluded and the run is marked partial); false positives on the clean cases; cost per review (metered spend per review, priced from the one table in `src/core/llm/pricing.ts`); latency per review (p50 and p95); recall per category and per severity.
+
+**How to run.**
+
+```bash
+npm run eval                                          # simulated: Mock provider, no key, no cost, written to evals/local/
+npm run eval -- --case ts-sql-injection --case clean-ts-leave-weekdays   # only these cases (a subset, never published)
+ANTHROPIC_API_KEY=sk-ant-... EVAL_BUDGET_USD=10 npm run eval -- --live   # a real model: spends real tokens
+npm run eval:index                                    # rebuild the published index from evals/results/
+npm run eval -- --help                                # usage
+```
+
+- Without `--live` the deterministic Mock provider runs. Its output says `SIMULATED` on the first and the last line, is not a measurement of any AI model, goes only to the gitignored `evals/local/` and is never published.
+- `--live` uses the configured provider (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`; `AI_PROVIDER`, `ANTHROPIC_MODEL` and `OPENAI_MODEL` apply) and **spends real tokens**. It refuses to start, before any model call, without a key or for a model that has no row in the price table. Behind an HTTPS proxy, prefix it with `NODE_USE_ENV_PROXY=1`.
+- `EVAL_BUDGET_USD` (default 10) is a hard cap: a model call that could pass it is not made, the rest of the suite is skipped and the results are written as partial. An invalid value exits 1 before anything runs. The first Ctrl-C does the same (partial results); a second one quits at once without writing.
+- Exit codes: `0` complete; `1` usage or configuration error (nothing is run), or the results file or the index could not be written; `2` stopped early by the budget or Ctrl-C (partial results written).
+
+**Where results go.** Simulated runs and `--case` subsets go to `evals/local/` (gitignored). A live run of the full suite goes to `evals/results/<YYYY-MM-DD>-single-agent-<provider>-<model>.json` (`-2`, `-3`, ... for another run the same day; files are never overwritten), and the command then rebuilds `src/core/evals/published.generated.json`, the index the static `/evals` page reads (the newest complete result per configuration, or the newest partial one if none is complete). Live results files are committed together with the index; `npm run eval:index` rebuilds the index by hand, and a test fails when the committed index is stale. Until a live results file is committed, `/evals` shows "No results yet".
 
 ## Deployment
 
@@ -228,6 +265,7 @@ src/
 │   ├── layout.tsx             # Root layout, metadata, navbar/footer
 │   ├── page.tsx               # Home page: Try an example (default), GitHub URL and Paste code modes
 │   ├── r/[id]/page.tsx        # Share page: summary and replay of one run
+│   ├── evals/page.tsx         # Eval results, benchmark and methodology (static, from the published index)
 │   └── globals.css            # Theme tokens and editor styles
 ├── components/
 │   ├── ui/                    # shadcn/ui primitives
@@ -240,12 +278,13 @@ src/
 ├── core/                      # Framework-agnostic review engine (no Next.js imports)
 │   ├── agent/                 # Review agent: tools, loop with hard limits, reviewTarget()
 │   ├── github/                # GitHub URL parsing, Octokit client, GitHub code source
-│   ├── llm/                   # LLMProvider interface + Anthropic, OpenAI, Mock adapters
+│   ├── llm/                   # LLMProvider interface + Anthropic, OpenAI, Mock adapters, price table
 │   ├── review/                # Review schema, prompt, reviewCode()
 │   ├── source/                # CodeSource interface, path guards, in-memory source, search
 │   ├── store/                 # Key-value store (memory, Upstash)
 │   ├── demo/                  # Demo example format, builder and bundled catalog
 │   ├── runs/                  # Run recordings, sanitizing, replay pacing, share links
+│   ├── evals/                 # Eval suite: case loader, matching and scoring, budget guard, runner, results, published index
 │   ├── credits.ts, byok.ts    # Demo credits (visitor/IP/global caps) and bring-your-own-key
 │   ├── config.ts, events.ts, errors.ts
 │   └── index.ts               # Public API
