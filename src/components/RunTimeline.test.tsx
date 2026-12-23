@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import RunTimeline from '@/components/RunTimeline';
 import { createRunEmitter, type RunEvent, type RunEventInput } from '@/core/events';
 import type { FindingWithId } from '@/core/review/schema';
+import { SANDBOX_ERROR_MESSAGES } from '@/core/sandbox/types';
 
 /** Stamps and validates events exactly like a real run, so every fixture is a valid `RunEvent`. */
 function run(inputs: RunEventInput[]): RunEvent[] {
@@ -353,9 +354,16 @@ describe('RunTimeline', () => {
     expect(within(list).getByText('exit 1 · 2.3 s')).toBeInTheDocument();
     expect(within(list).getByText('killed · 1m 1s')).toBeInTheDocument();
     expect(within(list).getByText('FAIL run.test.ts > executes injected code')).toBeInTheDocument();
+    // (P4-T15) Both results form one proof card; a fix run flagged `passed` but killed is no proof of the fix.
+    const proofs = within(list).getAllByRole('article');
+    expect(proofs).toHaveLength(1);
+    expect(proofs[0]).toHaveAccessibleName('Sandbox proof for finding f2');
+    expect(within(proofs[0]).getByText('Reproduced, fix not verified')).toBeInTheDocument();
 
     expect(screen.queryByText('Bugs', { selector: CARD_TITLE })).not.toBeInTheDocument();
     expect(within(card('Security')).getByText(F2.issue)).toBeInTheDocument();
+    expect(within(card('Security')).getByText('Sandbox: Reproduced, fix not verified')).toBeInTheDocument();
+    expect(screen.queryByText(/Proven/)).not.toBeInTheDocument();
   });
 
   it('tolerates results without calls, unknown tools, odd inputs and events before any step', () => {
@@ -768,5 +776,170 @@ describe('RunTimeline (multi-agent)', () => {
     expect(droppedList().querySelector('[data-dropped-finding-id="f99"]')).toBeNull();
     // No `done.sandbox`: no sandbox note.
     expect(screen.queryByText(/Sandbox proofs did not run/)).not.toBeInTheDocument();
+  });
+});
+
+/* ---------------------------------------------------------------------------------------------------------------- */
+/* Sandbox proofs (P4-T15)                                                                                          */
+/* ---------------------------------------------------------------------------------------------------------------- */
+
+type SandboxResultInput = Extract<RunEventInput, { type: 'sandbox_result' }>;
+
+function sandboxResult(
+  findingId: string,
+  overrides: Partial<SandboxResultInput> & Pick<SandboxResultInput, 'phase'>,
+): SandboxResultInput {
+  return {
+    type: 'sandbox_result',
+    findingId,
+    passed: false,
+    exitCode: 1,
+    output: `not ok 1 - ${findingId} reproduces`,
+    durationMs: 1_200,
+    language: 'typescript',
+    command: `node --experimental-strip-types --test ${findingId}.sandbox.test.ts`,
+    testPath: `${findingId}.sandbox.test.ts`,
+    testCode: `import { test } from 'node:test';\ntest('${findingId}', () => {});`,
+    timedOut: false,
+    ...overrides,
+  };
+}
+
+/** Two proofs as the sandbox stage emits them: one step per proof, a repro run and (only after a failing repro) a fix. */
+const SANDBOX_EVENTS: RunEventInput[] = [
+  { type: 'step_started', stepId: 'sandbox-f2', label: 'Sandbox proof for f2', kind: 'sandbox' },
+  sandboxResult('f2', { phase: 'repro' }),
+  sandboxResult('f2', { phase: 'fix', passed: true, exitCode: 0, output: 'ok 1 - f2 fixed', durationMs: 900 }),
+  { type: 'step_started', stepId: 'sandbox-f4', label: 'Sandbox proof for f4', kind: 'sandbox' },
+  sandboxResult('f4', { phase: 'repro', exitCode: null, output: '', durationMs: 0, error: SANDBOX_ERROR_MESSAGES.run_failed }),
+];
+
+/** A real-provider multi-agent run with a sandbox (the Mock prover never writes tests, so Mock runs have no proofs). */
+function liveDone(overrides: Partial<Extract<RunEventInput, { type: 'done' }>> = {}): RunEventInput {
+  return multiDone({
+    provider: 'anthropic',
+    model: 'claude-opus-5-5',
+    simulated: false,
+    summary: 'Multi-agent review: 4 specialists reported 5 findings; 1 merged; the verifier kept 3 and dropped 1.',
+    sandbox: 'docker',
+    ...overrides,
+  });
+}
+
+/** The top-level timeline row of the step labelled `label`. */
+function stepRow(label: string): HTMLElement {
+  const row = within(stepsList()).getByText(label).closest<HTMLElement>('li');
+  if (!row) throw new Error(`No step row for ${label}`);
+  return row;
+}
+
+describe('RunTimeline (sandbox proofs)', () => {
+  it('renders each sandbox step as one proof card and the proof status badge on the final cards', () => {
+    render(
+      <RunTimeline events={run([...SPECIALIST_EVENTS, ...VERIFY_EVENTS, ...SANDBOX_EVENTS, liveDone()])} status="done" />,
+    );
+
+    // One card per proof, inside its own top-level sandbox step (never inside a specialist lane).
+    const proofs = within(stepsList()).getAllByRole('article');
+    expect(proofs).toHaveLength(2);
+    expect(within(lanesList()).queryByRole('article')).not.toBeInTheDocument();
+
+    const f2 = within(stepRow('Sandbox proof for f2')).getByRole('article', { name: 'Sandbox proof for finding f2' });
+    expect(within(f2).getByText('Proven')).toHaveAttribute('data-proof-status', 'proven');
+    expect(f2.querySelector('[data-proof-phase="repro"] pre')?.textContent).toBe('not ok 1 - f2 reproduces');
+    expect(f2.querySelector('[data-proof-phase="fix"] pre')?.textContent).toBe('ok 1 - f2 fixed');
+    expect(within(f2).getByText('exit 1 · 1.2 s')).toBeInTheDocument();
+    expect(within(f2).getByText('exit 0 · 900 ms')).toBeInTheDocument();
+    expect(within(f2).getByText('f2.sandbox.test.ts')).toBeInTheDocument();
+
+    const f4 = within(stepRow('Sandbox proof for f4')).getByRole('article', { name: 'Sandbox proof for finding f4' });
+    expect(within(f4).getByText('Inconclusive')).toHaveAttribute('data-proof-status', 'inconclusive');
+    expect(
+      within(f4).getByText('Sandbox failure, so this run gives no answer: The command could not be run in the sandbox.'),
+    ).toBeInTheDocument();
+    expect(f4.querySelector('[data-proof-phase="fix"]')).toBeNull();
+
+    // Final cards: the proof status next to the specialist and verdict badges; no badge without a proof.
+    const security = card('Security');
+    expect(within(security).getByText('Sandbox: Proven')).toHaveAttribute('data-proof-status', 'proven');
+    expect(within(security).getByText('Reported by Security')).toBeInTheDocument();
+    expect(within(security).getByText('Verified')).toBeInTheDocument();
+    expect(within(card('Performance')).getByText('Sandbox: Inconclusive')).toBeInTheDocument();
+    expect(card('Refactoring').querySelector('[data-proof-status]')).toBeNull();
+    // A run with a sandbox has no "did not run" note, and a real-provider run is not labelled Simulated.
+    expect(screen.queryByText(/Sandbox proofs did not run/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Simulated')).not.toBeInTheDocument();
+  });
+
+  it('shows no proof cards or badges in a multi-agent run without sandbox results', () => {
+    const { container } = render(
+      <RunTimeline events={run([...SPECIALIST_EVENTS, ...VERIFY_EVENTS, multiDone()])} status="done" />,
+    );
+
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-proof-status], [data-sandbox-proof]')).toBeNull();
+    expect(screen.getByText('Simulated')).toBeInTheDocument();
+  });
+
+  it('shows the repro card while the fix runs, and the final status once it arrives', () => {
+    const events = run([...SPECIALIST_EVENTS, ...VERIFY_EVENTS, ...SANDBOX_EVENTS.slice(0, 2)]);
+    const { rerender } = render(<RunTimeline events={events} status="running" />);
+
+    const row = stepRow('Sandbox proof for f2');
+    expect(within(row).getByText('Working…')).toBeInTheDocument();
+    expect(within(row).getByText('Reproduced, fix not verified')).toBeInTheDocument();
+
+    rerender(<RunTimeline events={run([...SPECIALIST_EVENTS, ...VERIFY_EVENTS, ...SANDBOX_EVENTS.slice(0, 3)])} status="running" />);
+    expect(within(stepRow('Sandbox proof for f2')).getAllByRole('article')).toHaveLength(1);
+    expect(within(stepRow('Sandbox proof for f2')).getByText('Proven')).toBeInTheDocument();
+  });
+
+  it('tolerates a fix without a repro, repeated phases and results before any step', () => {
+    render(
+      <RunTimeline
+        events={run([
+          sandboxResult('f9', { phase: 'fix', exitCode: 0, passed: true, output: 'ok' }),
+          { type: 'step_started', stepId: 'sandbox-f2', label: 'Sandbox proof for f2', kind: 'sandbox' },
+          sandboxResult('f2', { phase: 'repro' }),
+          sandboxResult('f2', { phase: 'repro', exitCode: 0, passed: true, output: 'ok 1 - passes' }),
+          { type: 'finding', finding: EVAL_SEC },
+          liveDone({ findingCount: 1 }),
+        ])}
+        status="done"
+      />,
+    );
+
+    // A result before any step lands in the "Run" step: a fix without a repro proves nothing.
+    const orphan = within(stepRow('Run')).getByRole('article', { name: 'Sandbox proof for finding f9' });
+    expect(within(orphan).getByText('Inconclusive')).toBeInTheDocument();
+    expect(within(orphan).getByText('No reproduction run was recorded.')).toBeInTheDocument();
+
+    // A second repro of the same finding starts a new attempt; the final card shows the latest one.
+    const attempts = within(stepRow('Sandbox proof for f2')).getAllByRole('article', {
+      name: 'Sandbox proof for finding f2',
+    });
+    expect(attempts).toHaveLength(2);
+    expect(within(attempts[0]).getByText('Reproduced, fix not verified')).toBeInTheDocument();
+    expect(within(attempts[1]).getByText('Not reproduced')).toBeInTheDocument();
+    expect(within(card('Security')).getByText('Sandbox: Not reproduced')).toBeInTheDocument();
+  });
+
+  it('renders hostile sandbox text as text, never as HTML', () => {
+    const hostile = '<script>alert(1)</script><img src=x onerror="alert(2)">';
+    const { container } = render(
+      <RunTimeline
+        events={run([
+          { type: 'step_started', stepId: 'sandbox-f2', label: 'Sandbox proof for f2', kind: 'sandbox' },
+          sandboxResult('f2', { phase: 'repro', output: hostile, testCode: hostile, testPath: '<b>t</b>.test.ts' }),
+          liveDone({ findingCount: 0 }),
+        ])}
+        status="done"
+      />,
+    );
+
+    expect(container.querySelector('script, img, b')).toBeNull();
+    expect(container.querySelector('[data-proof-phase="repro"] pre')?.textContent).toBe(hostile);
+    expect(container.querySelector('details pre')?.textContent).toBe(hostile);
+    expect(screen.getByText('<b>t</b>.test.ts')).toBeInTheDocument();
   });
 });

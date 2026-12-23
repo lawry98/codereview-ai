@@ -29,7 +29,9 @@ import {
   groupFindingsByCategory,
   type FindingWithId,
 } from '@/core/review/schema';
+import { sandboxProofStatus } from '@/core/sandbox/types';
 import CategoryCard from '@/components/CategoryCard';
+import SandboxProof, { SandboxProofBadge, formatDuration } from '@/components/SandboxProof';
 import ScoreBadge from '@/components/ScoreBadge';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -46,8 +48,10 @@ import { cn, getSeverityColor } from '@/lib/utils';
  * Multi-agent runs (P4): steps whose `step_started` names an `agent` are grouped into one lane per specialist under
  * "Specialist reviewers"; findings attach to their `report_finding` call by `finding.callId` (older recordings without
  * it use the last open report call); verdicts read "Merged into fN", "Verified" or "Dropped by verifier"; the final
- * cards name the reporting specialist and the verdict, and dropped findings are listed apart. A run without agents,
- * verdicts or `done.mode` renders exactly as before.
+ * cards name the reporting specialist and the verdict, and dropped findings are listed apart. Each sandbox proof (a
+ * finding's `sandbox_result` repro and fix events in one step) renders as one `SandboxProof` card, and a final card
+ * shows its finding's proof status badge (from `sandboxProofStatus`). A run without agents, verdicts, sandbox results
+ * or `done.mode` renders exactly as before.
  */
 
 export type RunTimelineStatus = 'idle' | 'running' | 'done' | 'error';
@@ -80,11 +84,20 @@ interface CallView {
   findings: FindingWithId[];
 }
 
+/** (P4) One sandbox proof attempt: a finding's `repro` run and the optional `fix` run that followed it in one step. */
+interface ProofView {
+  findingId: string;
+  repro: SandboxResultEvent | null;
+  fix: SandboxResultEvent | null;
+}
+
+type ProofItem = { type: 'proof'; proof: ProofView };
+
 type StepItem =
   | CallView
   | { type: 'finding'; finding: FindingWithId }
   | { type: 'verdict'; event: VerdictEvent }
-  | { type: 'sandbox'; event: SandboxResultEvent };
+  | ProofItem;
 
 interface StepView {
   stepId: string;
@@ -116,6 +129,8 @@ interface TimelineView {
   verdicts: Map<string, VerdictEvent>;
   /** (P4) The agent that reported each finding (its call's step's `agent`), when known. */
   findingAgents: Map<string, string>;
+  /** (P4) Each finding's latest sandbox proof attempt. */
+  proofs: Map<string, ProofView>;
   hasOpenCall: boolean;
   done: DoneEvent | null;
   error: ErrorEvent | null;
@@ -126,7 +141,6 @@ const RUN_STEP_ID = '__run';
 
 const SHORT_INPUT_CHARS = 80;
 const FULL_INPUT_CHARS = 500;
-const MAX_SANDBOX_OUTPUT_CHARS = 4_000;
 
 const STOP_REASON_LABELS: Record<string, string> = {
   step_limit: 'step limit',
@@ -146,6 +160,7 @@ function buildTimeline(events: readonly RunEvent[]): TimelineView {
   const findings = new Map<string, FindingWithId>();
   const findingCalls = new Map<string, CallView>();
   const verdicts = new Map<string, VerdictEvent>();
+  const proofs = new Map<string, ProofView>();
   let currentStepId: string | null = null;
   let done: DoneEvent | null = null;
   let error: ErrorEvent | null = null;
@@ -242,9 +257,18 @@ function buildTimeline(events: readonly RunEvent[]): TimelineView {
         verdicts.set(event.findingId, event);
         currentStep().items.push({ type: 'verdict', event });
         break;
-      case 'sandbox_result':
-        currentStep().items.push({ type: 'sandbox', event });
+      case 'sandbox_result': {
+        // A fix run joins the finding's last proof in this step; a repeated phase or a repro after a fix starts a new one.
+        const step = currentStep();
+        let proof = lastProof(step, event.findingId);
+        if (!proof || proof[event.phase] !== null || (event.phase === 'repro' && proof.fix !== null)) {
+          proof = { findingId: event.findingId, repro: null, fix: null };
+          step.items.push({ type: 'proof', proof });
+        }
+        proof[event.phase] = event;
+        proofs.set(event.findingId, proof);
         break;
+      }
       case 'done':
         done = event;
         break;
@@ -270,6 +294,7 @@ function buildTimeline(events: readonly RunEvent[]): TimelineView {
     findings: [...findings.values()],
     verdicts,
     findingAgents,
+    proofs,
     hasOpenCall: [...callsById.values()].some((sameId) => sameId.some((call) => call.result === null)),
     done,
     error,
@@ -300,6 +325,12 @@ function groupLanes(steps: readonly StepView[]): TimelineEntry[] {
     lane.findingCount += countStepFindings(step);
   });
   return entries;
+}
+
+/** The last proof of `findingId` in `step`, if any. */
+function lastProof(step: StepView, findingId: string): ProofView | undefined {
+  const item = lastWhere(step.items, (candidate) => candidate.type === 'proof' && candidate.proof.findingId === findingId);
+  return item?.type === 'proof' ? item.proof : undefined;
 }
 
 function countStepFindings(step: StepView): number {
@@ -408,6 +439,7 @@ export default function RunTimeline({ events, status, label }: RunTimelineProps)
           counts={verificationCounts(view.findings.length, dropped, view.verdicts)}
           verdicts={view.verdicts}
           findingAgents={view.findingAgents}
+          proofs={view.proofs}
         />
       )}
     </section>
@@ -569,8 +601,8 @@ function StepItemRow({
       return <FindingInline finding={item.finding} verdict={verdicts.get(item.finding.id)} />;
     case 'verdict':
       return <VerdictRow event={item.event} />;
-    case 'sandbox':
-      return <SandboxRow event={item.event} />;
+    case 'proof':
+      return <SandboxProof findingId={item.proof.findingId} repro={item.proof.repro} fix={item.proof.fix} />;
   }
 }
 
@@ -712,33 +744,6 @@ function VerdictBadge({ label, title }: { label: VerdictLabel; title?: string })
   );
 }
 
-function SandboxRow({ event }: { event: SandboxResultEvent }) {
-  const test = event.phase === 'repro' ? 'Reproduction test' : 'Fix test';
-  const exit = event.exitCode === null ? 'killed' : `exit ${event.exitCode}`;
-  return (
-    <div className="space-y-1">
-      <div className="flex flex-wrap items-center gap-2">
-        <FlaskConical aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        <span className="text-xs">
-          {test} for finding <code className="font-mono">{event.findingId}</code>
-        </span>
-        <Badge variant="outline">{event.passed ? 'passed' : 'failed'}</Badge>
-        <span className="text-xs text-muted-foreground">
-          {exit} · {formatDuration(event.durationMs)}
-        </span>
-      </div>
-      {event.output && (
-        <details className="text-xs">
-          <summary className="cursor-pointer text-muted-foreground">Test output</summary>
-          <pre className="custom-scrollbar mt-1 max-h-64 overflow-auto rounded-md border border-border bg-muted p-2">
-            <code>{truncateText(event.output, MAX_SANDBOX_OUTPUT_CHARS)}</code>
-          </pre>
-        </details>
-      )}
-    </div>
-  );
-}
-
 function DoneRow({ done }: { done: DoneEvent }) {
   const stopped = done.stopReason !== undefined && done.stopReason !== 'finished';
   return (
@@ -781,6 +786,7 @@ function DoneSummary({
   counts,
   verdicts,
   findingAgents,
+  proofs,
 }: {
   done: DoneEvent;
   /** Kept findings with a known category: the final cards. */
@@ -790,6 +796,8 @@ function DoneSummary({
   counts: VerificationCounts;
   verdicts: Map<string, VerdictEvent>;
   findingAgents: Map<string, string>;
+  /** Each finding's latest sandbox proof attempt. */
+  proofs: Map<string, ProofView>;
 }) {
   const stopNote = stopReasonNote(done.stopReason);
   const groups = groupFindingsByCategory(findings);
@@ -863,7 +871,11 @@ function DoneSummary({
               icon={CATEGORY_CONFIG[category].icon}
               items={groups[category]}
               itemBadges={(item) => (
-                <FindingCardBadges agent={findingAgents.get(item.id)} verdict={verdicts.get(item.id)} />
+                <FindingCardBadges
+                  agent={findingAgents.get(item.id)}
+                  verdict={verdicts.get(item.id)}
+                  proof={proofs.get(item.id)}
+                />
               )}
             />
           ))}
@@ -895,13 +907,19 @@ function DoneSummary({
   );
 }
 
-/** (P4) Extra badges of a final finding card: the reporting specialist and the verdict; none in single-agent runs. */
-function FindingCardBadges({ agent, verdict }: { agent?: string; verdict?: VerdictEvent }) {
-  if (agent === undefined && verdict === undefined) return null;
+/**
+ * (P4) Extra badges of a final finding card: the reporting specialist, the verdict and the sandbox proof status; none
+ * in single-agent runs and in runs without verdicts or proofs.
+ */
+function FindingCardBadges({ agent, verdict, proof }: { agent?: string; verdict?: VerdictEvent; proof?: ProofView }) {
+  if (agent === undefined && verdict === undefined && proof === undefined) return null;
   return (
     <>
       {agent !== undefined && <SpecialistBadge agent={agent} />}
       {verdict !== undefined && <VerdictBadge label={verdictLabel(verdict)} title={verdict.reason || undefined} />}
+      {proof !== undefined && (
+        <SandboxProofBadge status={sandboxProofStatus(proof.repro, proof.fix)} prefix="Sandbox: " />
+      )}
     </>
   );
 }
@@ -1043,15 +1061,6 @@ function genericInput(input: unknown): string {
 function formatLocation(file: string, line: number | null, endLine: number | null): string {
   if (line === null) return file;
   return endLine !== null && endLine > line ? `${file}:${line}-${endLine}` : `${file}:${line}`;
-}
-
-function formatDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return 'n/a';
-  if (ms < 1_000) return `${Math.round(ms)} ms`;
-  const seconds = ms / 1_000;
-  if (seconds < 60) return `${seconds.toFixed(1)} s`;
-  const whole = Math.round(seconds);
-  return `${Math.floor(whole / 60)}m ${whole % 60}s`;
 }
 
 function formatUsage(usage: TokenUsage): string {
