@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "suite": {
+    "caseCount": 40,
+    "demoCount": 6,
+    "evalCount": 34,
+    "cleanCount": 12,
+    "bugCount": 41,
+    "byLanguage": {
+      "javascript": 6,
+      "typescript": 9,
+      "python": 8,
+      "java": 5,
+      "cpp": 0,
+      "go": 6,
+      "rust": 1,
+      "csharp": 2,
+      "php": 1,
+      "ruby": 1,
+      "swift": 0,
+      "kotlin": 1
+    },
+    "byCategory": {
+      "bug": 18,
+      "security": 10,
+      "performance": 8,
+      "best_practice": 5,
+      "refactoring": 0
+    },
+    "digest": "ad853148e37080cdaf56ad8a61933e1f2537ff62eaf17d061bb3276d86e74f48"
+  },
+  "results": []
+}
