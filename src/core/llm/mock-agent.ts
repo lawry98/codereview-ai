@@ -18,7 +18,9 @@
  * that is not offered is never called. Error tool results are tolerated: that file or step is skipped.
  *
  * Stateless: the next action is derived from the request history only (tool calls in assistant messages and the tool
- * results answering them), so identical requests give byte-identical responses; call ids are `mock_<turn>_<i>`.
+ * results answering them), so identical requests give byte-identical responses; call ids are `mock_<turn>_<i>`, or
+ * `mock_<focus>_<turn>_<i>` for a specialist (`<focus>` = its focus categories joined by `-`), so parallel specialist
+ * loops in one run never share a call id (real providers' ids are unique too).
  *
  * Tool output is parsed using the formats in ARCHITECTURE.md (built by agent/tools.ts). Repository data is only taken
  * from inside `<untrusted_content>` fences: `fenceUntrusted` neutralises fence tags embedded in that data, so file
@@ -85,8 +87,9 @@ export function mockAgentResponse(req: ChatRequest, deps: MockAgentDeps): ChatRe
   const { turns, exchanges } = readHistory(req.messages);
   const turn = turns + 1;
   const focus = mockFocusCategories(req.system);
+  const idPrefix = mockCallIdPrefix(focus);
   const calls: ToolCall[] = nextActions(req, exchanges, focus, deps).map((action, index) => ({
-    id: `mock_${turn}_${index + 1}`,
+    id: `${idPrefix}${turn}_${index + 1}`,
     name: action.name,
     input: action.input,
   }));
@@ -203,6 +206,14 @@ const STEP_OF_TOOL: ReadonlyMap<string, number> = new Map([
 
 /** The focus categories of a specialist request (`mockFocusCategories`); null = no focus. */
 type Focus = readonly FindingCategory[] | null;
+
+/**
+ * Start of every call id: `mock_` without a focus (the single-agent ids, unchanged), `mock_<focus>_` for a specialist
+ * (its categories joined by `-`; the roster's category sets are distinct), so `callId` alone names one call per run.
+ */
+function mockCallIdPrefix(focus: Focus): string {
+  return focus ? `mock_${focus.join("-")}_` : "mock_";
+}
 
 function nextActions(req: ChatRequest, exchanges: readonly Exchange[], focus: Focus, deps: MockAgentDeps): Action[] {
   const offered = new Set((req.tools ?? []).map((tool) => tool.name));

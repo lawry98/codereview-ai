@@ -394,7 +394,7 @@ export async function runAgentReview(options: RunAgentReviewOptions): Promise<Ag
 }
 
 /** `isKnownFile` for the collector: the path is in the source's listing (one Set per listing, cached by the source). */
-function knownFileCheck(source: CodeSource, signal?: AbortSignal): (path: string) => Promise<boolean> {
+export function knownFileCheck(source: CodeSource, signal?: AbortSignal): (path: string) => Promise<boolean> {
   let listing: readonly SourceFile[] | null = null;
   let paths = new Set<string>();
   return async (path) => {

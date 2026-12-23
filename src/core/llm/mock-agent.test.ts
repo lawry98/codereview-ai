@@ -943,4 +943,27 @@ describe("mockAgentResponse: specialist focus", () => {
       );
     }
   });
+
+  it("gives each specialist its own call ids, so parallel loops in one run never share one", async () => {
+    const ids = (played: Played) => played.responses.flatMap((response) => response.toolCalls.map((call) => call.id));
+    const security = await play(mixedRepo(), { focus: roster("security").focus });
+    expect(ids(security)[0]).toBe("mock_security_1_1");
+    const maintainability = await play(mixedRepo(), { focus: roster("maintainability").focus });
+    expect(ids(maintainability)[0]).toBe("mock_best_practice-refactoring_1_1");
+
+    const all: string[] = [];
+    for (const specialist of SPECIALISTS) {
+      const played = await play(mixedRepo(), { focus: specialist.focus });
+      const prefix = `mock_${specialist.categories.join("-")}_`;
+      played.responses.forEach((response, turn) => {
+        expect(response.toolCalls.map((call) => call.id)).toEqual(
+          response.toolCalls.map((_, index) => `${prefix}${turn + 1}_${index + 1}`),
+        );
+      });
+      all.push(...ids(played));
+    }
+    expect(new Set(all).size).toBe(all.length);
+    // Without a focus the ids stay the single-agent `mock_<turn>_<i>`.
+    expect(ids(await play(mixedRepo()))[0]).toBe("mock_1_1");
+  });
 });
