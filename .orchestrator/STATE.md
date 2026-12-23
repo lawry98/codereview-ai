@@ -37,8 +37,8 @@ P1-FIX-01 | done | 1 | daa6579 | per-run maxFileReads budget
 P1-gate2 | done | 1 | daa6579 | green, pushed
 P2-plan | done | 1 | f7e9cdc | 19 tasks
 P2-T01 | done | 1 | 7ac6041 | diff dep, demo target, config demo/share, secretValues
-P2-T02 | in-progress | 0 | - |
-P2-T03 | todo | 0 | - |
+P2-T02 | done | 1 | b8a16d0 | RunRecording + redaction
+P2-T03 | in-progress | 0 | - |
 P2-T04 | todo | 0 | - |
 P2-T05 | todo | 0 | - |
 P2-T06 | todo | 0 | - |

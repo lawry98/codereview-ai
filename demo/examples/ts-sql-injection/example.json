@@ -1,0 +1,11 @@
+{
+  "slug": "ts-sql-injection",
+  "title": "Product search endpoint (TypeScript, Express, Postgres)",
+  "summary": "A small Express + Postgres catalog API adds a search endpoint so the storefront can find products by name or description.",
+  "languages": ["typescript"],
+  "pr": {
+    "title": "Add product search endpoint",
+    "description": "Adds `GET /products/search` so the storefront search box can query the catalog.\n\n- `q` (required): matched case-insensitively against the product name and description\n- `limit` (optional): number of results to return, defaults to 20\n\nResults are ordered by name. The route is registered before `/:id` so `search` is not treated as a product id.\n\nTested locally against the seed data:\n\n```\ncurl 'localhost:3000/products/search?q=lamp'\ncurl 'localhost:3000/products/search?q=desk&limit=5'\n```"
+  },
+  "deleted": []
+}

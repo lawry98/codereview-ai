@@ -1,0 +1,63 @@
+{
+  "v": 1,
+  "examples": [
+    {
+      "slug": "ts-sql-injection",
+      "title": "Product search endpoint (TypeScript, Express, Postgres)",
+      "summary": "A small Express + Postgres catalog API adds a search endpoint so the storefront can find products by name or description.",
+      "languages": [
+        "typescript"
+      ],
+      "pr": {
+        "title": "Add product search endpoint",
+        "description": "Adds `GET /products/search` so the storefront search box can query the catalog.\n\n- `q` (required): matched case-insensitively against the product name and description\n- `limit` (optional): number of results to return, defaults to 20\n\nResults are ordered by name. The route is registered before `/:id` so `search` is not treated as a product id.\n\nTested locally against the seed data:\n\n```\ncurl 'localhost:3000/products/search?q=lamp'\ncurl 'localhost:3000/products/search?q=desk&limit=5'\n```"
+      },
+      "deleted": [],
+      "files": {
+        "package.json": "{\n  \"name\": \"catalog-api\",\n  \"version\": \"1.4.0\",\n  \"private\": true,\n  \"description\": \"Product catalog REST API for the storefront\",\n  \"scripts\": {\n    \"dev\": \"tsx watch src/server.ts\",\n    \"start\": \"tsx src/server.ts\"\n  },\n  \"dependencies\": {\n    \"express\": \"^4.21.2\",\n    \"pg\": \"^8.13.1\"\n  },\n  \"devDependencies\": {\n    \"@types/express\": \"^4.17.21\",\n    \"@types/node\": \"^22.10.1\",\n    \"@types/pg\": \"^8.11.10\",\n    \"tsx\": \"^4.19.2\",\n    \"typescript\": \"^5.7.2\"\n  }\n}\n",
+        "src/app.ts": "import express, { type ErrorRequestHandler } from \"express\";\n\nimport { productsRouter } from \"./routes/products\";\n\nexport function createApp() {\n  const app = express();\n  app.disable(\"x-powered-by\");\n  app.use(express.json({ limit: \"100kb\" }));\n\n  app.get(\"/health\", (_req, res) => {\n    res.json({ status: \"ok\" });\n  });\n\n  app.use(\"/products\", productsRouter);\n\n  app.use((_req, res) => {\n    res.status(404).json({ error: \"Not found\" });\n  });\n\n  const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {\n    console.error(err);\n    res.status(500).json({ error: \"Internal server error\" });\n  };\n  app.use(errorHandler);\n\n  return app;\n}\n",
+        "src/db.ts": "import { Pool, type QueryResultRow } from \"pg\";\n\nconst pool = new Pool({\n  connectionString: process.env.DATABASE_URL,\n  max: Number(process.env.DB_POOL_SIZE ?? 10),\n  idleTimeoutMillis: 30_000,\n});\n\npool.on(\"error\", (err) => {\n  console.error(\"Unexpected error on an idle database client\", err);\n});\n\nexport async function query<T extends QueryResultRow>(text: string, params: unknown[] = []): Promise<T[]> {\n  const result = await pool.query<T>(text, params);\n  return result.rows;\n}\n\nexport async function closePool(): Promise<void> {\n  await pool.end();\n}\n",
+        "src/routes/products.ts": "import { Router } from \"express\";\n\nimport { query } from \"../db\";\n\nexport interface Product {\n  id: number;\n  name: string;\n  description: string;\n  priceCents: number;\n  category: string;\n  createdAt: string;\n}\n\nconst PRODUCT_COLUMNS = `id, name, description, price_cents AS \"priceCents\", category, created_at AS \"createdAt\"`;\nconst DEFAULT_PAGE_SIZE = 20;\nconst MAX_PAGE_SIZE = 100;\n\nfunction parsePageSize(raw: unknown): number {\n  if (raw === undefined) return DEFAULT_PAGE_SIZE;\n  const value = Number(raw);\n  if (!Number.isInteger(value) || value < 1) return DEFAULT_PAGE_SIZE;\n  return Math.min(value, MAX_PAGE_SIZE);\n}\n\nfunction parsePage(raw: unknown): number {\n  const value = Number(raw);\n  return Number.isInteger(value) && value >= 1 ? value : 1;\n}\n\nexport const productsRouter = Router();\n\nproductsRouter.get(\"/\", async (req, res, next) => {\n  try {\n    const pageSize = parsePageSize(req.query.pageSize);\n    const page = parsePage(req.query.page);\n    const products = await query<Product>(\n      `SELECT ${PRODUCT_COLUMNS} FROM products ORDER BY created_at DESC, id DESC LIMIT $1 OFFSET $2`,\n      [pageSize, (page - 1) * pageSize],\n    );\n    res.json({ page, pageSize, products });\n  } catch (err) {\n    next(err);\n  }\n});\n\nproductsRouter.get(\"/search\", async (req, res, next) => {\n  try {\n    const term = typeof req.query.q === \"string\" ? req.query.q.trim() : \"\";\n    if (term.length === 0) {\n      res.status(400).json({ error: \"Query parameter q is required\" });\n      return;\n    }\n    const limit = Number(req.query.limit) || DEFAULT_PAGE_SIZE;\n    const products = await query<Product>(\n      `SELECT ${PRODUCT_COLUMNS} FROM products\n       WHERE name ILIKE '%${term}%' OR description ILIKE '%${term}%'\n       ORDER BY name ASC\n       LIMIT $1`,\n      [limit],\n    );\n    res.json({ query: term, count: products.length, products });\n  } catch (err) {\n    next(err);\n  }\n});\n\nproductsRouter.get(\"/:id\", async (req, res, next) => {\n  try {\n    const id = Number(req.params.id);\n    if (!Number.isInteger(id) || id < 1) {\n      res.status(400).json({ error: \"Invalid product id\" });\n      return;\n    }\n    const rows = await query<Product>(`SELECT ${PRODUCT_COLUMNS} FROM products WHERE id = $1`, [id]);\n    if (rows.length === 0) {\n      res.status(404).json({ error: \"Product not found\" });\n      return;\n    }\n    res.json(rows[0]);\n  } catch (err) {\n    next(err);\n  }\n});\n",
+        "src/server.ts": "import { createApp } from \"./app\";\nimport { closePool } from \"./db\";\n\nconst port = Number(process.env.PORT ?? 3000);\n\nconst server = createApp().listen(port, () => {\n  console.log(`catalog-api listening on port ${port}`);\n});\n\nfunction shutdown(signal: string): void {\n  console.log(`Received ${signal}, shutting down`);\n  server.close(() => {\n    closePool()\n      .catch((err) => console.error(\"Failed to close the database pool\", err))\n      .finally(() => process.exit(0));\n  });\n}\n\nprocess.on(\"SIGINT\", () => shutdown(\"SIGINT\"));\nprocess.on(\"SIGTERM\", () => shutdown(\"SIGTERM\"));\n"
+      },
+      "changedFiles": [
+        {
+          "path": "src/routes/products.ts",
+          "previousPath": null,
+          "status": "modified",
+          "additions": 21,
+          "deletions": 0,
+          "patch": "@@ -43,6 +43,27 @@\n   }\n });\n \n+productsRouter.get(\"/search\", async (req, res, next) => {\n+  try {\n+    const term = typeof req.query.q === \"string\" ? req.query.q.trim() : \"\";\n+    if (term.length === 0) {\n+      res.status(400).json({ error: \"Query parameter q is required\" });\n+      return;\n+    }\n+    const limit = Number(req.query.limit) || DEFAULT_PAGE_SIZE;\n+    const products = await query<Product>(\n+      `SELECT ${PRODUCT_COLUMNS} FROM products\n+       WHERE name ILIKE '%${term}%' OR description ILIKE '%${term}%'\n+       ORDER BY name ASC\n+       LIMIT $1`,\n+      [limit],\n+    );\n+    res.json({ query: term, count: products.length, products });\n+  } catch (err) {\n+    next(err);\n+  }\n+});\n+\n productsRouter.get(\"/:id\", async (req, res, next) => {\n   try {\n     const id = Number(req.params.id);"
+        }
+      ],
+      "diff": "diff --git a/src/routes/products.ts b/src/routes/products.ts\n--- a/src/routes/products.ts\n+++ b/src/routes/products.ts\n@@ -43,6 +43,27 @@\n   }\n });\n \n+productsRouter.get(\"/search\", async (req, res, next) => {\n+  try {\n+    const term = typeof req.query.q === \"string\" ? req.query.q.trim() : \"\";\n+    if (term.length === 0) {\n+      res.status(400).json({ error: \"Query parameter q is required\" });\n+      return;\n+    }\n+    const limit = Number(req.query.limit) || DEFAULT_PAGE_SIZE;\n+    const products = await query<Product>(\n+      `SELECT ${PRODUCT_COLUMNS} FROM products\n+       WHERE name ILIKE '%${term}%' OR description ILIKE '%${term}%'\n+       ORDER BY name ASC\n+       LIMIT $1`,\n+      [limit],\n+    );\n+    res.json({ query: term, count: products.length, products });\n+  } catch (err) {\n+    next(err);\n+  }\n+});\n+\n productsRouter.get(\"/:id\", async (req, res, next) => {\n   try {\n     const id = Number(req.params.id);\n",
+      "answerKey": {
+        "bugs": [
+          {
+            "id": "b1",
+            "file": "src/routes/products.ts",
+            "startLine": 54,
+            "endLine": 56,
+            "category": "security",
+            "severity": "critical",
+            "title": "SQL injection through the search term",
+            "explanation": "The q query parameter is interpolated straight into the SQL text (ILIKE '%${term}%'), so any quote in it ends the string literal and the rest runs as SQL. A request such as ?q=' UNION SELECT ... -- can read other tables, and other payloads can change or drop data with the API's database role. Even harmless searches containing an apostrophe (\"children's\") fail with a syntax error. Pass the pattern as a bind parameter instead, e.g. WHERE name ILIKE $1 OR description ILIKE $1 with ['%' + term + '%'], and escape % and _ in the term if they should match literally.",
+            "evidence": "ILIKE '%${term}%'"
+          },
+          {
+            "id": "b2",
+            "file": "src/routes/products.ts",
+            "startLine": 53,
+            "endLine": 53,
+            "category": "performance",
+            "severity": "warning",
+            "title": "Unbounded, unvalidated limit parameter",
+            "explanation": "limit comes straight from the query string with no upper bound or integer check, unlike the list endpoint, which caps page sizes at MAX_PAGE_SIZE through parsePageSize. ?limit=1000000 makes the database scan, sort and return the whole matching catalog in one response, an easy way to exhaust memory and connections; a negative value such as -5 is passed to LIMIT and fails with a 500. Reuse parsePageSize (or clamp to MAX_PAGE_SIZE and reject non-integers).",
+            "evidence": "Number(req.query.limit) || DEFAULT_PAGE_SIZE"
+          }
+        ]
+      }
+    }
+  ],
+  "recordings": []
+}
