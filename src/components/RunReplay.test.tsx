@@ -208,6 +208,7 @@ describe('RunReplay', () => {
 
     act(() => root?.unmount());
     container.remove();
+    consoleError.mockRestore();
   });
 });
 

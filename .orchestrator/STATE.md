@@ -140,6 +140,8 @@ P6-T01 | done | 1 | 5d9ab3a | recorder + GIF 6.24MB + clips 5.35MB
 P6-T02 | done | 1 | 6673207 | WRITEUP + RESUME_BULLETS (placeholders)
 P6-BV1 | done | 1 | 1ff6799 | no fixes
 P6-FIX-01 | done | 1 | 90b6027 | gallery wrap + noscript apostrophe (#418); assets re-recorded; clip marks in handoff
-P6-T03 | implemented | 1 | - | awaiting BV2; 284 words, 1:59; 4 to-record shots → P6-F01
-P6-T04 | implemented | 1 | - | awaiting BV2; README 261 lines + WEB_APP.md; Mermaid not render-checked
-P6-BV2 | in-progress | 0 | - | verify T03+T04 (+Mermaid render check)
+P6-T03 | done | 1 | 8657154 | VIDEO_SCRIPT 284 words 1:59
+P6-T04 | done | 1 | a6a6d33 | README front page + WEB_APP.md; Mermaid renders (v10/v13); DEPLOYMENT sandbox fact fixed
+P6-BV2 | done | 1 | 55d03ab | Mermaid render-checked
+P6-T05 | done | 1 | dc1431c | repo-docs guard test (22 tests) + P6-F01/F02
+P6-gate | in-progress | 0 | - | round 1
