@@ -5,169 +5,256 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 
-An AI-powered code reviewer. Paste a snippet, pick a language, and get a structured review from Claude, covering bugs, security vulnerabilities, performance, best practices, and refactoring opportunities, with an overall quality score and suggested fixes.
+An agentic code reviewer: tool-using AI agents read a pull request, report findings you can watch arrive live, and a
+verifier re-checks each one, all on one engine shared by a web app, a CLI, an MCP server and a GitHub App.
 
-![CodeReview AI screenshot](docs/screenshot.png)
+![Simulated replay of a bundled Mock recording: four specialist lanes review a TypeScript pull request, then merge and verifier verdicts appear](docs/demo.gif)
 
-## Features
+*Simulated replay of a bundled recording (`demo-ts-sql-injection`, Mock provider, no AI model was called): four
+specialists review the pull request in parallel, then the merge and verifier verdicts appear. Regenerate it with
+`npm run demo:gif`; the silent footage it comes from is in [`docs/video/`](docs/video/).*
 
-- **Structured reviews:** feedback is grouped into five categories (Bugs, Security, Performance, Best Practices, Refactoring), each item tagged `critical`, `warning`, or `info` with a line reference.
-- **Overall score:** a 1–10 quality rating with a one-line summary.
-- **Suggested fixes:** per-issue code snippets, plus a fully improved version of the code when changes are significant.
-- **Syntax-highlighted editor:** for 12 languages, with a live line and character count.
-- **One-click copy:** for any suggestion or the improved code.
-- **Built-in rate limiting:** per-IP daily limit to keep API costs predictable.
+## Status
 
-**Supported languages:** JavaScript, TypeScript, Python, Java, C++, Go, Rust, C#, PHP, Ruby, Swift, Kotlin
+- **Mock provider only so far.** Every run (web app, CLI, MCP server, GitHub App, evals, recordings) has used the
+  deterministic Mock provider, on bundled examples or recorded and hand-written GitHub fixtures. No run with a real AI
+  key has been made. Mock output is always labelled **Simulated**.
+- **Bundled recordings are simulated**, and so are the GIF and footage above, which replay them.
+- **Evals are pending**: no live run has been committed, so there are no measured numbers.
+- **Nothing is deployed** (no `VERCEL_TOKEN` was available), **the GitHub App is not registered**, no MCP client has
+  connected yet, and **nothing is published** (npm, MCP Registry, GitHub Marketplace).
+- **Sandbox proofs are tested only against fakes**: no Docker daemon or Vercel credentials were available.
+- The live checks that remain, with exact steps, are listed in [`.orchestrator/FOLLOWUPS.md`](.orchestrator/FOLLOWUPS.md).
 
-## Tech Stack
+## What it does
 
-| Layer      | Technology                                                        |
-| ---------- | ----------------------------------------------------------------- |
-| Framework  | [Next.js 16](https://nextjs.org/) (App Router), React 19          |
-| Language   | TypeScript                                                        |
-| Styling    | Tailwind CSS v4, [shadcn/ui](https://ui.shadcn.com/) (Radix UI)   |
-| AI         | [Anthropic Claude API](https://docs.anthropic.com/) (`@anthropic-ai/sdk`) |
-| Editor     | `react-simple-code-editor` + `prism-react-renderer`               |
-| Deployment | Vercel (or any Docker host)                                       |
+- Reviews a GitHub pull request or repository, a bundled demo pull request, a local directory (CLI) or a pasted
+  snippet, and returns findings in five categories (bugs, security, performance, best practices, refactoring), each
+  with a severity, a file and line, a suggestion and a fix, plus a 1-10 score.
+- A tool-using agent reads the diff, lists, reads and searches files, and reports findings; it only reads, under hard
+  per-run limits (turns, tool calls, tokens, time, file reads).
+- Streams every step, tool call and finding onto a live timeline (Server-Sent Events); **Cancel** keeps what was found.
+- **Multi-agent mode (opt-in):** Security, Correctness, Performance and Maintainability specialists review in
+  parallel, duplicates are merged, and a verifier keeps or drops each finding with a reason.
+- **Sandbox proofs (when the server has a sandbox):** a model-written failing test and a fix run in Docker or Vercel
+  Sandbox with no network and no secrets.
+- **Demo gallery:** six pull requests with planted bugs (TypeScript, Python, Go, JavaScript, React, Java), with answer
+  keys and bundled recordings you can replay with no key and no credits.
+- **Share links** (`/r/<id>`) replay any saved run step by step.
+- **Free-run credits and bring-your-own-key** keep a public demo's spend capped.
+- **Four surfaces, one engine:** web app, `codereview` CLI, MCP server (stdio and remote) and a GitHub App that posts
+  one review per pull request head commit.
+- **A 40-case benchmark** (12 clean cases, 41 planted bugs, 10 languages) in either mode; results pending.
 
-## How It Works
+## Architecture
 
+```mermaid
+flowchart TD
+  subgraph surfaces["Surfaces (thin adapters)"]
+    web["Web UI: POST /api/review, replays at /r/:id"]
+    cli["CLI: codereview"]
+    mcp["MCP server: stdio bin and POST /api/mcp"]
+    ghapp["GitHub App: POST /api/github/webhook"]
+  end
+  llmIn["LLMProvider: Anthropic, OpenAI or Mock"]
+  srcIn["CodeSource: GitHub, demo example or local directory"]
+  subgraph engine["src/core engine"]
+    entry["reviewTarget / reviewSource"]
+    single["Single agent: one read-only tool loop"]
+    multi["Multi-agent: 4 specialists in parallel"]
+    merge["Merge: drop duplicates"]
+    verifier["Verifier: keep or drop each finding"]
+    proofs["Optional sandbox proofs: Docker or Vercel Sandbox"]
+  end
+  events[["Typed RunEvent stream"]]
+  subgraph consumers["Consumers"]
+    timeline["Live timeline (SSE)"]
+    recordings["Recordings and replays"]
+    share["Share links /r/:id"]
+    evals["Evals and the /evals page"]
+    report["RunReport: CLI output, MCP result, GitHub App review"]
+  end
+  store[("KeyValueStore: memory or Upstash (credits, share links, App claims)")]
+  web --> entry
+  cli --> entry
+  mcp --> entry
+  ghapp --> entry
+  llmIn --> entry
+  srcIn --> entry
+  entry -->|"single-agent (default)"| single
+  entry -->|"multi-agent"| multi
+  multi --> merge
+  merge --> verifier
+  verifier -.->|"if a sandbox is available"| proofs
+  single --> events
+  verifier --> events
+  proofs --> events
+  events --> timeline
+  events --> recordings
+  events --> share
+  events --> evals
+  events --> report
+  share --> store
 ```
-Browser ──POST /api/analyze──▶ Next.js route handler ──▶ Claude API
-   ▲                              │  validate input            │
-   │                              │  check rate limit          │
-   └────── JSON review ◀──────────┴──── parse + validate ◀─────┘
-```
 
-1. The client sends `{ code, language }` to `/api/analyze`.
-2. The route validates the input (non-empty, ≤ 10,000 characters, supported language) and checks the caller's daily limit.
-3. A prompt (`src/prompts/codeReview.ts`) asks Claude for a strict JSON review.
-4. The response is parsed, its shape is checked, and it is returned to the UI. Only successful reviews count toward the limit.
+- **One engine.** Every surface validates its input and calls `reviewTarget` or `reviewSource` in `src/core`; none drives the agents itself.
+- **One event stream.** Every step emits typed `RunEvent`s (`src/core/events.ts`); the timeline, recordings, share links, evals and `RunReport` all read it.
+- **Untrusted input is fenced.** Code, diffs, file names and PR text reach a model only inside untrusted-data fences.
+- **Agents are read-only;** PR code and model-written tests run only inside a sandbox.
+- **Only the GitHub App writes to GitHub:** one `COMMENT` review per pull request head commit, never an approval.
 
-Your API key never reaches the browser: all Claude calls happen server-side.
+## Evals
 
-## Getting Started
+**Results: pending.** No live run has been committed yet, in either mode, so there are no measured numbers.
 
-### Prerequisites
+| Config | Precision | Recall | F1 | Clean cases with false positives | Cost per review | Latency p50 / p95 | Results file |
+| ------ | --------- | ------ | -- | -------------------------------- | --------------- | ----------------- | ------------ |
+| pending (single-agent) | pending | pending | pending | pending | pending | pending | none yet |
+| pending (multi-agent) | pending | pending | pending | pending | pending | pending | none yet |
 
-- Node.js 20.9 or later
-- An [Anthropic API key](https://console.anthropic.com/settings/keys)
+The suite has 40 cases (the 6 demo examples and 34 in `evals/cases/`): 12 are clean decoys that look buggy but are
+correct, and 28 carry 41 planted bugs across 10 languages. The unchanged agent reviews each case with the product's run
+limits; answer keys never reach the model. A finding matches a planted bug when it names the same file, lies within 3
+lines of the bug's range and has a compatible category; results give precision, recall, F1, false positives on clean
+cases, cost per review and latency. Numbers come only from a committed live run (`npm run eval -- --live`), shown here
+and on the app's `/evals` page; `npm run eval` alone is a simulated Mock run, never published. Method, matching rule and
+how to run it: [evals/README.md](evals/README.md#running-the-suite).
 
-### Run locally
+## Quick start
+
+Node.js 20.9 or later runs the web app; `npm run build` (which also builds the CLI and MCP bins) needs 22.18 or later.
+
+### Web app
 
 ```bash
-git clone https://github.com/lawry98/codereview-ai.git
-cd codereview-ai
-npm install
-cp .env.example .env.local   # then add your ANTHROPIC_API_KEY
-npm run dev
+git clone https://github.com/lawry98/codereview-ai.git && cd codereview-ai
+npm ci
+npm run dev                  # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Open **Try an example** and press **Watch recorded run** on a card. Without a key everything is **Simulated**; put
+`ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in `.env.local` for real reviews. Guide and HTTP API: [docs/WEB_APP.md](docs/WEB_APP.md).
 
-### Environment variables
+### CLI
 
-| Variable             | Required | Default | Description                                  |
-| -------------------- | -------- | ------- | -------------------------------------------- |
-| `ANTHROPIC_API_KEY`  | Yes      | —       | Anthropic API key used by `/api/analyze`.    |
-| `RATE_LIMIT_PER_DAY` | No       | `3`     | Reviews allowed per IP address per day.      |
+```bash
+npm run build                # next build, then the dist/cli.mjs and dist/mcp-stdio.mjs bins
+node dist/cli.mjs --demo ts-sql-injection --provider mock
+node dist/cli.mjs https://github.com/<owner>/<repo>/pull/<n> --fail-on warning
+```
 
-The Claude model and token budget are set in [`src/lib/anthropic.ts`](src/lib/anthropic.ts).
+Exit codes: `0` ok, `1` `--fail-on` met, `2` usage or configuration error, `3` run failed, `130` interrupted. Flags,
+JSON output, local directories and a GitHub Actions example: [docs/CLI.md](docs/CLI.md).
 
-### Scripts
+### MCP server
 
-| Command             | Description                      |
-| ------------------- | -------------------------------- |
-| `npm run dev`       | Start the development server     |
-| `npm run build`     | Create a production build        |
-| `npm start`         | Serve the production build       |
-| `npm run lint`      | Run ESLint                       |
-| `npm run typecheck` | Run the TypeScript compiler      |
+```bash
+npm run build:bins
+claude mcp add codereview-ai -e ANTHROPIC_API_KEY=<your key> -- node /absolute/path/to/codereview-ai/dist/mcp-stdio.mjs
+claude mcp add --transport http codereview-ai https://<your-deployment>/api/mcp --header "Authorization: Bearer <token>"
+```
 
-## Deployment
+Tools: `review_pr`, `review_repo`, `get_run`. The first command is local (stdio, your key; simulated without one), the
+second the remote endpoint every deployment serves. Setup, auth and output: [docs/MCP.md](docs/MCP.md).
 
-The quickest path is **Vercel**: import the repo, add `ANTHROPIC_API_KEY`, and deploy. Every push to `master` then ships to production, and every pull request gets its own preview URL.
+### GitHub App
+
+Needs a public deployment. Register an App by hand with the values in [`app.yml`](app.yml) (webhook
+`https://<your-deployment>/api/github/webhook`), set `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` and
+`GITHUB_APP_WEBHOOK_SECRET`, install it on a repository and open a pull request. It is not registered anywhere yet.
+Guide, security model and troubleshooting: [docs/GITHUB_APP.md](docs/GITHUB_APP.md).
+
+### Deploy your own
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Flawry98%2Fcodereview-ai&env=ANTHROPIC_API_KEY&envDescription=Anthropic%20API%20key%20used%20for%20code%20reviews&envLink=https%3A%2F%2Fconsole.anthropic.com%2Fsettings%2Fkeys)
 
-A production `Dockerfile` is also included for Render, Railway, Fly.io, Google Cloud Run, or any container host:
+Import the repo on Vercel (optionally with `ANTHROPIC_API_KEY`; without it the deploy runs in simulated mode), or run
+the included `Dockerfile` on Render, Railway, Fly.io, Google Cloud Run or any container host
+(`docker build -t codereview-ai . && docker run -p 3000:3000 codereview-ai`, plus `-e ANTHROPIC_API_KEY=...` for real
+reviews). Step-by-step instructions, cost controls and a production checklist: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-```bash
-docker build -t codereview-ai .
-docker run -p 3000:3000 -e ANTHROPIC_API_KEY=sk-ant-... codereview-ai
+## Configuration
+
+Zero keys works: with no variables set, every surface runs on the Mock provider and labels its output **Simulated**.
+The main variables (all optional):
+
+| Variable | Effect |
+| --- | --- |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `AI_PROVIDER` | Real reviews; unset `AI_PROVIDER` picks the provider whose key is set, else Mock. |
+| `GITHUB_TOKEN` | Read-only GitHub token: private repositories and a higher rate limit. |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Shared store for credits and share links (otherwise per-instance memory). |
+| `DEMO_SIGNING_SECRET`, `RATE_LIMIT_PER_DAY`, `DEMO_DAILY_LIMIT` | Free-run credit cookie signing and caps. |
+| `SANDBOX_PROVIDER` | `auto`, `docker`, `vercel` or `off` for sandbox proofs. |
+| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET` | Turn on the GitHub App webhook. |
+| `MCP_AUTH_TOKEN` | Bearer token for `/api/mcp` (unset: open, one demo credit per review call). |
+
+Every variable, with defaults: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#environment-variables) and
+[`.env.example`](.env.example). Two more are read only by scripts: `EVAL_BUDGET_USD`, the spend cap of
+`npm run eval -- --live` ([evals/README.md](evals/README.md#running-the-suite)), and `NODE_USE_ENV_PROXY=1`, needed
+in front of live scripts behind an HTTPS proxy. `GET /api/health` reports the active modes and never a secret.
+
+## Scripts
+
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Start the development server |
+| `npm run build` | Production build: `next build`, then `npm run build:bins` |
+| `npm run build:bins` | Build the `codereview` and `codereview-mcp` bins into `dist/` and smoke-check them |
+| `npm start` | Serve the production build |
+| `npm run lint` / `npm run typecheck` | ESLint / the TypeScript compiler |
+| `npm test` / `npm run test:watch` | The Vitest suite, once or in watch mode |
+| `npm run demo:catalog` | Rebuild the demo catalog from `demo/` ([demo/README.md](demo/README.md#adding-an-example)) |
+| `npm run record` | Re-record the demo runs ([demo/README.md](demo/README.md#recordings)) |
+| `npm run eval` / `npm run eval:index` | Run the eval suite (simulated unless `-- --live`) / rebuild the published index ([evals/README.md](evals/README.md#running-the-suite)) |
+| `npm run sandbox:check` | Which sandbox proofs would use here; `-- --smoke` also runs a fixed test ([docs/WEB_APP.md](docs/WEB_APP.md#sandbox-proofs)) |
+| `npm run fixtures:github` | Re-record the GitHub API fixtures the tests replay (needs `GITHUB_TOKEN`) |
+| `npm run demo:gif` | Regenerate `docs/demo.gif`, `docs/video/` and `docs/screenshot.png` from bundled simulated recordings; needs a preinstalled Playwright and ffmpeg; never run in CI ([demo/README.md](demo/README.md#recordings)) |
+
+## Docs
+
+| Doc | What is in it |
+| --- | --- |
+| [docs/WEB_APP.md](docs/WEB_APP.md) | Web app guide: demo, credits, BYOK, share links, PR reviews, multi-agent mode, sandbox proofs, HTTP API |
+| [docs/CLI.md](docs/CLI.md) | The `codereview` command line |
+| [docs/MCP.md](docs/MCP.md) | The MCP server, local and remote |
+| [docs/GITHUB_APP.md](docs/GITHUB_APP.md) | Registering, configuring and running the GitHub App |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Every environment variable, hosting options, sandboxes, production checklist |
+| [evals/README.md](evals/README.md) | The benchmark: cases, matching, metrics, running it, results files |
+| [demo/README.md](demo/README.md) | Demo example format, authoring rules, recordings |
+| [docs/WRITEUP.md](docs/WRITEUP.md) | The project story: problem, architecture, evaluation method, lessons |
+| [docs/VIDEO_SCRIPT.md](docs/VIDEO_SCRIPT.md) | Script and shot list for a demo video |
+| [docs/RESUME_BULLETS.md](docs/RESUME_BULLETS.md) | Resume bullets, with placeholders for pending results |
+
+## Project structure
+
+```
+src/core/     framework-agnostic engine: agent (tools, loop, multi-agent, merge, verifier, RunReport), llm, source,
+              github (client, App), sandbox, review, store, runs (recordings, share links), demo, evals
+src/app/      Next.js pages (/, /r/[id], /evals) and API routes (analyze, review, runs, credits, demo, health, mcp, github)
+src/components/, src/lib/   UI: timeline, proof cards, gallery, BYOK, credits; SSE client and hooks
+src/cli/, src/mcp/          the codereview CLI and the MCP server (bundled into dist/ by tsup)
+demo/         examples/<slug>/ (planted bugs, answer keys) and recordings/
+evals/        cases/<id>/, results/ (live runs only)
+scripts/      catalog, recordings, evals, sandbox check, fixtures, demo GIF
+docs/         guides, demo.gif, video/, screenshot.png
 ```
 
-See **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)** for step-by-step instructions, cost controls, and production notes.
-
-## API
-
-### `POST /api/analyze`
-
-**Request**
-
-```json
-{ "code": "def add(a, b): return a + b", "language": "python" }
-```
-
-**Response `200`**
-
-```json
-{
-  "summary": "Short overview of code quality.",
-  "overallScore": 8,
-  "categories": {
-    "bugs": [
-      {
-        "severity": "warning",
-        "line": 1,
-        "issue": "…",
-        "suggestion": "…",
-        "fixedCode": "…"
-      }
-    ],
-    "security": [],
-    "performance": [],
-    "bestPractices": [],
-    "refactoring": []
-  },
-  "improvedCode": null,
-  "rateLimit": { "remaining": 2, "limit": 3 }
-}
-```
-
-**Errors:** `400` invalid input · `429` daily limit reached · `503` AI service busy · `500` upstream or parsing failure. Every error body has the shape `{ "error": string }`.
-
-## Project Structure
-
-```
-src/
-├── app/
-│   ├── api/analyze/route.ts   # Review endpoint (validation, rate limit, Claude call)
-│   ├── layout.tsx             # Root layout, metadata, navbar/footer
-│   ├── page.tsx               # Main editor + results page
-│   └── globals.css            # Theme tokens and editor styles
-├── components/
-│   ├── ui/                    # shadcn/ui primitives
-│   ├── CodeEditor.tsx         # Syntax-highlighted editor
-│   ├── AnalysisResults.tsx    # Score, categories, improved code
-│   ├── CategoryCard.tsx       # Collapsible feedback category
-│   └── …
-├── lib/
-│   ├── anthropic.ts           # Claude client and model config
-│   ├── rate-limit.ts          # In-memory per-IP daily limiter
-│   └── utils.ts               # UI helpers
-├── prompts/codeReview.ts      # Review prompt template
-└── types/index.ts             # Shared types and constants
-```
+Full file tree: [docs/WEB_APP.md](docs/WEB_APP.md#project-structure).
 
 ## Roadmap
 
 - [ ] User accounts (OAuth) with higher limits
 - [ ] Saved review history
-- [ ] Shareable review links
-- [ ] Shared rate-limit store (e.g. Upstash Redis) for multi-instance deployments
-- [ ] Streaming responses for faster first feedback
+- [x] Shareable review links
+- [x] Shared rate-limit store (Upstash Redis) for multi-instance deployments
+- [x] Streaming agent runs (live timeline over SSE)
+- [x] Multi-agent review with a verifier (opt-in)
+- [x] Sandbox proofs on Docker or Vercel Sandbox (built and tested against fakes; not yet verified on real infrastructure)
+- [ ] Live evals of both review modes, then a decision on the default mode
+- [ ] Live multi-agent demo recordings (the bundled ones are simulated)
+- [ ] Sandbox images pinned by digest
+- [x] GitHub App, MCP server and CLI (built and tested with the Mock provider and fixture data; not yet run live)
+- [ ] Register the GitHub App and publish the CLI / MCP server (npm, MCP Registry, GitHub Marketplace)
 
 ## License
 

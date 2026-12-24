@@ -1,20 +1,22 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Copy, Check } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
-import { AnalysisItem } from '@/types';
+import type { AnalysisFinding } from '@/types';
 import { getSeverityColor, copyToClipboard } from '@/lib/utils';
 import { toast } from 'sonner';
 
 interface CategoryCardProps {
   title: string;
   icon: string;
-  items: AnalysisItem[];
+  items: AnalysisFinding[];
   defaultOpen?: boolean;
+  /** Extra badges after an item's location badges (e.g. the run timeline's specialist and verdict); none by default. */
+  itemBadges?: (item: AnalysisFinding) => ReactNode;
 }
 
 export default function CategoryCard({
@@ -22,20 +24,21 @@ export default function CategoryCard({
   icon,
   items,
   defaultOpen = true,
+  itemBadges,
 }: CategoryCardProps) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
-  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const handleCopy = async (item: AnalysisItem, index: number) => {
+  const handleCopy = async (item: AnalysisFinding) => {
     const textToCopy = `${item.suggestion}${
       item.fixedCode ? `\n\n\`\`\`\n${item.fixedCode}\n\`\`\`` : ''
     }`;
 
     const success = await copyToClipboard(textToCopy);
     if (success) {
-      setCopiedIndex(index);
+      setCopiedId(item.id);
       toast.success('Copied to clipboard!');
-      setTimeout(() => setCopiedIndex(null), 2000);
+      setTimeout(() => setCopiedId(null), 2000);
     } else {
       toast.error('Failed to copy');
     }
@@ -100,28 +103,35 @@ export default function CategoryCard({
       {isOpen && (
         <CardContent className="pt-0 space-y-4">
           {items.map((item, index) => (
-            <div key={index}>
+            <div key={item.id}>
               {index > 0 && <Separator className="mb-4" />}
               <div className="space-y-2">
                 {/* Header */}
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="outline" className={getSeverityColor(item.severity)}>
                       {item.severity}
                     </Badge>
-                    {item.line && (
-                      <Badge variant="outline" className="text-xs">
-                        Line {item.line}
+                    {item.file !== null && (
+                      <Badge variant="outline" className="text-xs font-mono" title={item.file}>
+                        {item.file}
                       </Badge>
                     )}
+                    {item.line !== null && (
+                      <Badge variant="outline" className="text-xs">
+                        {formatLines(item.line, item.endLine)}
+                      </Badge>
+                    )}
+                    {itemBadges?.(item)}
                   </div>
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() => handleCopy(item, index)}
+                    onClick={() => handleCopy(item)}
+                    aria-label="Copy suggestion"
                     className="h-7 px-2"
                   >
-                    {copiedIndex === index ? (
+                    {copiedId === item.id ? (
                       <Check className="h-3.5 w-3.5 text-green-500" />
                     ) : (
                       <Copy className="h-3.5 w-3.5" />
@@ -157,4 +167,9 @@ export default function CategoryCard({
       )}
     </Card>
   );
+}
+
+/** "Line 3", or "Lines 3–7" for a multi-line finding. */
+function formatLines(line: number, endLine: number | null): string {
+  return endLine !== null && endLine > line ? `Lines ${line}–${endLine}` : `Line ${line}`;
 }

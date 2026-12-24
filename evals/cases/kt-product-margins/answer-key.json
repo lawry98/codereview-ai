@@ -1,0 +1,27 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "src/main/kotlin/com/example/catalog/ProductController.kt",
+      "startLine": 18,
+      "endLine": 20,
+      "category": "security",
+      "severity": "critical",
+      "title": "Back-office cost data served on an anonymous route",
+      "explanation": "SecurityConfig.kt, which this change does not touch, permits every GET under /api/products/** without authentication so the storefront can read the catalogue; only /api/admin/** requires the catalog:admin scope. GET /api/products/{id}/margins falls under the public rule, so anyone can read the supplier cost, shipping cost and margin of every product, and the names of unpublished ones, by walking the ids. Serve it under /api/admin/ (for example /api/admin/products/{id}/margins), or add a more specific admin rule ahead of the public one, and add a test that an anonymous request is rejected.",
+      "evidence": "@GetMapping(\"/{id}/margins\")"
+    }
+  ],
+  "neutral": [
+    {
+      "id": "n1",
+      "file": "src/main/kotlin/com/example/catalog/SecurityConfig.kt",
+      "startLine": 21,
+      "endLine": 21,
+      "categories": [
+        "security"
+      ],
+      "reason": "The public GET rule for the product routes is on this line. A finding here that it now exposes the margins endpoint describes b1 from the configuration side, so if it is not matched to b1 it counts as neither a true nor a false positive."
+    }
+  ]
+}

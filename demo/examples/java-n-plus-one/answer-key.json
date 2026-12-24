@@ -1,0 +1,26 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "src/main/java/com/example/orders/SalesReportService.java",
+      "startLine": 39,
+      "endLine": 46,
+      "category": "performance",
+      "severity": "warning",
+      "title": "N+1 queries: one customer lookup per order",
+      "explanation": "dailySales calls customers.findById inside the loop, once for every order of the day, so a day with 3,000 orders makes about 3,000 extra database round trips, and a customer with several orders is loaded again each time. Report latency and database load grow linearly with order volume, and a region filter does not help because every customer is still loaded. CustomerRepository already offers findAllById, which loads many customers in one query: collect the distinct customerIds of the non-cancelled orders, call findAllById once, index the result by id (Collectors.toMap(Customer::id, Function.identity())) and look customers up in that map inside the loop, or add a repository query that joins orders to customers and aggregates per region in SQL.",
+      "evidence": "customers.findById(order.customerId())"
+    },
+    {
+      "id": "b2",
+      "file": "src/main/java/com/example/orders/SalesReportService.java",
+      "startLine": 48,
+      "endLine": 48,
+      "category": "bug",
+      "severity": "warning",
+      "title": "Region filter compares strings with ==",
+      "explanation": "customer.region() == region compares String references, not their contents. The region argument comes from the caller (for the dashboard, a request parameter) and customer.region() from the database driver, so they are different String objects even when the text is equal, the condition is false for every customer, and any report filtered by region comes back empty. Unit tests that use string literals on both sides still pass, because equal literals are interned to the same object, which hides the problem. Compare contents: region.equals(customer.region()) (region is non-null in that branch), or equalsIgnoreCase if the dashboard may send region codes in a different case.",
+      "evidence": "customer.region() == region"
+    }
+  ]
+}

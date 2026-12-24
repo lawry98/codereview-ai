@@ -1,0 +1,12 @@
+{
+  "name": "shipping-quotes",
+  "version": "2.1.0",
+  "private": true,
+  "main": "src/carrier.js",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

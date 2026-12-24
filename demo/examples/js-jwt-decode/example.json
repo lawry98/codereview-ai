@@ -1,0 +1,11 @@
+{
+  "slug": "js-jwt-decode",
+  "title": "Bearer-token auth middleware (JavaScript, Express)",
+  "summary": "An Express + Postgres projects API adds bearer-token middleware, scopes projects to the signed-in user and adds an internal usage endpoint for billing.",
+  "languages": ["javascript"],
+  "pr": {
+    "title": "Require sign-in for the projects API",
+    "description": "Now that the web client signs in through `POST /auth/login`, the projects API can stop trusting the `ownerId` the client sends.\n\n- New `src/middleware/auth.js`. `requireUser` reads the `Authorization: Bearer <token>` header, answers 401 for a missing or expired token and sets `req.user` from the token claims (`sub`, `role`)\n- `/projects` now requires a signed-in user and every query is scoped to `req.user.id`: list, get, create and delete only touch the caller's own projects (before this, `GET /projects/:id` and `DELETE /projects/:id` worked for any id). The `ownerId` query/body parameter is gone\n- New `GET /internal/users/:id/usage` for the billing job, behind `requireApiKey` (`X-Api-Key` header checked against the new `INTERNAL_API_KEY` env var)\n\nDeploy note: set `INTERNAL_API_KEY` in every environment before this rolls out; the service refuses to start without it. The web client already sends the bearer token (since 2.3), so no client change is needed.\n\nTested locally:\n\n```\nTOKEN=$(curl -s localhost:3000/auth/login -H 'content-type: application/json' \\\n  -d \"{\\\"email\\\":\\\"dev@example.com\\\",\\\"password\\\":\\\"$DEV_PASSWORD\\\"}\" | jq -r .token)\ncurl localhost:3000/projects -H \"authorization: Bearer $TOKEN\"\ncurl localhost:3000/internal/users/1/usage -H \"x-api-key: $INTERNAL_API_KEY\"\n```"
+  },
+  "deleted": []
+}

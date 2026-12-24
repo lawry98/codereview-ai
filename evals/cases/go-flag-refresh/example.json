@@ -1,0 +1,13 @@
+{
+  "slug": "go-flag-refresh",
+  "title": "Live feature flag updates for checkout (Go)",
+  "summary": "A Go checkout service that loads its feature flags once at startup starts polling the flag service for changes.",
+  "languages": [
+    "go"
+  ],
+  "pr": {
+    "title": "Pick up feature flag changes without a restart",
+    "description": "Flags are loaded once at startup, so turning a checkout flag on or off only takes effect after the next deploy or restart. That makes them useless as a kill switch.\n\ncheckout now polls the flag service every 30 seconds. The flag service's `since` parameter (flags-service v2.4) returns only the flags changed or removed after a given version, so each poll is a small response that we apply on top of what we have:\n\n- `loadFlags` fetches everything (`since=0`) as before, then starts the poller\n- changed flags are updated; removed flags are dropped and read as off, like unknown flags\n- if a poll fails we log it and keep the current flags until the next one\n\nHandlers read flags exactly as before, through `flags.Enabled(name)`."
+  },
+  "deleted": []
+}

@@ -19,6 +19,8 @@
 
 # production
 /build
+# built bins (tsup: codereview, codereview-mcp)
+/dist
 
 # misc
 .DS_Store
@@ -40,3 +42,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# eval runs that are never published (Mock/simulated runs and --case subsets)
+/evals/local/

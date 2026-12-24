@@ -1,0 +1,11 @@
+{
+  "slug": "cs-overdue-loans",
+  "title": "Overdue loans and reminders for a library API (C#, ASP.NET Core)",
+  "summary": "An ASP.NET Core minimal API on EF Core adds a staff list of overdue loans and an endpoint that e-mails the member a reminder in the background.",
+  "languages": ["csharp"],
+  "pr": {
+    "title": "Overdue loans list and reminder e-mails for circulation staff",
+    "description": "Circulation staff chase overdue books from a report that IT runs by hand every Monday. This gives them the list in the staff app and a button to send a reminder.\n\n- `GET /api/loans/overdue`: loans that are not returned and were due before today, oldest due date first, with the member's name and e-mail address\n- `POST /api/loans/overdue/{loanId}/reminder`: e-mails the member a reminder for that loan. 404 for an unknown loan, 409 if the loan is not overdue (returned or renewed in the meantime). The e-mail goes out in the background so the button responds straight away even when the SMTP relay is slow\n- Both endpoints require the `Staff` policy, like the member loans endpoint\n\n\"Overdue\" is the rule the member loans page already uses (`Loan.IsOverdueOn`), with today's date in UTC like the rest of the API. Tested both against the dev database with the seed data."
+  },
+  "deleted": []
+}

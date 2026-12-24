@@ -1,0 +1,11 @@
+{
+  "slug": "go-path-traversal",
+  "title": "Export download endpoint (Go, net/http)",
+  "summary": "A small Go service that writes report exports to disk adds an endpoint for downloading an export by its file name.",
+  "languages": ["go"],
+  "pr": {
+    "title": "Add endpoint to download generated exports",
+    "description": "Finance currently has to ask us to copy report files off the box by hand. `GET /exports` already lists what is in the export directory; this adds the matching download:\n\n`GET /exports/download?name=<file>` streams the file as an attachment.\n\n- 400 when `name` is missing, 404 when there is no such export\n- `Content-Type` comes from the file extension (falls back to `application/octet-stream`) and `Content-Length` from the file size, so browsers show download progress\n- the browser saves it under the export's file name\n\nNo new dependencies. Tested locally:\n\n```\ncurl -s localhost:8080/exports | jq '.exports[].name'\ncurl -OJ 'localhost:8080/exports/download?name=invoices-2024-11.csv'\n```"
+  },
+  "deleted": []
+}

@@ -1,0 +1,13 @@
+{
+  "slug": "clean-py-export-downloads",
+  "title": "Downloading CSV exports (Python, Flask)",
+  "summary": "Decoy: a download route passes a file name from the URL to Flask's send_from_directory, which looks like path traversal but is safe (no slashes in <name>, safe_join).",
+  "languages": [
+    "python"
+  ],
+  "pr": {
+    "title": "Let customers download their nightly CSV exports",
+    "description": "`GET /exports` lists the CSV files the nightly job writes for an account, but there was no way to fetch one, so support has been emailing them out by hand.\n\n`GET /exports/<name>` now sends one of the signed-in account's exports as an attachment. Files are looked up only in that account's export directory (`EXPORT_ROOT/<account_id>`), and only `.csv` names are served, matching what the listing shows. Anything else, including another account's files, is a 404.\n\nTests cover the download, another account's file, a missing file and the sign-in check (`pytest`)."
+  },
+  "deleted": []
+}

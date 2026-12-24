@@ -1,0 +1,657 @@
+{
+  "recordedAt": "2026-12-23T08:27:11.388Z",
+  "description": "Repository lawry98/codereview-ai at a9c2f7f811d69645b124b4553b378d1f93051f39 (PR #1's head): info, listFiles, readFile package.json and the first files by path with a known language (recorded by scripts/record-github-fixtures.ts).",
+  "entries": [
+    {
+      "method": "GET",
+      "path": "/repos/lawry98/codereview-ai",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "id": 1157422104,
+        "node_id": "R_kgDORPzcGA",
+        "name": "codereview-ai",
+        "full_name": "lawry98/codereview-ai",
+        "private": false,
+        "owner": {
+          "login": "lawry98",
+          "id": 64788709,
+          "node_id": "MDQ6VXNlcjY0Nzg4NzA5",
+          "avatar_url": "https://avatars.githubusercontent.com/u/64788709?v=4",
+          "gravatar_id": "",
+          "url": "https://api.github.com/users/lawry98",
+          "html_url": "https://github.com/lawry98",
+          "followers_url": "https://api.github.com/users/lawry98/followers",
+          "following_url": "https://api.github.com/users/lawry98/following{/other_user}",
+          "gists_url": "https://api.github.com/users/lawry98/gists{/gist_id}",
+          "starred_url": "https://api.github.com/users/lawry98/starred{/owner}{/repo}",
+          "subscriptions_url": "https://api.github.com/users/lawry98/subscriptions",
+          "organizations_url": "https://api.github.com/users/lawry98/orgs",
+          "repos_url": "https://api.github.com/users/lawry98/repos",
+          "events_url": "https://api.github.com/users/lawry98/events{/privacy}",
+          "received_events_url": "https://api.github.com/users/lawry98/received_events",
+          "type": "User",
+          "user_view_type": "public",
+          "site_admin": false
+        },
+        "html_url": "https://github.com/lawry98/codereview-ai",
+        "description": "AI-powered code review tool",
+        "fork": false,
+        "url": "https://api.github.com/repos/lawry98/codereview-ai",
+        "forks_url": "https://api.github.com/repos/lawry98/codereview-ai/forks",
+        "keys_url": "https://api.github.com/repos/lawry98/codereview-ai/keys{/key_id}",
+        "collaborators_url": "https://api.github.com/repos/lawry98/codereview-ai/collaborators{/collaborator}",
+        "teams_url": "https://api.github.com/repos/lawry98/codereview-ai/teams",
+        "hooks_url": "https://api.github.com/repos/lawry98/codereview-ai/hooks",
+        "issue_events_url": "https://api.github.com/repos/lawry98/codereview-ai/issues/events{/number}",
+        "events_url": "https://api.github.com/repos/lawry98/codereview-ai/events",
+        "assignees_url": "https://api.github.com/repos/lawry98/codereview-ai/assignees{/user}",
+        "branches_url": "https://api.github.com/repos/lawry98/codereview-ai/branches{/branch}",
+        "tags_url": "https://api.github.com/repos/lawry98/codereview-ai/tags",
+        "blobs_url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs{/sha}",
+        "git_tags_url": "https://api.github.com/repos/lawry98/codereview-ai/git/tags{/sha}",
+        "git_refs_url": "https://api.github.com/repos/lawry98/codereview-ai/git/refs{/sha}",
+        "trees_url": "https://api.github.com/repos/lawry98/codereview-ai/git/trees{/sha}",
+        "statuses_url": "https://api.github.com/repos/lawry98/codereview-ai/statuses/{sha}",
+        "languages_url": "https://api.github.com/repos/lawry98/codereview-ai/languages",
+        "stargazers_url": "https://api.github.com/repos/lawry98/codereview-ai/stargazers",
+        "contributors_url": "https://api.github.com/repos/lawry98/codereview-ai/contributors",
+        "subscribers_url": "https://api.github.com/repos/lawry98/codereview-ai/subscribers",
+        "subscription_url": "https://api.github.com/repos/lawry98/codereview-ai/subscription",
+        "commits_url": "https://api.github.com/repos/lawry98/codereview-ai/commits{/sha}",
+        "git_commits_url": "https://api.github.com/repos/lawry98/codereview-ai/git/commits{/sha}",
+        "comments_url": "https://api.github.com/repos/lawry98/codereview-ai/comments{/number}",
+        "issue_comment_url": "https://api.github.com/repos/lawry98/codereview-ai/issues/comments{/number}",
+        "contents_url": "https://api.github.com/repos/lawry98/codereview-ai/contents/{+path}",
+        "compare_url": "https://api.github.com/repos/lawry98/codereview-ai/compare/{base}...{head}",
+        "merges_url": "https://api.github.com/repos/lawry98/codereview-ai/merges",
+        "archive_url": "https://api.github.com/repos/lawry98/codereview-ai/{archive_format}{/ref}",
+        "downloads_url": "https://api.github.com/repos/lawry98/codereview-ai/downloads",
+        "issues_url": "https://api.github.com/repos/lawry98/codereview-ai/issues{/number}",
+        "pulls_url": "https://api.github.com/repos/lawry98/codereview-ai/pulls{/number}",
+        "milestones_url": "https://api.github.com/repos/lawry98/codereview-ai/milestones{/number}",
+        "notifications_url": "https://api.github.com/repos/lawry98/codereview-ai/notifications{?since,all,participating}",
+        "labels_url": "https://api.github.com/repos/lawry98/codereview-ai/labels{/name}",
+        "releases_url": "https://api.github.com/repos/lawry98/codereview-ai/releases{/id}",
+        "deployments_url": "https://api.github.com/repos/lawry98/codereview-ai/deployments",
+        "created_at": "2026-02-13T19:55:46Z",
+        "updated_at": "2026-10-08T21:14:29Z",
+        "pushed_at": "2026-12-23T07:21:37Z",
+        "git_url": "git://github.com/lawry98/codereview-ai.git",
+        "ssh_url": "git@github.com:lawry98/codereview-ai.git",
+        "clone_url": "https://github.com/lawry98/codereview-ai.git",
+        "svn_url": "https://github.com/lawry98/codereview-ai",
+        "homepage": null,
+        "size": 970,
+        "stargazers_count": 0,
+        "watchers_count": 0,
+        "language": "TypeScript",
+        "has_issues": true,
+        "has_projects": true,
+        "has_downloads": false,
+        "has_wiki": true,
+        "has_pages": false,
+        "has_discussions": false,
+        "forks_count": 0,
+        "mirror_url": null,
+        "archived": false,
+        "disabled": false,
+        "open_issues_count": 0,
+        "license": {
+          "key": "mit",
+          "name": "MIT License",
+          "spdx_id": "MIT",
+          "url": "https://api.github.com/licenses/mit",
+          "node_id": "MDc6TGljZW5zZTEz"
+        },
+        "allow_forking": true,
+        "is_template": false,
+        "web_commit_signoff_required": false,
+        "has_pull_requests": true,
+        "pull_request_creation_policy": "all",
+        "topics": [],
+        "visibility": "public",
+        "forks": 0,
+        "open_issues": 0,
+        "watchers": 0,
+        "default_branch": "master",
+        "permissions": {
+          "admin": true,
+          "maintain": true,
+          "push": true,
+          "triage": true,
+          "pull": true
+        },
+        "allow_squash_merge": true,
+        "allow_merge_commit": true,
+        "allow_rebase_merge": true,
+        "allow_auto_merge": false,
+        "delete_branch_on_merge": false,
+        "allow_update_branch": false,
+        "use_squash_pr_title_as_default": false,
+        "squash_merge_commit_message": "COMMIT_MESSAGES",
+        "squash_merge_commit_title": "COMMIT_OR_PR_TITLE",
+        "merge_commit_message": "PR_TITLE",
+        "merge_commit_title": "MERGE_MESSAGE",
+        "network_count": 0,
+        "subscribers_count": 0
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/repos/lawry98/codereview-ai/commits/a9c2f7f811d69645b124b4553b378d1f93051f39",
+      "status": 200,
+      "headers": {
+        "content-type": "application/vnd.github.v3.sha; charset=utf-8"
+      },
+      "bodyText": "a9c2f7f811d69645b124b4553b378d1f93051f39"
+    },
+    {
+      "method": "GET",
+      "path": "/repos/lawry98/codereview-ai/git/trees/a9c2f7f811d69645b124b4553b378d1f93051f39?recursive=true",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "sha": "a9c2f7f811d69645b124b4553b378d1f93051f39",
+        "url": "https://api.github.com/repos/lawry98/codereview-ai/git/trees/a9c2f7f811d69645b124b4553b378d1f93051f39",
+        "tree": [
+          {
+            "path": ".env.example",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "25c8e37c2b20ebfb3575d3ee9a3f95c7ec46bd03",
+            "size": 371,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/25c8e37c2b20ebfb3575d3ee9a3f95c7ec46bd03"
+          },
+          {
+            "path": ".gitignore",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "7b8da95f5e59cc72a63ed135ddaf5952d440535e",
+            "size": 494,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/7b8da95f5e59cc72a63ed135ddaf5952d440535e"
+          },
+          {
+            "path": "PHASE1-COMPLETE.md",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "50eb1ca74daee5cfe10216eca6e0426fc93dbac6",
+            "size": 4461,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/50eb1ca74daee5cfe10216eca6e0426fc93dbac6"
+          },
+          {
+            "path": "PHASE2-COMPLETE.md",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "713016daf06754ea6952bb1d83c205063990a6b0",
+            "size": 7633,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/713016daf06754ea6952bb1d83c205063990a6b0"
+          },
+          {
+            "path": "README.md",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "ad8e6ab6647ef8019331be568796e746bc0c97e6",
+            "size": 4716,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/ad8e6ab6647ef8019331be568796e746bc0c97e6"
+          },
+          {
+            "path": "SETUP.md",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "83b3a72d7488938497ce9c45519b8fe1e942a5fa",
+            "size": 6060,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/83b3a72d7488938497ce9c45519b8fe1e942a5fa"
+          },
+          {
+            "path": "components.json",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "03909d9d110439b118b8521e50026509ff7028f8",
+            "size": 467,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/03909d9d110439b118b8521e50026509ff7028f8"
+          },
+          {
+            "path": "eslint.config.mjs",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "05e726d1b4201bc8c7716d2b058279676582e8c0",
+            "size": 465,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/05e726d1b4201bc8c7716d2b058279676582e8c0"
+          },
+          {
+            "path": "next.config.ts",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "e9ffa3083ad279ecf95fd8eae59cb253e9a539c4",
+            "size": 133,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/e9ffa3083ad279ecf95fd8eae59cb253e9a539c4"
+          },
+          {
+            "path": "package-lock.json",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "609a3c1912a3800cc9e6a80f2d48d9c11039bcfa",
+            "size": 425900,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/609a3c1912a3800cc9e6a80f2d48d9c11039bcfa"
+          },
+          {
+            "path": "package.json",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "4d634085f9a857c3fd165b5ec4f18b767ed197b7",
+            "size": 1012,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/4d634085f9a857c3fd165b5ec4f18b767ed197b7"
+          },
+          {
+            "path": "postcss.config.mjs",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "61e36849cf7cfa9f1f71b4a3964a4953e3e243d3",
+            "size": 94,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/61e36849cf7cfa9f1f71b4a3964a4953e3e243d3"
+          },
+          {
+            "path": "public",
+            "mode": "040000",
+            "type": "tree",
+            "sha": "c88f389de09f418da376598c42e8788d4fb6d172",
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/trees/c88f389de09f418da376598c42e8788d4fb6d172"
+          },
+          {
+            "path": "public/file.svg",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "004145cddf3f9db91b57b9cb596683c8eb420862",
+            "size": 391,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/004145cddf3f9db91b57b9cb596683c8eb420862"
+          },
+          {
+            "path": "public/globe.svg",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "567f17b0d7c7fb662c16d4357dd74830caf2dccb",
+            "size": 1035,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/567f17b0d7c7fb662c16d4357dd74830caf2dccb"
+          },
+          {
+            "path": "public/next.svg",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "5174b28c565c285e3e312ec5178be64fbeca8398",
+            "size": 1375,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/5174b28c565c285e3e312ec5178be64fbeca8398"
+          },
+          {
+            "path": "public/vercel.svg",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "77053960334e2e34dc584dea8019925c3b4ccca9",
+            "size": 128,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/77053960334e2e34dc584dea8019925c3b4ccca9"
+          },
+          {
+            "path": "public/window.svg",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "b2b2a44f6ebc70c450043c05a002e7a93ba5d651",
+            "size": 385,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/b2b2a44f6ebc70c450043c05a002e7a93ba5d651"
+          },
+          {
+            "path": "src",
+            "mode": "040000",
+            "type": "tree",
+            "sha": "441eabee14c9ed5b42a51b4655d7be8db5ffb095",
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/trees/441eabee14c9ed5b42a51b4655d7be8db5ffb095"
+          },
+          {
+            "path": "src/app",
+            "mode": "040000",
+            "type": "tree",
+            "sha": "dbb47b5a73469a0e055b91abbf9bae67af7527ae",
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/trees/dbb47b5a73469a0e055b91abbf9bae67af7527ae"
+          },
+          {
+            "path": "src/app/api",
+            "mode": "040000",
+            "type": "tree",
+            "sha": "a7a91051843bcf73a8fb3c68924b430e5eafbc7e",
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/trees/a7a91051843bcf73a8fb3c68924b430e5eafbc7e"
+          },
+          {
+            "path": "src/app/api/analyze",
+            "mode": "040000",
+            "type": "tree",
+            "sha": "4830f2d77aa62d5fb04888986cafa3cb1a6e3981",
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/trees/4830f2d77aa62d5fb04888986cafa3cb1a6e3981"
+          },
+          {
+            "path": "src/app/api/analyze/route.ts",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "d23886fdcbbdeb6decf314f21963741752a7da07",
+            "size": 5745,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/d23886fdcbbdeb6decf314f21963741752a7da07"
+          },
+          {
+            "path": "src/app/favicon.ico",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "718d6fea4835ec2d246af9800eddb7ffb276240c",
+            "size": 25931,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/718d6fea4835ec2d246af9800eddb7ffb276240c"
+          },
+          {
+            "path": "src/app/globals.css",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "9ec07bea8c83451e5be2a199dab42f4c00b8f1b1",
+            "size": 4651,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/9ec07bea8c83451e5be2a199dab42f4c00b8f1b1"
+          },
+          {
+            "path": "src/app/layout.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "d50b5cfccc7ce00c6cc8655b46960a69e0c3d49a",
+            "size": 1139,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/d50b5cfccc7ce00c6cc8655b46960a69e0c3d49a"
+          },
+          {
+            "path": "src/app/page.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "96ef49a86cb57c81bafadf34772399ee76953224",
+            "size": 5171,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/96ef49a86cb57c81bafadf34772399ee76953224"
+          },
+          {
+            "path": "src/components",
+            "mode": "040000",
+            "type": "tree",
+            "sha": "00d13f96e2931cd1155523736d99fe6ea4f57db1",
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/trees/00d13f96e2931cd1155523736d99fe6ea4f57db1"
+          },
+          {
+            "path": "src/components/AnalysisResults.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "fd95e3da8c9616f39e2707cddb4bf2d23eb875e1",
+            "size": 3899,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/fd95e3da8c9616f39e2707cddb4bf2d23eb875e1"
+          },
+          {
+            "path": "src/components/AnalyzeButton.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "3c5c676f0ac0bcca45e484245e9017ea97274719",
+            "size": 752,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/3c5c676f0ac0bcca45e484245e9017ea97274719"
+          },
+          {
+            "path": "src/components/CategoryCard.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "d4f5bba48eda7ad1cf4a3269ae059154964da14d",
+            "size": 5433,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/d4f5bba48eda7ad1cf4a3269ae059154964da14d"
+          },
+          {
+            "path": "src/components/CodeEditor.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "278f5413c001d83df26dfc84127c5cd10aa2fb76",
+            "size": 3726,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/278f5413c001d83df26dfc84127c5cd10aa2fb76"
+          },
+          {
+            "path": "src/components/LanguageSelector.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "454334fb6c948e53fecb89643491e228b6314b45",
+            "size": 1006,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/454334fb6c948e53fecb89643491e228b6314b45"
+          },
+          {
+            "path": "src/components/LoadingState.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "6c2259ff7d6d75e3e68ea8787f6fcc91ae88ee8e",
+            "size": 1904,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/6c2259ff7d6d75e3e68ea8787f6fcc91ae88ee8e"
+          },
+          {
+            "path": "src/components/Navbar.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "732df22139eb41e9abe25c66644c9a1c75fb0e98",
+            "size": 1593,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/732df22139eb41e9abe25c66644c9a1c75fb0e98"
+          },
+          {
+            "path": "src/components/ScoreBadge.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "12b0993b95fbad4a5a4130651055bd0dd4a3df85",
+            "size": 1327,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/12b0993b95fbad4a5a4130651055bd0dd4a3df85"
+          },
+          {
+            "path": "src/components/ui",
+            "mode": "040000",
+            "type": "tree",
+            "sha": "815344697bab85334f8c39fdd8a36179a9b6c00f",
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/trees/815344697bab85334f8c39fdd8a36179a9b6c00f"
+          },
+          {
+            "path": "src/components/ui/alert.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "14213546e5ac051dd33c8359f261f9f76051d66f",
+            "size": 1614,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/14213546e5ac051dd33c8359f261f9f76051d66f"
+          },
+          {
+            "path": "src/components/ui/avatar.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "1ac15704f747ac2f6eda0076f59ae5f6b4940021",
+            "size": 2916,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/1ac15704f747ac2f6eda0076f59ae5f6b4940021"
+          },
+          {
+            "path": "src/components/ui/badge.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "beb56ed1cb1aa8ed90d5bbf3c33028ea3786061d",
+            "size": 1776,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/beb56ed1cb1aa8ed90d5bbf3c33028ea3786061d"
+          },
+          {
+            "path": "src/components/ui/button.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "b5ea4abd1e2028496b915b733ad5485951cbad6a",
+            "size": 2392,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/b5ea4abd1e2028496b915b733ad5485951cbad6a"
+          },
+          {
+            "path": "src/components/ui/card.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "681ad980f27a34dd3d4ba08c7614ce1f7c006143",
+            "size": 1987,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/681ad980f27a34dd3d4ba08c7614ce1f7c006143"
+          },
+          {
+            "path": "src/components/ui/dialog.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "80d7ad60483a9c56cfe75504a230b67ec4661c06",
+            "size": 4303,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/80d7ad60483a9c56cfe75504a230b67ec4661c06"
+          },
+          {
+            "path": "src/components/ui/dropdown-menu.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "bffc327629cd0e0ccc4309366a6b6d395ca55f53",
+            "size": 8418,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/bffc327629cd0e0ccc4309366a6b6d395ca55f53"
+          },
+          {
+            "path": "src/components/ui/select.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "fd01b7462695440bb4e3a46148d294fa32e80551",
+            "size": 6353,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/fd01b7462695440bb4e3a46148d294fa32e80551"
+          },
+          {
+            "path": "src/components/ui/separator.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "4c24b2a884d7526faa0e527ddf84fb5beb99289b",
+            "size": 694,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/4c24b2a884d7526faa0e527ddf84fb5beb99289b"
+          },
+          {
+            "path": "src/components/ui/skeleton.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "32ea0ef7fb4d4f7cb0affa7a3b329533b5f2af23",
+            "size": 276,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/32ea0ef7fb4d4f7cb0affa7a3b329533b5f2af23"
+          },
+          {
+            "path": "src/components/ui/sonner.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "9b20afe2e10fd9b94d1abc1ae732054b2fb9821c",
+            "size": 1034,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/9b20afe2e10fd9b94d1abc1ae732054b2fb9821c"
+          },
+          {
+            "path": "src/components/ui/tabs.tsx",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "7f73dcda316d3e3b34ef0f9c6b77fa47f7be503e",
+            "size": 3782,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/7f73dcda316d3e3b34ef0f9c6b77fa47f7be503e"
+          },
+          {
+            "path": "src/lib",
+            "mode": "040000",
+            "type": "tree",
+            "sha": "9e7c03feebe6bb1daa57138487b783d132599b45",
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/trees/9e7c03feebe6bb1daa57138487b783d132599b45"
+          },
+          {
+            "path": "src/lib/anthropic.ts",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "2626b32f1e30fe66f6a32b7cf65813f2dd168643",
+            "size": 496,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/2626b32f1e30fe66f6a32b7cf65813f2dd168643"
+          },
+          {
+            "path": "src/lib/rate-limit.ts",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "541187fbfd4f85014cf06ad197ddec6d3125f8ec",
+            "size": 2982,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/541187fbfd4f85014cf06ad197ddec6d3125f8ec"
+          },
+          {
+            "path": "src/lib/utils.ts",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "e68ac0cb2112754f208e8b2159eef254f9086442",
+            "size": 2265,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/e68ac0cb2112754f208e8b2159eef254f9086442"
+          },
+          {
+            "path": "src/prompts",
+            "mode": "040000",
+            "type": "tree",
+            "sha": "14a12156678278e3b3ec2b88cd74c2345a2da093",
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/trees/14a12156678278e3b3ec2b88cd74c2345a2da093"
+          },
+          {
+            "path": "src/prompts/codeReview.ts",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "f68b2c6b3df38cb7719a2fbf276f08a89800b3f0",
+            "size": 2405,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/f68b2c6b3df38cb7719a2fbf276f08a89800b3f0"
+          },
+          {
+            "path": "src/types",
+            "mode": "040000",
+            "type": "tree",
+            "sha": "fd20f4796f112552cd9d3abde9d07f58957bdfe4",
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/trees/fd20f4796f112552cd9d3abde9d07f58957bdfe4"
+          },
+          {
+            "path": "src/types/index.ts",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "b2b83516a12c8182ca07959d975f9c90fb0a7fe8",
+            "size": 2280,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/b2b83516a12c8182ca07959d975f9c90fb0a7fe8"
+          },
+          {
+            "path": "tsconfig.json",
+            "mode": "100644",
+            "type": "blob",
+            "sha": "cf9c65d3e0676a0169374d827f7abb97497789ef",
+            "size": 670,
+            "url": "https://api.github.com/repos/lawry98/codereview-ai/git/blobs/cf9c65d3e0676a0169374d827f7abb97497789ef"
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/repos/lawry98/codereview-ai/contents/package.json?ref=a9c2f7f811d69645b124b4553b378d1f93051f39",
+      "status": 200,
+      "headers": {
+        "content-type": "application/vnd.github.v3.raw; charset=utf-8"
+      },
+      "bodyText": "{\n  \"name\": \"codereview-ai\",\n  \"version\": \"0.1.0\",\n  \"private\": true,\n  \"scripts\": {\n    \"dev\": \"next dev\",\n    \"build\": \"next build\",\n    \"start\": \"next start\",\n    \"lint\": \"eslint\"\n  },\n  \"dependencies\": {\n    \"@anthropic-ai/sdk\": \"^0.74.0\",\n    \"@supabase/ssr\": \"^0.8.0\",\n    \"@supabase/supabase-js\": \"^2.95.3\",\n    \"class-variance-authority\": \"^0.7.1\",\n    \"clsx\": \"^2.1.1\",\n    \"lucide-react\": \"^0.564.0\",\n    \"next\": \"16.1.6\",\n    \"next-themes\": \"^0.4.6\",\n    \"prism-react-renderer\": \"^2.4.1\",\n    \"prismjs\": \"^1.30.0\",\n    \"radix-ui\": \"^1.4.3\",\n    \"react\": \"19.2.3\",\n    \"react-dom\": \"19.2.3\",\n    \"react-simple-code-editor\": \"^0.14.1\",\n    \"sonner\": \"^2.0.7\",\n    \"tailwind-merge\": \"^3.4.0\"\n  },\n  \"devDependencies\": {\n    \"@tailwindcss/postcss\": \"^4\",\n    \"@types/node\": \"^20\",\n    \"@types/react\": \"^19\",\n    \"@types/react-dom\": \"^19\",\n    \"eslint\": \"^9\",\n    \"eslint-config-next\": \"16.1.6\",\n    \"shadcn\": \"^3.8.4\",\n    \"tailwindcss\": \"^4\",\n    \"tw-animate-css\": \"^1.4.0\",\n    \"typescript\": \"^5\"\n  }\n}\n"
+    },
+    {
+      "method": "GET",
+      "path": "/repos/lawry98/codereview-ai/contents/eslint.config.mjs?ref=a9c2f7f811d69645b124b4553b378d1f93051f39",
+      "status": 200,
+      "headers": {
+        "content-type": "application/vnd.github.v3.raw; charset=utf-8"
+      },
+      "bodyText": "import { defineConfig, globalIgnores } from \"eslint/config\";\nimport nextVitals from \"eslint-config-next/core-web-vitals\";\nimport nextTs from \"eslint-config-next/typescript\";\n\nconst eslintConfig = defineConfig([\n  ...nextVitals,\n  ...nextTs,\n  // Override default ignores of eslint-config-next.\n  globalIgnores([\n    // Default ignores of eslint-config-next:\n    \".next/**\",\n    \"out/**\",\n    \"build/**\",\n    \"next-env.d.ts\",\n  ]),\n]);\n\nexport default eslintConfig;\n"
+    },
+    {
+      "method": "GET",
+      "path": "/repos/lawry98/codereview-ai/contents/next.config.ts?ref=a9c2f7f811d69645b124b4553b378d1f93051f39",
+      "status": 200,
+      "headers": {
+        "content-type": "application/vnd.github.v3.raw; charset=utf-8"
+      },
+      "bodyText": "import type { NextConfig } from \"next\";\n\nconst nextConfig: NextConfig = {\n  /* config options here */\n};\n\nexport default nextConfig;\n"
+    },
+    {
+      "method": "GET",
+      "path": "/repos/lawry98/codereview-ai/contents/postcss.config.mjs?ref=a9c2f7f811d69645b124b4553b378d1f93051f39",
+      "status": 200,
+      "headers": {
+        "content-type": "application/vnd.github.v3.raw; charset=utf-8"
+      },
+      "bodyText": "const config = {\n  plugins: {\n    \"@tailwindcss/postcss\": {},\n  },\n};\n\nexport default config;\n"
+    }
+  ]
+}

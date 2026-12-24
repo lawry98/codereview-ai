@@ -1,0 +1,26 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "exports.go",
+      "startLine": 51,
+      "endLine": 57,
+      "category": "security",
+      "severity": "critical",
+      "title": "Path traversal: the name parameter can escape the export directory",
+      "explanation": "name comes straight from the query string and is joined onto exportDir with no containment check. filepath.Join cleans the result, so ?name=../../../etc/passwd (or ../config.yaml) resolves to a path outside the export directory, and the handler streams any regular file the service account can read: configuration files, keys or credentials on disk, application data. The only validation is that name is non-empty. Accept bare file names only (reject the request unless filepath.IsLocal(name) and name == filepath.Base(name)), or open the file through os.OpenRoot(s.exportDir) (Go 1.24) or os.DirFS(s.exportDir), which refuse paths that leave the root.",
+      "evidence": "filepath.Join(s.exportDir, name)"
+    },
+    {
+      "id": "b2",
+      "file": "exports.go",
+      "startLine": 64,
+      "endLine": 65,
+      "category": "bug",
+      "severity": "warning",
+      "title": "Error from os.Open is ignored and Close is deferred on a possibly nil file",
+      "explanation": "The os.Open error is discarded and defer f.Close() runs regardless, on the assumption that the earlier os.Stat guarantees the open succeeds. It does not: the file can be removed or rotated between the two calls, or be unreadable by the service (permission denied). f is then nil, the handler still sets Content-Length from the stale Stat result and replies 200, io.Copy fails immediately with \"invalid argument\" and the client receives a 200 with an empty, truncated body (unexpected EOF) instead of an error, while the log hides the real cause. Check the error before deferring Close: f, err := os.Open(path); if err != nil { map fs.ErrNotExist to 404, otherwise log and return 500 }; defer f.Close(). Calling f.Stat() on the opened file also removes the race between Stat and Open.",
+      "evidence": "f, _ := os.Open(path)"
+    }
+  ]
+}

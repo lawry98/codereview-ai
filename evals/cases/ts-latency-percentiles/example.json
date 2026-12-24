@@ -1,0 +1,11 @@
+{
+  "slug": "ts-latency-percentiles",
+  "title": "Latency percentiles for an uptime report (TypeScript)",
+  "summary": "A small uptime-reporting library adds p50, p95 and maximum response times per endpoint next to the availability figure.",
+  "languages": ["typescript"],
+  "pr": {
+    "title": "Add response-time percentiles to the uptime report",
+    "description": "The weekly uptime report only shows availability per endpoint. On-call asked for response times as well, so each endpoint now also gets `latencyMs: { p50, p95, max }`.\n\n- nearest-rank percentiles over the successful checks of the period\n- failed checks are left out: almost all of them are the 5 s probe timeout, which says nothing about how fast the endpoint answers\n- `latencyMs` is `null` for an endpoint with no successful checks\n\n`summarizeLatency` is exported because the Slack digest will use it for its one-line summary. Unit tests cover the summary, the new report field and the no-success case."
+  },
+  "deleted": []
+}

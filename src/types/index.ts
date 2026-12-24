@@ -1,29 +1,35 @@
-// Core analysis types
-export interface AnalysisItem {
-  severity: 'critical' | 'warning' | 'info';
-  line: number | null;
-  issue: string;
-  suggestion: string;
-  fixedCode: string | null;
-}
+/**
+ * Web-app types. Review data shapes and limits come from the review engine in `src/core/`; only UI-specific
+ * metadata (language labels, Prism grammar names) lives here.
+ *
+ * This module is imported by client components, so values come from `@/core/review/schema` (zod only) and
+ * everything else from core is `import type` (the `@/core` barrel pulls in the provider SDKs).
+ */
+import type { Byok, ProviderId, ReviewResultWithIds } from '@/core';
+import { LANGUAGE_IDS, type FindingWithId, type LanguageId } from '@/core/review/schema';
 
-export interface AnalysisResponse {
-  summary: string;
-  overallScore: number;
-  categories: {
-    bugs: AnalysisItem[];
-    security: AnalysisItem[];
-    performance: AnalysisItem[];
-    bestPractices: AnalysisItem[];
-    refactoring: AnalysisItem[];
-  };
-  improvedCode: string | null;
-}
+export { MAX_CODE_LENGTH } from '@/core/review/schema';
+
+// Core analysis types
+
+/** One validated finding as the web UI receives it (flat, with its run-unique id). */
+export type AnalysisFinding = FindingWithId;
+
+/** A review result as returned by `POST /api/analyze` (without the rate-limit info). */
+export type AnalysisResponse = ReviewResultWithIds & {
+  /** True when the result comes from the Mock provider; the UI must label it "Simulated". */
+  simulated: boolean;
+  provider: ProviderId;
+  /** Model that served the review. */
+  model: string;
+};
 
 // API types
 export interface AnalyzeRequest {
   code: string;
   language: SupportedLanguage;
+  /** The visitor's own provider key for this request only (skips demo credits); never stored client-side. */
+  byok?: Byok;
 }
 
 export interface RateLimitInfo {
@@ -32,26 +38,12 @@ export interface RateLimitInfo {
 }
 
 export interface AnalyzeResponse extends AnalysisResponse {
-  rateLimit: RateLimitInfo;
+  /** Demo credits left today after this review; absent for BYOK reviews, which are not capped. */
+  rateLimit?: RateLimitInfo;
 }
 
-/** Maximum number of characters accepted for a single review. */
-export const MAX_CODE_LENGTH = 10_000;
-
 // UI types
-export type SupportedLanguage =
-  | 'javascript'
-  | 'typescript'
-  | 'python'
-  | 'java'
-  | 'cpp'
-  | 'go'
-  | 'rust'
-  | 'csharp'
-  | 'php'
-  | 'ruby'
-  | 'swift'
-  | 'kotlin';
+export type SupportedLanguage = LanguageId;
 
 export interface LanguageOption {
   value: SupportedLanguage;
@@ -59,17 +51,24 @@ export interface LanguageOption {
   prismLang: string;
 }
 
-export const SUPPORTED_LANGUAGES: LanguageOption[] = [
-  { value: 'javascript', label: 'JavaScript', prismLang: 'javascript' },
-  { value: 'typescript', label: 'TypeScript', prismLang: 'typescript' },
-  { value: 'python', label: 'Python', prismLang: 'python' },
-  { value: 'java', label: 'Java', prismLang: 'java' },
-  { value: 'cpp', label: 'C++', prismLang: 'cpp' },
-  { value: 'go', label: 'Go', prismLang: 'go' },
-  { value: 'rust', label: 'Rust', prismLang: 'rust' },
-  { value: 'csharp', label: 'C#', prismLang: 'csharp' },
-  { value: 'php', label: 'PHP', prismLang: 'php' },
-  { value: 'ruby', label: 'Ruby', prismLang: 'ruby' },
-  { value: 'swift', label: 'Swift', prismLang: 'swift' },
-  { value: 'kotlin', label: 'Kotlin', prismLang: 'kotlin' },
-];
+/** UI labels per language id. Typed as a full record so a language added in core cannot be missed here. */
+const LANGUAGE_META: Record<SupportedLanguage, Omit<LanguageOption, 'value'>> = {
+  javascript: { label: 'JavaScript', prismLang: 'javascript' },
+  typescript: { label: 'TypeScript', prismLang: 'typescript' },
+  python: { label: 'Python', prismLang: 'python' },
+  java: { label: 'Java', prismLang: 'java' },
+  cpp: { label: 'C++', prismLang: 'cpp' },
+  go: { label: 'Go', prismLang: 'go' },
+  rust: { label: 'Rust', prismLang: 'rust' },
+  csharp: { label: 'C#', prismLang: 'csharp' },
+  php: { label: 'PHP', prismLang: 'php' },
+  ruby: { label: 'Ruby', prismLang: 'ruby' },
+  swift: { label: 'Swift', prismLang: 'swift' },
+  kotlin: { label: 'Kotlin', prismLang: 'kotlin' },
+};
+
+/** Languages in core's order (`LANGUAGE_IDS`), with their UI labels. */
+export const SUPPORTED_LANGUAGES: LanguageOption[] = LANGUAGE_IDS.map((value) => ({
+  value,
+  ...LANGUAGE_META[value],
+}));

@@ -1,0 +1,13 @@
+{
+  "slug": "kt-product-margins",
+  "title": "Product margin endpoint (Kotlin, Spring Boot)",
+  "summary": "A Spring Boot catalogue adds a margins endpoint meant for the back office under a path that the unchanged security configuration leaves open to anonymous GET requests.",
+  "languages": [
+    "kotlin"
+  ],
+  "pr": {
+    "title": "Add product margin endpoint for the pricing dashboard",
+    "description": "The pricing team currently exports supplier costs to a spreadsheet and works out margins by hand. The back-office pricing dashboard is going to show them per product instead, and this adds the endpoint it needs.\n\n`GET /api/products/{id}/margins` returns the list price, supplier cost, shipping cost and the resulting margin, all in cents. It includes unpublished products, because prices are set before a product goes live, and returns 404 for a product without cost data.\n\nCosts come from the `product_costs` table that the supplier import already fills."
+  },
+  "deleted": []
+}

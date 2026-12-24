@@ -1,0 +1,15 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "src/main/java/com/example/audit/AuditRetentionJob.java",
+      "startLine": 26,
+      "endLine": 26,
+      "category": "bug",
+      "severity": "critical",
+      "title": "Retention period is converted to milliseconds with 32-bit int arithmetic and overflows",
+      "explanation": "retentionDays() * 24 * 60 * 60 * 1000 is computed as an int and only then widened to long, so it overflows for any retention longer than 24 days. With the default of 365 days the product wraps to about 17 days, so the first nightly run deletes every audit event older than 17 days instead of one year; values such as 30 or 90 wrap to a negative number, the cutoff lands in the future and the entire audit log is deleted. The 7-day staging run is below the overflow point. Use long arithmetic (24L * ...), TimeUnit.DAYS.toMillis(days), or clock.instant().minus(Duration.ofDays(days)).toEpochMilli().",
+      "evidence": "settings.retentionDays() * 24 * 60 * 60 * 1000"
+    }
+  ]
+}

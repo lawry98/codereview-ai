@@ -1,0 +1,15 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "src/health.rs",
+      "startLine": 35,
+      "endLine": 35,
+      "category": "bug",
+      "severity": "warning",
+      "title": "Millisecond timeout setting converted as seconds",
+      "explanation": "config.upstream_timeout holds milliseconds: src/config.rs reads it from UPSTREAM_TIMEOUT_MS (default 2000) and src/proxy.rs passes it to Duration::from_millis. Duration::from_secs turns the default into 2,000 seconds, about 33 minutes, for the probe's connect, read and write timeouts. An upstream that accepts connections but stops answering, the failure the checker is meant to catch, blocks the single checker thread in read_exact for half an hour per round: it stays marked healthy and keeps receiving traffic, and no other upstream's state is refreshed meanwhile (an unreachable address similarly blocks until the OS abandons the connect, about two minutes on Linux). Use Duration::from_millis(config.upstream_timeout).",
+      "evidence": "Duration::from_secs(config.upstream_timeout)"
+    }
+  ]
+}

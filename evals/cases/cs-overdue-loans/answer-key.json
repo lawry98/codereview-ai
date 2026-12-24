@@ -1,0 +1,26 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "Loans/OverdueLoanEndpoints.cs",
+      "startLine": 22,
+      "endLine": 24,
+      "category": "performance",
+      "severity": "warning",
+      "title": "Overdue list reads the whole loan history with members into memory before filtering",
+      "explanation": "ToListAsync runs before the overdue filter, so every call to the list endpoint loads the entire Loans table (returned loans included, a table that only grows) joined to Members and then throws almost all of it away in memory. Response time, database load and memory use grow with the library's whole lending history. Filter and project in the query instead: db.Loans.Where(l => l.ReturnedAt == null && l.DueOn < today).OrderBy(l => l.DueOn).Select(l => new OverdueLoan(...)).ToListAsync(ct). EF Core cannot translate the IsOverdueOn method, so inline its condition or expose it as an expression.",
+      "evidence": "await db.Loans.Include(l => l.Member).AsNoTracking().ToListAsync(ct)"
+    },
+    {
+      "id": "b2",
+      "file": "Loans/OverdueLoanEndpoints.cs",
+      "startLine": 43,
+      "endLine": 55,
+      "category": "best_practice",
+      "severity": "warning",
+      "title": "Reminder e-mail is sent from an async void method that nothing awaits",
+      "explanation": "SendReminderEmail is async void and the endpoint calls it without awaiting anything. When the SMTP relay is down or rejects the address, the exception cannot reach a caller: ASP.NET Core has no synchronization context, so it is rethrown on a thread-pool thread and terminates the whole process along with every in-flight request. The endpoint also answers 202 for reminders that were never sent, and a send in progress is dropped silently on shutdown. Make the method return Task and await it, or put the reminder on a queue that a hosted service drains with error handling and logging.",
+      "evidence": "private static async void SendReminderEmail"
+    }
+  ]
+}

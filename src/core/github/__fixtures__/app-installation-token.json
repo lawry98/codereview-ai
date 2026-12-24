@@ -1,0 +1,35 @@
+{
+  "recordedAt": "2026-12-23T00:00:00.000Z",
+  "description": "Installation access token for installation 12345 scoped to lawry98/codereview-ai: POST /app/installations/12345/access_tokens -> 201; hand-written from the GitHub REST docs response shape; not recorded. The token is a non-credential placeholder (fixture-installation-token).",
+  "entries": [
+    {
+      "method": "POST",
+      "path": "/app/installations/12345/access_tokens",
+      "status": 201,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "token": "fixture-installation-token",
+        "expires_at": "2026-12-23T13:00:00Z",
+        "permissions": {
+          "contents": "read",
+          "metadata": "read",
+          "pull_requests": "write"
+        },
+        "repository_selection": "selected",
+        "repositories": [
+          {
+            "name": "codereview-ai",
+            "full_name": "lawry98/codereview-ai",
+            "private": false,
+            "owner": {
+              "login": "lawry98",
+              "type": "User"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

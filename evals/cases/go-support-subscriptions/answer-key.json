@@ -1,0 +1,15 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "api/support.go",
+      "startLine": 11,
+      "endLine": 14,
+      "category": "security",
+      "severity": "critical",
+      "title": "Role check rejects non-agents but still runs the wrapped handler",
+      "explanation": "When the user's role is not support, requireRole writes the 403 error and then carries on to next.ServeHTTP, because the if block has no return. The wrapped handler therefore runs for every signed-in user: any customer can cancel any other customer's subscription through the /support routes, and the lookup route appends the other customer's subscription JSON after the error body (net/http only logs the second WriteHeader call). Return immediately after writing the error.",
+      "evidence": "s.writeError(w, http.StatusForbidden, \"not allowed\")"
+    }
+  ]
+}

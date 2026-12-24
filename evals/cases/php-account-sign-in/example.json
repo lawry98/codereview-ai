@@ -1,0 +1,13 @@
+{
+  "slug": "php-account-sign-in",
+  "title": "Case-insensitive sign-in and Argon2id rehash (PHP)",
+  "summary": "A PHP sign-in service matches e-mail addresses with lower() on the column and rehashes passwords with Argon2id; the unchanged users migration makes the first slow and the second fail.",
+  "languages": [
+    "php"
+  ],
+  "pr": {
+    "title": "Sign-in: ignore e-mail capitalisation, move password hashes to Argon2id",
+    "description": "Two sign-in changes:\n\n- **E-mail case.** Support gets a steady trickle of \"wrong e-mail or password\" tickets from people whose phone capitalised the first letter of their address. Sign-in now matches the address case-insensitively.\n- **Argon2id.** Password hashes move from bcrypt (`PASSWORD_DEFAULT`) to Argon2id. Existing hashes are upgraded transparently: after a successful sign-in, `password_needs_rehash` tells us whether the stored hash uses the old algorithm, and if so we store a new hash of the password the user just typed. Nobody has to reset their password. The throwaway hash used for unknown addresses switches to Argon2id as well."
+  },
+  "deleted": []
+}

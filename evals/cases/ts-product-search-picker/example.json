@@ -1,0 +1,11 @@
+{
+  "slug": "ts-product-search-picker",
+  "title": "Product search for an order-entry screen (React, TypeScript)",
+  "summary": "A React order-desk app adds a debounced product search box whose results can be added to the current order.",
+  "languages": ["typescript"],
+  "pr": {
+    "title": "Add product search to the order desk",
+    "description": "Counter staff currently look products up in the back office and copy the SKU over by hand. This adds a search box above the order:\n\n- after at least two characters it queries `GET /api/products?search=` (matches name or SKU; the endpoint the back office already uses), debounced by 250 ms\n- picking a result adds it to the order, or bumps its quantity if it is already there, and clears the box\n- if the request fails, a short error message is shown under the box\n\n`searchProducts` and the `Product` type go into `api.ts` next to `fetchCustomer`.\n\nTested with `npm run dev` against the staging API: searched for a handful of common products (mugs, cables, printer paper) and built an order of about ten lines."
+  },
+  "deleted": []
+}

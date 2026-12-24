@@ -1,0 +1,11 @@
+{
+  "slug": "java-n-plus-one",
+  "title": "Daily sales report by region (Java)",
+  "summary": "A small Java order service adds a daily sales-by-region report on top of its order and customer repository interfaces.",
+  "languages": ["java"],
+  "pr": {
+    "title": "Add daily sales-by-region report",
+    "description": "The ops dashboard needs yesterday's numbers per sales region; today finance pulls them out of a spreadsheet export by hand.\n\n- `OrderRepository.findPlacedBetween(from, to)`: orders placed in a half-open time range. The JDBC implementation in `orders-persistence` uses the existing `orders_placed_at_idx` index (separate PR there)\n- new `SalesReportService.dailySales(day, region)`: order count and revenue per customer region for one calendar day in the configured report time zone, cancelled orders excluded, sorted by region. `region` is optional: pass `null` for every region\n- new `RegionSales` record for the result rows\n\nThe dashboard endpoint (`GET /reports/daily-sales?day=2024-11-29&region=EMEA`) will call this in a follow-up PR.\n\nChecked the all-regions numbers for 2024-11-28 against the finance export on a staging snapshot (about 3,000 orders that day): the totals match."
+  },
+  "deleted": []
+}

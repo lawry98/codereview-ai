@@ -1,0 +1,11 @@
+{
+  "slug": "java-reorder-report",
+  "title": "Reorder point query for an inventory service (Java, JDBC)",
+  "summary": "A Java inventory service adds a JDBC query for the SKUs at or below their reorder point in one warehouse, next to existing DAO methods on a shared connection pool.",
+  "languages": ["java"],
+  "pr": {
+    "title": "Add a query for SKUs at or below their reorder point",
+    "description": "Purchasing finds out what to reorder from a spreadsheet that is exported every night. The new reorder screen in the back office needs that list live, per warehouse.\n\n`StockDao.findAtOrBelowReorderPoint(warehouse)` returns every SKU in the warehouse whose `on_hand` is at or below its `reorder_point`, ordered by SKU. It is `<=` on purpose: purchasing reorders as soon as stock reaches the reorder point, not only once it drops below it.\n\nThe back-office endpoint that calls this comes in the next PR. Compared the result for the Leeds warehouse with last night's spreadsheet: the same 214 SKUs."
+  },
+  "deleted": []
+}

@@ -1,0 +1,13 @@
+{
+  "slug": "rs-upstream-health-checks",
+  "title": "Active health checks for a TCP balancer (Rust)",
+  "summary": "A std-only Rust TCP balancer adds a health-check thread; its probe timeout converts a setting the unchanged config reads in milliseconds as seconds.",
+  "languages": [
+    "rust"
+  ],
+  "pr": {
+    "title": "Take unhealthy upstreams out of rotation",
+    "description": "Today the balancer round-robins over every configured upstream, so when one of them goes down a share of new connections fails until someone edits `UPSTREAMS` and restarts the process.\n\nThis adds an active health check: a background thread sends `GET /healthz` to each upstream every 5 seconds and treats it as healthy only on a 200. New connections go round-robin over the healthy upstreams; when none is healthy the client connection is closed right away instead of being handed to an upstream that is known to be down.\n\nUpstreams start out healthy, so a restart does not refuse traffic before the first round of checks, and every state change is logged."
+  },
+  "deleted": []
+}

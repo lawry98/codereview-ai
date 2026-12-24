@@ -1,0 +1,700 @@
+{
+  "v": 1,
+  "id": "demo-java-n-plus-one",
+  "createdAt": "2026-12-23T17:01:57.003Z",
+  "expiresAt": null,
+  "target": {
+    "kind": "demo",
+    "slug": "java-n-plus-one"
+  },
+  "label": "demo/java-n-plus-one",
+  "provider": "mock",
+  "model": "mock-1",
+  "simulated": true,
+  "events": [
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 0,
+      "ts": "2026-12-23T17:01:57.003Z",
+      "type": "step_started",
+      "stepId": "source",
+      "label": "Fetching demo/java-n-plus-one",
+      "kind": "tool"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 1,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "step_started",
+      "stepId": "security/step-1",
+      "label": "Step 1",
+      "kind": "review",
+      "agent": "security"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 2,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "step_started",
+      "stepId": "correctness/step-1",
+      "label": "Step 1",
+      "kind": "review",
+      "agent": "correctness"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 3,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "step_started",
+      "stepId": "performance/step-1",
+      "label": "Step 1",
+      "kind": "review",
+      "agent": "performance"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 4,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "step_started",
+      "stepId": "maintainability/step-1",
+      "label": "Step 1",
+      "kind": "review",
+      "agent": "maintainability"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 5,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "tool_call",
+      "stepId": "security/step-1",
+      "callId": "mock_security_1_1",
+      "name": "get_pr_diff",
+      "input": {}
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 6,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "tool_call",
+      "stepId": "correctness/step-1",
+      "callId": "mock_bug_1_1",
+      "name": "get_pr_diff",
+      "input": {}
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 7,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "tool_call",
+      "stepId": "performance/step-1",
+      "callId": "mock_performance_1_1",
+      "name": "get_pr_diff",
+      "input": {}
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 8,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "tool_call",
+      "stepId": "maintainability/step-1",
+      "callId": "mock_best_practice-refactoring_1_1",
+      "name": "get_pr_diff",
+      "input": {}
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 9,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "tool_result",
+      "stepId": "security/step-1",
+      "callId": "mock_security_1_1",
+      "name": "get_pr_diff",
+      "ok": true,
+      "summary": "3 changed files (+69 -0)"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 10,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "tool_result",
+      "stepId": "correctness/step-1",
+      "callId": "mock_bug_1_1",
+      "name": "get_pr_diff",
+      "ok": true,
+      "summary": "3 changed files (+69 -0)"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 11,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "tool_result",
+      "stepId": "performance/step-1",
+      "callId": "mock_performance_1_1",
+      "name": "get_pr_diff",
+      "ok": true,
+      "summary": "3 changed files (+69 -0)"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 12,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "tool_result",
+      "stepId": "maintainability/step-1",
+      "callId": "mock_best_practice-refactoring_1_1",
+      "name": "get_pr_diff",
+      "ok": true,
+      "summary": "3 changed files (+69 -0)"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 13,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "step_started",
+      "stepId": "security/step-2",
+      "label": "Step 2",
+      "kind": "review",
+      "agent": "security"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 14,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "step_started",
+      "stepId": "correctness/step-2",
+      "label": "Step 2",
+      "kind": "review",
+      "agent": "correctness"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 15,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "step_started",
+      "stepId": "performance/step-2",
+      "label": "Step 2",
+      "kind": "review",
+      "agent": "performance"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 16,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "step_started",
+      "stepId": "maintainability/step-2",
+      "label": "Step 2",
+      "kind": "review",
+      "agent": "maintainability"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 17,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "tool_call",
+      "stepId": "security/step-2",
+      "callId": "mock_security_2_1",
+      "name": "read_file",
+      "input": {
+        "path": "src/main/java/com/example/orders/OrderRepository.java",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 18,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "tool_call",
+      "stepId": "correctness/step-2",
+      "callId": "mock_bug_2_1",
+      "name": "read_file",
+      "input": {
+        "path": "src/main/java/com/example/orders/OrderRepository.java",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 19,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "tool_call",
+      "stepId": "performance/step-2",
+      "callId": "mock_performance_2_1",
+      "name": "read_file",
+      "input": {
+        "path": "src/main/java/com/example/orders/OrderRepository.java",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 20,
+      "ts": "2026-12-23T17:01:57.004Z",
+      "type": "tool_call",
+      "stepId": "maintainability/step-2",
+      "callId": "mock_best_practice-refactoring_2_1",
+      "name": "read_file",
+      "input": {
+        "path": "src/main/java/com/example/orders/OrderRepository.java",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 21,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_result",
+      "stepId": "security/step-2",
+      "callId": "mock_security_2_1",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/main/java/com/example/orders/OrderRepository.java lines 1-19 of 19"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 22,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_call",
+      "stepId": "security/step-2",
+      "callId": "mock_security_2_2",
+      "name": "read_file",
+      "input": {
+        "path": "src/main/java/com/example/orders/RegionSales.java",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 23,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_result",
+      "stepId": "correctness/step-2",
+      "callId": "mock_bug_2_1",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/main/java/com/example/orders/OrderRepository.java lines 1-19 of 19"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 24,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_call",
+      "stepId": "correctness/step-2",
+      "callId": "mock_bug_2_2",
+      "name": "read_file",
+      "input": {
+        "path": "src/main/java/com/example/orders/RegionSales.java",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 25,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_result",
+      "stepId": "performance/step-2",
+      "callId": "mock_performance_2_1",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/main/java/com/example/orders/OrderRepository.java lines 1-19 of 19"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 26,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_call",
+      "stepId": "performance/step-2",
+      "callId": "mock_performance_2_2",
+      "name": "read_file",
+      "input": {
+        "path": "src/main/java/com/example/orders/RegionSales.java",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 27,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_result",
+      "stepId": "maintainability/step-2",
+      "callId": "mock_best_practice-refactoring_2_1",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/main/java/com/example/orders/OrderRepository.java lines 1-19 of 19"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 28,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_call",
+      "stepId": "maintainability/step-2",
+      "callId": "mock_best_practice-refactoring_2_2",
+      "name": "read_file",
+      "input": {
+        "path": "src/main/java/com/example/orders/RegionSales.java",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 29,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_result",
+      "stepId": "security/step-2",
+      "callId": "mock_security_2_2",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/main/java/com/example/orders/RegionSales.java lines 1-7 of 7"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 30,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_call",
+      "stepId": "security/step-2",
+      "callId": "mock_security_2_3",
+      "name": "read_file",
+      "input": {
+        "path": "src/main/java/com/example/orders/SalesReportService.java",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 31,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_result",
+      "stepId": "correctness/step-2",
+      "callId": "mock_bug_2_2",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/main/java/com/example/orders/RegionSales.java lines 1-7 of 7"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 32,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_call",
+      "stepId": "correctness/step-2",
+      "callId": "mock_bug_2_3",
+      "name": "read_file",
+      "input": {
+        "path": "src/main/java/com/example/orders/SalesReportService.java",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 33,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_result",
+      "stepId": "performance/step-2",
+      "callId": "mock_performance_2_2",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/main/java/com/example/orders/RegionSales.java lines 1-7 of 7"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 34,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_call",
+      "stepId": "performance/step-2",
+      "callId": "mock_performance_2_3",
+      "name": "read_file",
+      "input": {
+        "path": "src/main/java/com/example/orders/SalesReportService.java",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 35,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_result",
+      "stepId": "maintainability/step-2",
+      "callId": "mock_best_practice-refactoring_2_2",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/main/java/com/example/orders/RegionSales.java lines 1-7 of 7"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 36,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_call",
+      "stepId": "maintainability/step-2",
+      "callId": "mock_best_practice-refactoring_2_3",
+      "name": "read_file",
+      "input": {
+        "path": "src/main/java/com/example/orders/SalesReportService.java",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 37,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_result",
+      "stepId": "security/step-2",
+      "callId": "mock_security_2_3",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/main/java/com/example/orders/SalesReportService.java lines 1-58 of 58"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 38,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_result",
+      "stepId": "correctness/step-2",
+      "callId": "mock_bug_2_3",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/main/java/com/example/orders/SalesReportService.java lines 1-58 of 58"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 39,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_result",
+      "stepId": "performance/step-2",
+      "callId": "mock_performance_2_3",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/main/java/com/example/orders/SalesReportService.java lines 1-58 of 58"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 40,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "tool_result",
+      "stepId": "maintainability/step-2",
+      "callId": "mock_best_practice-refactoring_2_3",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/main/java/com/example/orders/SalesReportService.java lines 1-58 of 58"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 41,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "step_started",
+      "stepId": "security/step-3",
+      "label": "Step 3",
+      "kind": "review",
+      "agent": "security"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 42,
+      "ts": "2026-12-23T17:01:57.005Z",
+      "type": "step_started",
+      "stepId": "correctness/step-3",
+      "label": "Step 3",
+      "kind": "review",
+      "agent": "correctness"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 43,
+      "ts": "2026-12-23T17:01:57.006Z",
+      "type": "step_started",
+      "stepId": "performance/step-3",
+      "label": "Step 3",
+      "kind": "review",
+      "agent": "performance"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 44,
+      "ts": "2026-12-23T17:01:57.006Z",
+      "type": "step_started",
+      "stepId": "maintainability/step-3",
+      "label": "Step 3",
+      "kind": "review",
+      "agent": "maintainability"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 45,
+      "ts": "2026-12-23T17:01:57.006Z",
+      "type": "tool_call",
+      "stepId": "security/step-3",
+      "callId": "mock_security_3_1",
+      "name": "finish",
+      "input": {
+        "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): specialist focus: security (other categories only when critical); read 3 files; no common problem patterns were detect…",
+        "overallScore": 9
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 46,
+      "ts": "2026-12-23T17:01:57.006Z",
+      "type": "tool_call",
+      "stepId": "correctness/step-3",
+      "callId": "mock_bug_3_1",
+      "name": "finish",
+      "input": {
+        "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): specialist focus: bug (other categories only when critical); read 3 files; no common problem patterns were detected.",
+        "overallScore": 9
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 47,
+      "ts": "2026-12-23T17:01:57.006Z",
+      "type": "tool_call",
+      "stepId": "performance/step-3",
+      "callId": "mock_performance_3_1",
+      "name": "finish",
+      "input": {
+        "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): specialist focus: performance (other categories only when critical); read 3 files; no common problem patterns were det…",
+        "overallScore": 9
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 48,
+      "ts": "2026-12-23T17:01:57.006Z",
+      "type": "tool_call",
+      "stepId": "maintainability/step-3",
+      "callId": "mock_best_practice-refactoring_3_1",
+      "name": "finish",
+      "input": {
+        "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): specialist focus: best_practice, refactoring (other categories only when critical); read 3 files; no common problem pa…",
+        "overallScore": 9
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 49,
+      "ts": "2026-12-23T17:01:57.006Z",
+      "type": "tool_result",
+      "stepId": "security/step-3",
+      "callId": "mock_security_3_1",
+      "name": "finish",
+      "ok": true,
+      "summary": "Finished with score 9/10"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 50,
+      "ts": "2026-12-23T17:01:57.006Z",
+      "type": "tool_result",
+      "stepId": "correctness/step-3",
+      "callId": "mock_bug_3_1",
+      "name": "finish",
+      "ok": true,
+      "summary": "Finished with score 9/10"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 51,
+      "ts": "2026-12-23T17:01:57.006Z",
+      "type": "tool_result",
+      "stepId": "performance/step-3",
+      "callId": "mock_performance_3_1",
+      "name": "finish",
+      "ok": true,
+      "summary": "Finished with score 9/10"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 52,
+      "ts": "2026-12-23T17:01:57.006Z",
+      "type": "tool_result",
+      "stepId": "maintainability/step-3",
+      "callId": "mock_best_practice-refactoring_3_1",
+      "name": "finish",
+      "ok": true,
+      "summary": "Finished with score 9/10"
+    },
+    {
+      "v": 1,
+      "runId": "demo-java-n-plus-one",
+      "seq": 53,
+      "ts": "2026-12-23T17:01:57.006Z",
+      "type": "done",
+      "summary": "Simulated multi-agent review: 4 specialists reported 0 findings; 0 merged as duplicates; the verifier kept 0 and dropped 0.",
+      "overallScore": 9,
+      "findingCount": 0,
+      "usage": {
+        "inputTokens": 32656,
+        "outputTokens": 826
+      },
+      "provider": "mock",
+      "model": "mock-1",
+      "simulated": true,
+      "durationMs": 3,
+      "stopReason": "finished",
+      "steps": 12,
+      "mode": "multi-agent",
+      "sandbox": "off"
+    }
+  ]
+}

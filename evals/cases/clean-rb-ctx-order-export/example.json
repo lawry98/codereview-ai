@@ -1,0 +1,13 @@
+{
+  "slug": "clean-rb-ctx-order-export",
+  "title": "Order CSV export for finance (Ruby on Rails)",
+  "summary": "Decoy: the CSV export reads each order's customer, line items and products in a loop, which looks like N+1 queries, but the with_details scope in the unchanged app/models/order.rb preloads them.",
+  "languages": [
+    "ruby"
+  ],
+  "pr": {
+    "title": "Add a CSV export of orders for finance",
+    "description": "Finance closes each month from a spreadsheet of that month's orders, which an engineer currently produces by running a query against production. This adds `GET /admin/orders/export` to the admin area so they can download it themselves.\n\nIt takes the same `from` and `to` dates as the order list (default: the last 30 days) and returns one row per order: number, placement time, status, customer account, the SKUs and number of line items, and the total in cents. Orders are read in batches, so a long period does not load every order at once."
+  },
+  "deleted": []
+}

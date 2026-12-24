@@ -1,0 +1,13 @@
+{
+  "slug": "go-support-subscriptions",
+  "title": "Support tools for customer subscriptions (Go, net/http)",
+  "summary": "A Go subscription API adds routes that let support agents look up and cancel any customer's subscription, behind a new role middleware.",
+  "languages": [
+    "go"
+  ],
+  "pr": {
+    "title": "Let support agents look up and cancel customer subscriptions",
+    "description": "Customers who can no longer sign in (lost access to their email, duplicate signups) write to support to cancel, and today an engineer has to run the cancellation by hand. This gives support agents two endpoints of their own:\n\n- `GET /support/customers/{customerID}/subscription` returns the customer's plan and status\n- `POST /support/customers/{customerID}/subscription/cancel` cancels it through the same `Subscriptions.Cancel` the self-service route uses\n\nBoth go through `authenticate` and then a new `requireRole(\"support\", ...)` middleware, so only signed-in users with the `support` role can use them; everyone else gets a 403. Each cancellation by an agent is logged with the agent's and the customer's id.\n\nThe support dashboard switches to these endpoints in a follow-up."
+  },
+  "deleted": []
+}

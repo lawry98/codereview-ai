@@ -1,0 +1,13 @@
+{
+  "slug": "py-deploy-heatmap",
+  "title": "Deployment heatmap by weekday and hour (Python CLI)",
+  "summary": "A CLI for an internal deploy tracker adds a heatmap command that pages through a service's recent deployments and prints how many started in each weekday and hour.",
+  "languages": [
+    "python"
+  ],
+  "pr": {
+    "title": "Add deploystats heatmap",
+    "description": "Release managers keep asking when teams actually ship, to plan freeze windows and on-call cover.\n\n`deploystats heatmap <service>` prints a weekday-by-hour table of the service's deployments over the last `--days` (default 28), in the time zone given with `--tz` (default UTC):\n\n```\ndeploystats heatmap checkout --days 90 --tz Europe/Berlin\n```\n\n- `DeployApi.deployments()` pages through `/api/v1/deployments` (200 per page, following `next_cursor`); `started_at` comes back as UTC ISO 8601 (`2026-11-03T14:05:12Z`)\n- counting and formatting live in the new `deploystats/heatmap.py`; hours without deployments show a dot so the busy ones stand out\n- argparse checks `--tz` (IANA names) and `--days` (at least 1)"
+  },
+  "deleted": []
+}

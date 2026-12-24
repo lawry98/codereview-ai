@@ -1,0 +1,15 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "src/routes/releases.js",
+      "startLine": 25,
+      "endLine": 32,
+      "category": "security",
+      "severity": "critical",
+      "title": "Shell command assembled from the from and to query parameters",
+      "explanation": "The new route hands a single string to child_process.exec, which runs it through /bin/sh, and splices req.query.from and req.query.to into it as they arrive. The typeof checks only rule out arrays and objects, so a request such as ?from=v1.4.0;id or one carrying $(...) or backticks runs arbitrary commands as the service user on the host that holds the repository clone. Use execFile('git', [...]) with an argument array (no shell, like the tags route above), validate both values against a strict tag or commit pattern that cannot start with '-', and pass --end-of-options before the range so a value cannot be read as a git option such as --output.",
+      "evidence": "${from}..${to}"
+    }
+  ]
+}

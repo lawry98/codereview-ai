@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { Code2, Github } from 'lucide-react';
+import { Code2, Gauge, Github } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
 const REPO_URL = 'https://github.com/lawry98/codereview-ai';
@@ -16,12 +16,20 @@ export default function Navbar() {
             </span>
           </Link>
 
-          <Button variant="ghost" size="sm" asChild>
-            <a href={REPO_URL} target="_blank" rel="noopener noreferrer">
-              <Github className="h-4 w-4" />
-              <span className="hidden sm:inline">GitHub</span>
-            </a>
-          </Button>
+          <div className="flex items-center gap-1">
+            <Button variant="ghost" size="sm" asChild>
+              <Link href="/evals">
+                <Gauge className="h-4 w-4" />
+                Evals
+              </Link>
+            </Button>
+            <Button variant="ghost" size="sm" asChild>
+              <a href={REPO_URL} target="_blank" rel="noopener noreferrer">
+                <Github className="h-4 w-4" />
+                <span className="hidden sm:inline">GitHub</span>
+              </a>
+            </Button>
+          </div>
         </div>
       </div>
     </nav>

@@ -1,0 +1,26 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "src/routes/products.ts",
+      "startLine": 54,
+      "endLine": 56,
+      "category": "security",
+      "severity": "critical",
+      "title": "SQL injection through the search term",
+      "explanation": "The q query parameter is interpolated straight into the SQL text (ILIKE '%${term}%'), so any quote in it ends the string literal and the rest runs as SQL. A request such as ?q=' UNION SELECT ... -- can read other tables, and other payloads can change or drop data with the API's database role. Even harmless searches containing an apostrophe (\"children's\") fail with a syntax error. Pass the pattern as a bind parameter instead, e.g. WHERE name ILIKE $1 OR description ILIKE $1 with ['%' + term + '%'], and escape % and _ in the term if they should match literally.",
+      "evidence": "ILIKE '%${term}%'"
+    },
+    {
+      "id": "b2",
+      "file": "src/routes/products.ts",
+      "startLine": 53,
+      "endLine": 53,
+      "category": "performance",
+      "severity": "warning",
+      "title": "Unbounded, unvalidated limit parameter",
+      "explanation": "limit comes straight from the query string with no upper bound or integer check, unlike the list endpoint, which caps page sizes at MAX_PAGE_SIZE through parsePageSize. ?limit=1000000 makes the database scan, sort and return the whole matching catalog in one response, an easy way to exhaust memory and connections; a negative value such as -5 is passed to LIMIT and fails with a 500. Reuse parsePageSize (or clamp to MAX_PAGE_SIZE and reject non-integers).",
+      "evidence": "Number(req.query.limit) || DEFAULT_PAGE_SIZE"
+    }
+  ]
+}

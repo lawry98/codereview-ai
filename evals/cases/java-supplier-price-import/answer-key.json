@@ -1,0 +1,15 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "src/main/java/com/example/pricing/PriceListImporter.java",
+      "startLine": 61,
+      "endLine": 62,
+      "category": "security",
+      "severity": "critical",
+      "title": "Uploaded XML is parsed with DOCTYPE declarations and external entities allowed (XXE)",
+      "explanation": "The DocumentBuilderFactory keeps the JDK defaults, which process a DOCTYPE and resolve external entities. The file comes from a supplier portal user, so a price list that declares <!ENTITY x SYSTEM \"file:///etc/passwd\"> and puts &x; in a sku element makes the server read local files, and the text is sent straight back to the uploader in unknownSkus; SYSTEM URLs can also make the server call internal hosts (SSRF). Harden the factory before creating the builder: setFeature(\"http://apache.org/xml/features/disallow-doctype-decl\", true), or at least turn off external general and parameter entities and external DTD loading.",
+      "evidence": "DocumentBuilderFactory.newInstance().newDocumentBuilder()"
+    }
+  ]
+}

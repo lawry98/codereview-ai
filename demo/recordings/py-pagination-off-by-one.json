@@ -1,0 +1,592 @@
+{
+  "v": 1,
+  "id": "demo-py-pagination-off-by-one",
+  "createdAt": "2026-12-23T17:01:57.015Z",
+  "expiresAt": null,
+  "target": {
+    "kind": "demo",
+    "slug": "py-pagination-off-by-one"
+  },
+  "label": "demo/py-pagination-off-by-one",
+  "provider": "mock",
+  "model": "mock-1",
+  "simulated": true,
+  "events": [
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 0,
+      "ts": "2026-12-23T17:01:57.015Z",
+      "type": "step_started",
+      "stepId": "source",
+      "label": "Fetching demo/py-pagination-off-by-one",
+      "kind": "tool"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 1,
+      "ts": "2026-12-23T17:01:57.015Z",
+      "type": "step_started",
+      "stepId": "security/step-1",
+      "label": "Step 1",
+      "kind": "review",
+      "agent": "security"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 2,
+      "ts": "2026-12-23T17:01:57.015Z",
+      "type": "step_started",
+      "stepId": "correctness/step-1",
+      "label": "Step 1",
+      "kind": "review",
+      "agent": "correctness"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 3,
+      "ts": "2026-12-23T17:01:57.015Z",
+      "type": "step_started",
+      "stepId": "performance/step-1",
+      "label": "Step 1",
+      "kind": "review",
+      "agent": "performance"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 4,
+      "ts": "2026-12-23T17:01:57.015Z",
+      "type": "step_started",
+      "stepId": "maintainability/step-1",
+      "label": "Step 1",
+      "kind": "review",
+      "agent": "maintainability"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 5,
+      "ts": "2026-12-23T17:01:57.015Z",
+      "type": "tool_call",
+      "stepId": "security/step-1",
+      "callId": "mock_security_1_1",
+      "name": "get_pr_diff",
+      "input": {}
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 6,
+      "ts": "2026-12-23T17:01:57.015Z",
+      "type": "tool_call",
+      "stepId": "correctness/step-1",
+      "callId": "mock_bug_1_1",
+      "name": "get_pr_diff",
+      "input": {}
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 7,
+      "ts": "2026-12-23T17:01:57.015Z",
+      "type": "tool_call",
+      "stepId": "performance/step-1",
+      "callId": "mock_performance_1_1",
+      "name": "get_pr_diff",
+      "input": {}
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 8,
+      "ts": "2026-12-23T17:01:57.015Z",
+      "type": "tool_call",
+      "stepId": "maintainability/step-1",
+      "callId": "mock_best_practice-refactoring_1_1",
+      "name": "get_pr_diff",
+      "input": {}
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 9,
+      "ts": "2026-12-23T17:01:57.015Z",
+      "type": "tool_result",
+      "stepId": "security/step-1",
+      "callId": "mock_security_1_1",
+      "name": "get_pr_diff",
+      "ok": true,
+      "summary": "2 changed files (+93 -6)"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 10,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_result",
+      "stepId": "correctness/step-1",
+      "callId": "mock_bug_1_1",
+      "name": "get_pr_diff",
+      "ok": true,
+      "summary": "2 changed files (+93 -6)"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 11,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_result",
+      "stepId": "performance/step-1",
+      "callId": "mock_performance_1_1",
+      "name": "get_pr_diff",
+      "ok": true,
+      "summary": "2 changed files (+93 -6)"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 12,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_result",
+      "stepId": "maintainability/step-1",
+      "callId": "mock_best_practice-refactoring_1_1",
+      "name": "get_pr_diff",
+      "ok": true,
+      "summary": "2 changed files (+93 -6)"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 13,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "step_started",
+      "stepId": "security/step-2",
+      "label": "Step 2",
+      "kind": "review",
+      "agent": "security"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 14,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "step_started",
+      "stepId": "correctness/step-2",
+      "label": "Step 2",
+      "kind": "review",
+      "agent": "correctness"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 15,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "step_started",
+      "stepId": "performance/step-2",
+      "label": "Step 2",
+      "kind": "review",
+      "agent": "performance"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 16,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "step_started",
+      "stepId": "maintainability/step-2",
+      "label": "Step 2",
+      "kind": "review",
+      "agent": "maintainability"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 17,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_call",
+      "stepId": "security/step-2",
+      "callId": "mock_security_2_1",
+      "name": "read_file",
+      "input": {
+        "path": "catalog/pagination.py",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 18,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_call",
+      "stepId": "correctness/step-2",
+      "callId": "mock_bug_2_1",
+      "name": "read_file",
+      "input": {
+        "path": "catalog/pagination.py",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 19,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_call",
+      "stepId": "performance/step-2",
+      "callId": "mock_performance_2_1",
+      "name": "read_file",
+      "input": {
+        "path": "catalog/pagination.py",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 20,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_call",
+      "stepId": "maintainability/step-2",
+      "callId": "mock_best_practice-refactoring_2_1",
+      "name": "read_file",
+      "input": {
+        "path": "catalog/pagination.py",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 21,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_result",
+      "stepId": "security/step-2",
+      "callId": "mock_security_2_1",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read catalog/pagination.py lines 1-65 of 65"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 22,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_call",
+      "stepId": "security/step-2",
+      "callId": "mock_security_2_2",
+      "name": "read_file",
+      "input": {
+        "path": "catalog/routes.py",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 23,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_result",
+      "stepId": "correctness/step-2",
+      "callId": "mock_bug_2_1",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read catalog/pagination.py lines 1-65 of 65"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 24,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_call",
+      "stepId": "correctness/step-2",
+      "callId": "mock_bug_2_2",
+      "name": "read_file",
+      "input": {
+        "path": "catalog/routes.py",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 25,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_result",
+      "stepId": "performance/step-2",
+      "callId": "mock_performance_2_1",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read catalog/pagination.py lines 1-65 of 65"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 26,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_call",
+      "stepId": "performance/step-2",
+      "callId": "mock_performance_2_2",
+      "name": "read_file",
+      "input": {
+        "path": "catalog/routes.py",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 27,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_result",
+      "stepId": "maintainability/step-2",
+      "callId": "mock_best_practice-refactoring_2_1",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read catalog/pagination.py lines 1-65 of 65"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 28,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_call",
+      "stepId": "maintainability/step-2",
+      "callId": "mock_best_practice-refactoring_2_2",
+      "name": "read_file",
+      "input": {
+        "path": "catalog/routes.py",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 29,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_result",
+      "stepId": "security/step-2",
+      "callId": "mock_security_2_2",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read catalog/routes.py lines 1-56 of 56"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 30,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_result",
+      "stepId": "correctness/step-2",
+      "callId": "mock_bug_2_2",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read catalog/routes.py lines 1-56 of 56"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 31,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_result",
+      "stepId": "performance/step-2",
+      "callId": "mock_performance_2_2",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read catalog/routes.py lines 1-56 of 56"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 32,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "tool_result",
+      "stepId": "maintainability/step-2",
+      "callId": "mock_best_practice-refactoring_2_2",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read catalog/routes.py lines 1-56 of 56"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 33,
+      "ts": "2026-12-23T17:01:57.016Z",
+      "type": "step_started",
+      "stepId": "security/step-3",
+      "label": "Step 3",
+      "kind": "review",
+      "agent": "security"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 34,
+      "ts": "2026-12-23T17:01:57.017Z",
+      "type": "step_started",
+      "stepId": "correctness/step-3",
+      "label": "Step 3",
+      "kind": "review",
+      "agent": "correctness"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 35,
+      "ts": "2026-12-23T17:01:57.017Z",
+      "type": "step_started",
+      "stepId": "performance/step-3",
+      "label": "Step 3",
+      "kind": "review",
+      "agent": "performance"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 36,
+      "ts": "2026-12-23T17:01:57.017Z",
+      "type": "step_started",
+      "stepId": "maintainability/step-3",
+      "label": "Step 3",
+      "kind": "review",
+      "agent": "maintainability"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 37,
+      "ts": "2026-12-23T17:01:57.017Z",
+      "type": "tool_call",
+      "stepId": "security/step-3",
+      "callId": "mock_security_3_1",
+      "name": "finish",
+      "input": {
+        "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): specialist focus: security (other categories only when critical); read 2 files; no common problem patterns were detect…",
+        "overallScore": 9
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 38,
+      "ts": "2026-12-23T17:01:57.017Z",
+      "type": "tool_call",
+      "stepId": "correctness/step-3",
+      "callId": "mock_bug_3_1",
+      "name": "finish",
+      "input": {
+        "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): specialist focus: bug (other categories only when critical); read 2 files; no common problem patterns were detected.",
+        "overallScore": 9
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 39,
+      "ts": "2026-12-23T17:01:57.017Z",
+      "type": "tool_call",
+      "stepId": "performance/step-3",
+      "callId": "mock_performance_3_1",
+      "name": "finish",
+      "input": {
+        "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): specialist focus: performance (other categories only when critical); read 2 files; no common problem patterns were det…",
+        "overallScore": 9
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 40,
+      "ts": "2026-12-23T17:01:57.017Z",
+      "type": "tool_call",
+      "stepId": "maintainability/step-3",
+      "callId": "mock_best_practice-refactoring_3_1",
+      "name": "finish",
+      "input": {
+        "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): specialist focus: best_practice, refactoring (other categories only when critical); read 2 files; no common problem pa…",
+        "overallScore": 9
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 41,
+      "ts": "2026-12-23T17:01:57.017Z",
+      "type": "tool_result",
+      "stepId": "security/step-3",
+      "callId": "mock_security_3_1",
+      "name": "finish",
+      "ok": true,
+      "summary": "Finished with score 9/10"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 42,
+      "ts": "2026-12-23T17:01:57.017Z",
+      "type": "tool_result",
+      "stepId": "correctness/step-3",
+      "callId": "mock_bug_3_1",
+      "name": "finish",
+      "ok": true,
+      "summary": "Finished with score 9/10"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 43,
+      "ts": "2026-12-23T17:01:57.017Z",
+      "type": "tool_result",
+      "stepId": "performance/step-3",
+      "callId": "mock_performance_3_1",
+      "name": "finish",
+      "ok": true,
+      "summary": "Finished with score 9/10"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 44,
+      "ts": "2026-12-23T17:01:57.017Z",
+      "type": "tool_result",
+      "stepId": "maintainability/step-3",
+      "callId": "mock_best_practice-refactoring_3_1",
+      "name": "finish",
+      "ok": true,
+      "summary": "Finished with score 9/10"
+    },
+    {
+      "v": 1,
+      "runId": "demo-py-pagination-off-by-one",
+      "seq": 45,
+      "ts": "2026-12-23T17:01:57.017Z",
+      "type": "done",
+      "summary": "Simulated multi-agent review: 4 specialists reported 0 findings; 0 merged as duplicates; the verifier kept 0 and dropped 0.",
+      "overallScore": 9,
+      "findingCount": 0,
+      "usage": {
+        "inputTokens": 33648,
+        "outputTokens": 605
+      },
+      "provider": "mock",
+      "model": "mock-1",
+      "simulated": true,
+      "durationMs": 2,
+      "stopReason": "finished",
+      "steps": 12,
+      "mode": "multi-agent",
+      "sandbox": "off"
+    }
+  ]
+}

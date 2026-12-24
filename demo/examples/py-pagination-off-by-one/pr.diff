@@ -1,0 +1,131 @@
+diff --git a/catalog/pagination.py b/catalog/pagination.py
+new file mode 100644
+--- /dev/null
++++ b/catalog/pagination.py
+@@ -0,0 +1,65 @@
++from __future__ import annotations
++
++import math
++from collections.abc import Mapping, Sequence
++from dataclasses import dataclass
++from typing import Generic, TypeVar
++
++from werkzeug.exceptions import BadRequest
++
++T = TypeVar("T")
++
++DEFAULT_PAGE_SIZE = 20
++MAX_PAGE_SIZE = 100
++
++
++@dataclass(frozen=True)
++class Page(Generic[T]):
++    items: list[T]
++    number: int
++    size: int
++    total: int
++    first: int
++    last: int
++
++    @property
++    def pages(self) -> int:
++        return max(1, math.ceil(self.total / self.size))
++
++    def meta(self) -> dict[str, int]:
++        return {
++            "page": self.number,
++            "per_page": self.size,
++            "total": self.total,
++            "pages": self.pages,
++            "from": self.first,
++            "to": self.last,
++        }
++
++
++def paginate(items: Sequence[T], number: int, size: int) -> Page[T]:
++    total = len(items)
++    first = (number - 1) * size + 1
++    if first > total:
++        return Page(items=[], number=number, size=size, total=total, first=0, last=0)
++    last = min(first + size - 1, total)
++    return Page(items=list(items[first:last]), number=number, size=size, total=total, first=first, last=last)
++
++
++def parse_page_args(args: Mapping[str, str]) -> tuple[int, int]:
++    number = _positive_int(args, "page", default=1)
++    size = _positive_int(args, "per_page", default=DEFAULT_PAGE_SIZE)
++    return number, min(size, MAX_PAGE_SIZE)
++
++
++def _positive_int(args: Mapping[str, str], name: str, default: int) -> int:
++    raw = args.get(name)
++    if raw is None or raw.strip() == "":
++        return default
++    try:
++        value = int(raw)
++    except ValueError:
++        raise BadRequest(f"{name} must be a positive integer") from None
++    if value < 1:
++        raise BadRequest(f"{name} must be a positive integer")
++    return value
+diff --git a/catalog/routes.py b/catalog/routes.py
+--- a/catalog/routes.py
++++ b/catalog/routes.py
+@@ -1,14 +1,38 @@
+-from flask import Blueprint, abort, current_app, jsonify
++from collections.abc import Mapping
+ 
+-from .store import CourseStore
++from flask import Blueprint, abort, current_app, jsonify, request
+ 
++from .pagination import paginate, parse_page_args
++from .store import Course, CourseStore
++
+ bp = Blueprint("courses", __name__)
+ 
++FILTER_FIELDS = ("level", "language")
+ 
++
+ def _store() -> CourseStore:
+     return current_app.extensions["course_store"]
+ 
+ 
++def parse_filters(args: Mapping[str, str], filters: dict[str, str] = {}) -> dict[str, str]:
++    for field in FILTER_FIELDS:
++        value = args.get(field, "").strip().lower()
++        if value:
++            filters[field] = value
++    return filters
++
++
++def _matches(course: Course, filters: Mapping[str, str]) -> bool:
++    return all(getattr(course, field).lower() == value for field, value in filters.items())
++
++
++def _course_page(courses: list[Course]):
++    number, size = parse_page_args(request.args)
++    filters = parse_filters(request.args)
++    page = paginate([course for course in courses if _matches(course, filters)], number, size)
++    return jsonify({"courses": [course.to_dict() for course in page.items], **page.meta()})
++
++
+ @bp.get("/health")
+ def health():
+     return {"status": "ok"}
+@@ -16,14 +40,12 @@
+ 
+ @bp.get("/courses")
+ def list_courses():
+-    courses = _store().all()
+-    return jsonify(courses=[course.to_dict() for course in courses], total=len(courses))
++    return _course_page(_store().all())
+ 
+ 
+ @bp.get("/categories/<category>/courses")
+ def list_category_courses(category: str):
+-    courses = _store().in_category(category)
+-    return jsonify(courses=[course.to_dict() for course in courses], total=len(courses))
++    return _course_page(_store().in_category(category))
+ 
+ 
+ @bp.get("/courses/<course_id>")

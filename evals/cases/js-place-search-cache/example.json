@@ -1,0 +1,13 @@
+{
+  "slug": "js-place-search-cache",
+  "title": "Caching geocoder lookups (JavaScript, Express)",
+  "summary": "An Express service that proxies address autocomplete to a paid geocoding API starts keeping search results in memory to cut repeated upstream calls.",
+  "languages": [
+    "javascript"
+  ],
+  "pr": {
+    "title": "Cache place search results",
+    "description": "The address field on the checkout form searches as the user types, so the geocoder sees the same queries again and again, and every call is billed.\n\n`searchPlaces()` now keeps the places it got for a query in memory, keyed case-insensitively, and answers repeated queries from there. A failed geocoder call is not cached, so the next search tries again. The request to the geocoder itself moves unchanged into `fetchPlaces()`.\n\nOn staging, typing the same three addresses twice made 9 geocoder calls instead of 18."
+  },
+  "deleted": []
+}

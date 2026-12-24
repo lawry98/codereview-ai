@@ -1,0 +1,15 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "src/statements.ts",
+      "startLine": 14,
+      "endLine": 15,
+      "category": "performance",
+      "severity": "warning",
+      "title": "Every account rescans the full payout list",
+      "explanation": "For each account the code filters the entire payouts array, so the work grows with accounts x payouts: with about 40k accounts and 700k payouts that is some 28 billion predicate calls, minutes of CPU for a step a single pass finishes in well under a second, and the cost keeps growing quadratically with the platform. Group the paid payouts by accountId once (a Map from account id to count and total) and then look each account up in O(1), for O(accounts + payouts) overall.",
+      "evidence": "payouts.filter((payout) => payout.accountId === account.id"
+    }
+  ]
+}

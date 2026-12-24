@@ -1,181 +1,120 @@
-import { NextRequest, NextResponse } from 'next/server';
-import Anthropic from '@anthropic-ai/sdk';
-import { anthropic, DEFAULT_GENERATION_CONFIG } from '@/lib/anthropic';
-import { generateCodeReviewPrompt } from '@/prompts/codeReview';
-import { checkRateLimit, incrementRateLimit, getClientIdentifier } from '@/lib/rate-limit';
-import { SUPPORTED_LANGUAGES, MAX_CODE_LENGTH, AnalysisResponse } from '@/types';
+import type { NextRequest } from 'next/server';
+import {
+  createProvider,
+  getConfig,
+  getStore,
+  OutputValidationError,
+  ProviderError,
+  redactSecrets,
+  reviewCode,
+  ReviewInputSchema,
+} from '@/core';
+import { guardRunAccess, jsonError, readJsonBody, setupErrorResponse, splitByok } from '@/lib/run-guard';
+import type { AnalyzeResponse } from '@/types';
 
 // Reviews with extended thinking can take a while; give the function room to finish.
 export const maxDuration = 60;
 
 /**
+ * Upper bound on the raw request body in UTF-8 bytes. A maximal snippet (`MAX_CODE_LENGTH` chars) is at most ~60 KB
+ * as JSON even when every character is `\uXXXX`-escaped, and a `byok` key is at most 512 chars, so this only rejects
+ * requests that could never pass validation, before they are parsed.
+ */
+const MAX_BODY_BYTES = 128 * 1024;
+
+/**
  * POST /api/analyze
- * Analyzes code using Claude AI
+ * Thin HTTP adapter over the core review engine. In order: JSON body (415/413/400) -> BYOK split (400) -> snippet
+ * validation (400) -> config -> store -> provider (the visitor's own key for BYOK) -> demo credit (429; BYOK skips it,
+ * consumed at start and never refunded) -> `reviewCode` -> JSON. Responses after the credit check carry the credit
+ * headers and any new visitor cookie. The BYOK key lives only in this request: it is never logged, stored or echoed.
+ * All review logic (prompting, structured output, validation) lives in `src/core/`.
  */
 export async function POST(request: NextRequest) {
+  // Headers decided by the credit check (credit counts, Set-Cookie for a new visitor); empty before it and for BYOK.
+  let headers: Record<string, string> = {};
+  let usesByok = false;
   try {
-    const body = await request.json();
-    const { code, language } = body;
+    const read = await readJsonBody(request, MAX_BODY_BYTES);
+    if (!read.ok) return read.response;
 
-    if (!code || typeof code !== 'string') {
-      return NextResponse.json(
-        { error: 'Code is required and must be a string' },
-        { status: 400 }
-      );
+    // An invalid `byok` throws an InputError (-> 400) whose message never contains the key.
+    const { input, byok } = splitByok(read.body);
+    usesByok = byok !== null;
+
+    const parsed = ReviewInputSchema.safeParse(input);
+    if (!parsed.success) {
+      return jsonError(parsed.error.issues[0]?.message ?? 'Invalid request', 400);
     }
 
-    if (code.length > MAX_CODE_LENGTH) {
-      return NextResponse.json(
-        { error: `Code must be ${MAX_CODE_LENGTH} characters or less` },
-        { status: 400 }
-      );
-    }
+    // Reads env once (throws ConfigError on invalid configuration); never returned or logged.
+    const config = getConfig();
+    const store = getStore(config);
 
-    if (code.trim().length === 0) {
-      return NextResponse.json({ error: 'Code cannot be empty' }, { status: 400 });
-    }
+    const provider = byok
+      ? createProvider({ provider: byok.provider, apiKey: byok.apiKey, config })
+      : createProvider({ config });
 
-    if (!language || typeof language !== 'string') {
-      return NextResponse.json(
-        { error: 'Language is required and must be a string' },
-        { status: 400 }
-      );
-    }
+    // Consumes one demo credit unless the visitor brought a key: 429 `credits_exhausted` when a cap is reached.
+    const access = await guardRunAccess(request, { config, store, byok });
+    if (!access.ok) return access.response;
+    headers = access.headers;
 
-    // Check if language is supported
-    const isValidLanguage = SUPPORTED_LANGUAGES.some((lang) => lang.value === language);
-    if (!isValidLanguage) {
-      return NextResponse.json(
-        { error: 'Invalid language. Must be one of: ' + SUPPORTED_LANGUAGES.map((l) => l.value).join(', ') },
-        { status: 400 }
-      );
-    }
+    const outcome = await reviewCode(parsed.data, { provider, signal: request.signal });
 
-    const clientId = getClientIdentifier(request.headers);
-    const rateLimit = checkRateLimit(clientId);
-
-    if (!rateLimit.allowed) {
-      return NextResponse.json(
-        {
-          error: `Daily limit reached (${rateLimit.limit} reviews per day). Please try again tomorrow.`,
-          limit: rateLimit.limit,
-          remaining: 0,
-        },
-        { status: 429 }
-      );
-    }
-
-    if (!process.env.ANTHROPIC_API_KEY) {
-      console.error('ANTHROPIC_API_KEY is not set');
-      return NextResponse.json(
-        { error: 'Service configuration error. Please contact support.' },
-        { status: 500 }
-      );
-    }
-
-    const prompt = generateCodeReviewPrompt(code, language);
-
-    let response;
-    try {
-      response = await anthropic.messages.create({
-        ...DEFAULT_GENERATION_CONFIG,
-        messages: [
-          {
-            role: 'user',
-            content: prompt,
-          },
-        ],
-      });
-    } catch (error) {
-      console.error('Anthropic API error:', error);
-      const status = error instanceof Anthropic.APIError ? error.status : undefined;
-
-      if (status === 401) {
-        return NextResponse.json(
-          { error: 'API authentication failed. Please contact support.' },
-          { status: 500 }
-        );
-      }
-
-      if (status === 429 || status === 529) {
-        return NextResponse.json(
-          { error: 'AI service is currently busy. Please try again in a moment.' },
-          { status: 503 }
-        );
-      }
-
-      return NextResponse.json(
-        { error: 'Failed to analyze code. Please try again.' },
-        { status: 500 }
-      );
-    }
-
-    // Extract the text block (adaptive thinking puts a thinking block first)
-    const content = response.content.find((block) => block.type === 'text');
-    if (!content || content.type !== 'text') {
-      throw new Error('Unexpected response type from Claude');
-    }
-
-    const analysisText = content.text;
-
-    let analysis: AnalysisResponse;
-    try {
-      // Strip markdown fences if the model added them anyway
-      const cleanedJson = analysisText
-        .replace(/```json\n?/g, '')
-        .replace(/```\n?/g, '')
-        .trim();
-
-      analysis = JSON.parse(cleanedJson);
-    } catch {
-      // Fall back to extracting the outermost JSON object from the text
-      try {
-        const jsonMatch = analysisText.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          analysis = JSON.parse(jsonMatch[0]);
-        } else {
-          throw new Error('No JSON found in response');
-        }
-      } catch (retryError) {
-        console.error('Failed to parse Claude response:', retryError, analysisText);
-        return NextResponse.json(
-          { error: 'Failed to parse AI response. Please try again.' },
-          { status: 500 }
-        );
-      }
-    }
-
-    if (
-      !analysis ||
-      typeof analysis.overallScore !== 'number' ||
-      !analysis.summary ||
-      !analysis.categories
-    ) {
-      console.error('Invalid analysis structure:', analysis);
-      return NextResponse.json(
-        { error: 'Received invalid response from AI. Please try again.' },
-        { status: 500 }
-      );
-    }
-
-    // Only count successful analyses against the daily limit
-    incrementRateLimit(clientId);
-
-    return NextResponse.json(
-      {
-        ...analysis,
-        rateLimit: {
-          remaining: rateLimit.remaining,
-          limit: rateLimit.limit,
-        },
-      },
-      { status: 200 }
-    );
+    const response: AnalyzeResponse = {
+      ...outcome.result,
+      simulated: outcome.simulated,
+      provider: outcome.provider,
+      model: outcome.model,
+      // A BYOK review is not capped, so it reports no remaining count.
+      ...(access.byok ? {} : { rateLimit: { remaining: access.remaining, limit: config.rateLimitPerDay } }),
+    };
+    // Defence in depth, as for BYOK streams: should a provider ever echo the visitor's key, it is redacted.
+    const body = byok ? redactSecrets(response, [byok.apiKey]) : response;
+    return Response.json(body, { status: 200, headers });
   } catch (error) {
-    console.error('Unexpected error in analyze endpoint:', error);
-    return NextResponse.json(
-      { error: 'An unexpected error occurred. Please try again.' },
-      { status: 500 }
-    );
+    return withHeaders(mapError(error, usesByok), headers);
   }
+}
+
+/**
+ * Maps engine errors onto the endpoint's HTTP contract. Messages are fixed strings and logs carry only error kinds or
+ * names: nothing from env, SDKs or a provider message (which could quote a BYOK key) leaks. Input, configuration and
+ * unexpected errors share the run guard's mapping. With BYOK, a credentials error is about the visitor's own key.
+ */
+function mapError(error: unknown, usesByok: boolean): Response {
+  if (error instanceof ProviderError) {
+    console.error(`AI provider error (${error.kind}${error.status ? `, HTTP ${error.status}` : ''})`);
+    switch (error.kind) {
+      case 'rate_limit':
+      case 'overloaded':
+        return jsonError('AI service is currently busy. Please try again in a moment.', 503);
+      case 'auth':
+        return usesByok
+          ? jsonError('The AI provider rejected your API key. Check the key and the provider you picked.', 500)
+          : jsonError('API authentication failed. Please contact support.', 500);
+      case 'refusal':
+        return jsonError('The AI service declined to review this code.', 500);
+      default:
+        return jsonError('Failed to analyze code. Please try again.', 500);
+    }
+  }
+
+  if (error instanceof OutputValidationError) {
+    // Issues describe the model's output (path + reason); the model never sees a BYOK key.
+    console.error(`AI output failed validation after ${error.attempts} attempt(s):`, error.issues.slice(0, 5));
+    return jsonError('Received invalid response from AI. Please try again.', 500);
+  }
+
+  return setupErrorResponse(error, 'analyze endpoint');
+}
+
+/**
+ * Adds the credit headers to an error reply once a credit was consumed, so the client sees its remaining count and a
+ * new visitor keeps the cookie the credit was charged to.
+ */
+function withHeaders(response: Response, headers: Record<string, string>): Response {
+  for (const [name, value] of Object.entries(headers)) response.headers.set(name, value);
+  return response;
 }

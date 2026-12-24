@@ -1,0 +1,15 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "alerts/routes.py",
+      "startLine": 34,
+      "endLine": 34,
+      "category": "security",
+      "severity": "critical",
+      "title": "Uploaded YAML is parsed with PyYAML's unrestricted loader",
+      "explanation": "yaml.Loader constructs arbitrary Python objects from python/* tags, so a file containing !!python/object/apply:os.system ['...'] runs that command on the server while it is being parsed, before the rules are validated. Any signed-in user can therefore execute code with the application's privileges (and read its secret key and database). Parse untrusted input with yaml.safe_load(upload.stream), which only builds plain mappings, lists and scalars; the validation that follows works unchanged.",
+      "evidence": "yaml.load(upload.stream, Loader=yaml.Loader)"
+    }
+  ]
+}

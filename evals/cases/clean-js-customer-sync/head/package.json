@@ -1,0 +1,14 @@
+{
+  "name": "accounts-service",
+  "version": "1.8.0",
+  "private": true,
+  "scripts": {
+    "sync:customers": "node src/jobs/sync-customers.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}

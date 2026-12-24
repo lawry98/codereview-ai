@@ -1,0 +1,19 @@
+{
+  "recordedAt": "2026-12-23T08:02:21.626Z",
+  "description": "PR lawry98/codereview-ai#999999, which does not exist: info -> 404 (recorded by scripts/record-github-fixtures.ts).",
+  "entries": [
+    {
+      "method": "GET",
+      "path": "/repos/lawry98/codereview-ai/pulls/999999",
+      "status": 404,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "message": "Not Found",
+        "documentation_url": "https://docs.github.com/rest/pulls/pulls#get-a-pull-request",
+        "status": "404"
+      }
+    }
+  ]
+}

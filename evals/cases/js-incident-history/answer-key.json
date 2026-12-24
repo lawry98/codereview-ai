@@ -1,0 +1,26 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "src/routes/incidents.js",
+      "startLine": 14,
+      "endLine": 15,
+      "category": "bug",
+      "severity": "warning",
+      "title": "Calendar month from the query used as a zero-based Date month",
+      "explanation": "The regex captures the month as written (01-12), but Date.UTC numbers months from 0, so month=2026-03 queries 1 April to 1 May and every request returns the following month's incidents (2026-12 silently rolls over to January 2027). Subtract one: Date.UTC(year, month - 1, 1) for the start and Date.UTC(year, month, 1) for the end.",
+      "evidence": "Date.UTC(year, month, 1)"
+    },
+    {
+      "id": "b2",
+      "file": "src/routes/incidents.js",
+      "startLine": 32,
+      "endLine": 38,
+      "category": "best_practice",
+      "severity": "warning",
+      "title": "Async route handler does not pass failures to next",
+      "explanation": "Unlike the /open route, the new handler awaits db.query without try/catch and without a next parameter. Express 4 (the version in package.json) ignores the promise a handler returns, so a rejected query is never routed to the error middleware: the client gets no response, and on Node 15+ the unhandled rejection terminates the process, dropping every in-flight request on that instance. Take next and wrap the query in try { ... } catch (err) { return next(err); } like the other route (or use an async wrapper, or upgrade to Express 5, which forwards rejections).",
+      "evidence": "async (req, res) =>"
+    }
+  ]
+}

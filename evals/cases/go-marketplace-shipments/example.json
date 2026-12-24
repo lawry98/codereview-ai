@@ -1,0 +1,13 @@
+{
+  "slug": "go-marketplace-shipments",
+  "title": "Pushing shipment events to a marketplace (Go CLI)",
+  "summary": "A Go command-line tool that validates the warehouse's daily shipment export gains a flag that sends shipment events to a marketplace API.",
+  "languages": [
+    "go"
+  ],
+  "pr": {
+    "title": "Send shipment events to the marketplace from shipsync",
+    "description": "Ops uploads the shipment export to the marketplace portal by hand every morning, and when that happens late the marketplace counts our orders as shipped late.\n\n`shipsync -export <file> -push` now sends the events itself, through the marketplace's shipment events API (`POST /v2/orders/{id}/shipment-events`):\n\n- `handed_to_carrier` is reported as `SHIPPED`\n- `delivered` and `delivered_to_pickup_point` are reported as `DELIVERED`\n- other statuses (`picked`, `packed`, ...) have no marketplace event and are skipped\n\nEvents are sent one at a time and the run stops at the first error. The marketplace answers 200 instead of 201 for an event it already has, so rerunning the same export is safe. The base URL and API token come from `MARKETPLACE_URL` and `MARKETPLACE_TOKEN`. The job runs on the ops box behind the office proxy, so requests honour `HTTPS_PROXY`, with a 5 s TLS handshake timeout and a 15 s overall timeout.\n\nWithout `-push` the command only validates the export, as before."
+  },
+  "deleted": []
+}

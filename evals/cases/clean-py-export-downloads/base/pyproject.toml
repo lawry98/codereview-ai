@@ -1,0 +1,11 @@
+[project]
+name = "exports-portal"
+version = "2.3.0"
+requires-python = ">=3.11"
+dependencies = ["Flask>=3.0"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

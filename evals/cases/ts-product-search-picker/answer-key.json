@@ -1,0 +1,26 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "src/components/ProductSearch.tsx",
+      "startLine": 26,
+      "endLine": 34,
+      "category": "bug",
+      "severity": "warning",
+      "title": "Responses that arrive out of order can replace newer search results",
+      "explanation": "The effect cleanup only clears the debounce timer. Once a request has started nothing cancels or ignores it, so while staff keep typing an earlier, slower response can resolve after the one for the current text and overwrite its results (a late failure can likewise show an error over good results). The list then no longer matches the box and the wrong product can be added to the order. Pass an AbortController signal to searchProducts (it already accepts one) and abort it in the cleanup, or set an ignore flag in the cleanup and drop responses that arrive after it.",
+      "evidence": "searchProducts(term)"
+    },
+    {
+      "id": "b2",
+      "file": "src/components/ProductSearch.tsx",
+      "startLine": 58,
+      "endLine": 62,
+      "category": "best_practice",
+      "severity": "warning",
+      "title": "Results can only be picked with a pointer",
+      "explanation": "Each result is a plain list item with a click handler: it cannot receive focus, has no button role and does not respond to Enter or Space, so keyboard and screen-reader users have no way to add a product to the order (WCAG 2.1.1, Keyboard). Render a <button type=\"button\"> inside each list item and attach the handler to it, or implement a proper listbox with keyboard support.",
+      "evidence": "onClick={() => choose(product)}"
+    }
+  ]
+}

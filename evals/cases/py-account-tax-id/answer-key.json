@@ -1,0 +1,15 @@
+{
+  "bugs": [
+    {
+      "id": "b1",
+      "file": "billing/account.py",
+      "startLine": 42,
+      "endLine": 47,
+      "category": "performance",
+      "severity": "warning",
+      "title": "Synchronous HTTP request made on the event loop inside an async handler",
+      "explanation": "set_tax_id is declared async def, so FastAPI runs it directly on the event loop, but requests.get blocks the calling thread until the tax ID service answers (up to the 5 second timeout). During that time the worker cannot run any other coroutine, so every other request it is serving, such as GET /account for other customers, waits behind the lookup, and a slow tax ID service stalls the whole worker. Await an async client instead (an httpx.AsyncClient created once in the lifespan), or move the blocking call off the loop with asyncio.to_thread or run_in_threadpool.",
+      "evidence": "requests.get(f\"{TAX_ID_SERVICE_URL}/v1/tax-ids/{tax_id}\", timeout=5)"
+    }
+  ]
+}

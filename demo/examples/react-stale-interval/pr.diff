@@ -1,0 +1,134 @@
+diff --git a/src/App.tsx b/src/App.tsx
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1,4 +1,5 @@
+ import { AgentList } from "./components/AgentList";
++import { TicketQueue } from "./components/TicketQueue";
+ 
+ export function App() {
+   return (
+@@ -7,6 +8,7 @@
+         <h1>Support desk</h1>
+       </header>
+       <div className="app__columns">
++        <TicketQueue />
+         <AgentList />
+       </div>
+     </main>
+diff --git a/src/api.ts b/src/api.ts
+--- a/src/api.ts
++++ b/src/api.ts
+@@ -9,6 +9,17 @@
+   openTickets: number;
+ }
+ 
++export type TicketPriority = "urgent" | "high" | "normal" | "low";
++
++export interface Ticket {
++  id: string;
++  subject: string;
++  customerName: string;
++  priority: TicketPriority;
++  preview: string;
++  createdAt: string;
++}
++
+ async function getJson<T>(path: string): Promise<T> {
+   const response = await fetch(`${API_BASE}${path}`, {
+     headers: { Accept: "application/json" },
+@@ -23,3 +34,8 @@
+   const body = await getJson<{ agents: Agent[] }>("/agents");
+   return body.agents;
+ }
++
++export async function fetchOpenTickets(): Promise<Ticket[]> {
++  const body = await getJson<{ tickets: Ticket[] }>("/tickets?status=open");
++  return body.tickets;
++}
+diff --git a/src/components/TicketQueue.tsx b/src/components/TicketQueue.tsx
+new file mode 100644
+--- /dev/null
++++ b/src/components/TicketQueue.tsx
+@@ -0,0 +1,82 @@
++import { useEffect, useState } from "react";
++import { fetchOpenTickets, type Ticket } from "../api";
++
++const REFRESH_INTERVAL_MS = 30_000;
++
++const PRIORITY_LABELS: Record<Ticket["priority"], string> = {
++  urgent: "Urgent",
++  high: "High",
++  normal: "Normal",
++  low: "Low",
++};
++
++function TicketRow({ ticket }: { ticket: Ticket }) {
++  const [expanded, setExpanded] = useState(false);
++
++  return (
++    <li className={`ticket ticket--${ticket.priority}`}>
++      <button
++        type="button"
++        className="ticket__summary"
++        aria-expanded={expanded}
++        onClick={() => setExpanded((open) => !open)}
++      >
++        <span className="ticket__priority">{PRIORITY_LABELS[ticket.priority]}</span>
++        <span className="ticket__subject">{ticket.subject}</span>
++        <span className="ticket__customer">{ticket.customerName}</span>
++      </button>
++      {expanded && <p className="ticket__preview">{ticket.preview}</p>}
++    </li>
++  );
++}
++
++export function TicketQueue() {
++  const [tickets, setTickets] = useState<Ticket[] | null>(null);
++  const [error, setError] = useState<string | null>(null);
++  const [secondsSinceUpdate, setSecondsSinceUpdate] = useState(0);
++
++  useEffect(() => {
++    async function refresh() {
++      try {
++        setTickets(await fetchOpenTickets());
++        setError(null);
++        setSecondsSinceUpdate(0);
++      } catch {
++        setError("Could not refresh the ticket queue.");
++      }
++    }
++
++    void refresh();
++    setInterval(refresh, REFRESH_INTERVAL_MS);
++  }, []);
++
++  useEffect(() => {
++    const timer = setInterval(() => {
++      setSecondsSinceUpdate(secondsSinceUpdate + 1);
++    }, 1000);
++    return () => clearInterval(timer);
++  }, []);
++
++  return (
++    <section className="panel">
++      <header className="panel__header">
++        <h2>Open tickets{tickets ? ` (${tickets.length})` : ""}</h2>
++        {tickets && <span className="panel__updated">Updated {secondsSinceUpdate}s ago</span>}
++      </header>
++      {error && (
++        <p role="alert" className="panel__error">
++          {error}
++        </p>
++      )}
++      {tickets === null ? (
++        <p className="panel__loading">Loading tickets...</p>
++      ) : (
++        <ul className="ticket-list">
++          {tickets.map((ticket, index) => (
++            <TicketRow key={index} ticket={ticket} />
++          ))}
++        </ul>
++      )}
++    </section>
++  );
++}

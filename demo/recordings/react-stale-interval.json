@@ -1,0 +1,700 @@
+{
+  "v": 1,
+  "id": "demo-react-stale-interval",
+  "createdAt": "2026-12-23T17:01:57.020Z",
+  "expiresAt": null,
+  "target": {
+    "kind": "demo",
+    "slug": "react-stale-interval"
+  },
+  "label": "demo/react-stale-interval",
+  "provider": "mock",
+  "model": "mock-1",
+  "simulated": true,
+  "events": [
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 0,
+      "ts": "2026-12-23T17:01:57.020Z",
+      "type": "step_started",
+      "stepId": "source",
+      "label": "Fetching demo/react-stale-interval",
+      "kind": "tool"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 1,
+      "ts": "2026-12-23T17:01:57.020Z",
+      "type": "step_started",
+      "stepId": "security/step-1",
+      "label": "Step 1",
+      "kind": "review",
+      "agent": "security"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 2,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "step_started",
+      "stepId": "correctness/step-1",
+      "label": "Step 1",
+      "kind": "review",
+      "agent": "correctness"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 3,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "step_started",
+      "stepId": "performance/step-1",
+      "label": "Step 1",
+      "kind": "review",
+      "agent": "performance"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 4,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "step_started",
+      "stepId": "maintainability/step-1",
+      "label": "Step 1",
+      "kind": "review",
+      "agent": "maintainability"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 5,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_call",
+      "stepId": "security/step-1",
+      "callId": "mock_security_1_1",
+      "name": "get_pr_diff",
+      "input": {}
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 6,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_call",
+      "stepId": "correctness/step-1",
+      "callId": "mock_bug_1_1",
+      "name": "get_pr_diff",
+      "input": {}
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 7,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_call",
+      "stepId": "performance/step-1",
+      "callId": "mock_performance_1_1",
+      "name": "get_pr_diff",
+      "input": {}
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 8,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_call",
+      "stepId": "maintainability/step-1",
+      "callId": "mock_best_practice-refactoring_1_1",
+      "name": "get_pr_diff",
+      "input": {}
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 9,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_result",
+      "stepId": "security/step-1",
+      "callId": "mock_security_1_1",
+      "name": "get_pr_diff",
+      "ok": true,
+      "summary": "3 changed files (+100 -0)"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 10,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_result",
+      "stepId": "correctness/step-1",
+      "callId": "mock_bug_1_1",
+      "name": "get_pr_diff",
+      "ok": true,
+      "summary": "3 changed files (+100 -0)"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 11,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_result",
+      "stepId": "performance/step-1",
+      "callId": "mock_performance_1_1",
+      "name": "get_pr_diff",
+      "ok": true,
+      "summary": "3 changed files (+100 -0)"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 12,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_result",
+      "stepId": "maintainability/step-1",
+      "callId": "mock_best_practice-refactoring_1_1",
+      "name": "get_pr_diff",
+      "ok": true,
+      "summary": "3 changed files (+100 -0)"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 13,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "step_started",
+      "stepId": "security/step-2",
+      "label": "Step 2",
+      "kind": "review",
+      "agent": "security"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 14,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "step_started",
+      "stepId": "correctness/step-2",
+      "label": "Step 2",
+      "kind": "review",
+      "agent": "correctness"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 15,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "step_started",
+      "stepId": "performance/step-2",
+      "label": "Step 2",
+      "kind": "review",
+      "agent": "performance"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 16,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "step_started",
+      "stepId": "maintainability/step-2",
+      "label": "Step 2",
+      "kind": "review",
+      "agent": "maintainability"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 17,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_call",
+      "stepId": "security/step-2",
+      "callId": "mock_security_2_1",
+      "name": "read_file",
+      "input": {
+        "path": "src/App.tsx",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 18,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_call",
+      "stepId": "correctness/step-2",
+      "callId": "mock_bug_2_1",
+      "name": "read_file",
+      "input": {
+        "path": "src/App.tsx",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 19,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_call",
+      "stepId": "performance/step-2",
+      "callId": "mock_performance_2_1",
+      "name": "read_file",
+      "input": {
+        "path": "src/App.tsx",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 20,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_call",
+      "stepId": "maintainability/step-2",
+      "callId": "mock_best_practice-refactoring_2_1",
+      "name": "read_file",
+      "input": {
+        "path": "src/App.tsx",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 21,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_result",
+      "stepId": "security/step-2",
+      "callId": "mock_security_2_1",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/App.tsx lines 1-16 of 16"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 22,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_call",
+      "stepId": "security/step-2",
+      "callId": "mock_security_2_2",
+      "name": "read_file",
+      "input": {
+        "path": "src/api.ts",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 23,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_result",
+      "stepId": "correctness/step-2",
+      "callId": "mock_bug_2_1",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/App.tsx lines 1-16 of 16"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 24,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_call",
+      "stepId": "correctness/step-2",
+      "callId": "mock_bug_2_2",
+      "name": "read_file",
+      "input": {
+        "path": "src/api.ts",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 25,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_result",
+      "stepId": "performance/step-2",
+      "callId": "mock_performance_2_1",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/App.tsx lines 1-16 of 16"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 26,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_call",
+      "stepId": "performance/step-2",
+      "callId": "mock_performance_2_2",
+      "name": "read_file",
+      "input": {
+        "path": "src/api.ts",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 27,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_result",
+      "stepId": "maintainability/step-2",
+      "callId": "mock_best_practice-refactoring_2_1",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/App.tsx lines 1-16 of 16"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 28,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_call",
+      "stepId": "maintainability/step-2",
+      "callId": "mock_best_practice-refactoring_2_2",
+      "name": "read_file",
+      "input": {
+        "path": "src/api.ts",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 29,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_result",
+      "stepId": "security/step-2",
+      "callId": "mock_security_2_2",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/api.ts lines 1-41 of 41"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 30,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_call",
+      "stepId": "security/step-2",
+      "callId": "mock_security_2_3",
+      "name": "read_file",
+      "input": {
+        "path": "src/components/TicketQueue.tsx",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 31,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_result",
+      "stepId": "correctness/step-2",
+      "callId": "mock_bug_2_2",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/api.ts lines 1-41 of 41"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 32,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_call",
+      "stepId": "correctness/step-2",
+      "callId": "mock_bug_2_3",
+      "name": "read_file",
+      "input": {
+        "path": "src/components/TicketQueue.tsx",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 33,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_result",
+      "stepId": "performance/step-2",
+      "callId": "mock_performance_2_2",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/api.ts lines 1-41 of 41"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 34,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_call",
+      "stepId": "performance/step-2",
+      "callId": "mock_performance_2_3",
+      "name": "read_file",
+      "input": {
+        "path": "src/components/TicketQueue.tsx",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 35,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_result",
+      "stepId": "maintainability/step-2",
+      "callId": "mock_best_practice-refactoring_2_2",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/api.ts lines 1-41 of 41"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 36,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_call",
+      "stepId": "maintainability/step-2",
+      "callId": "mock_best_practice-refactoring_2_3",
+      "name": "read_file",
+      "input": {
+        "path": "src/components/TicketQueue.tsx",
+        "startLine": null,
+        "endLine": null
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 37,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_result",
+      "stepId": "security/step-2",
+      "callId": "mock_security_2_3",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/components/TicketQueue.tsx lines 1-82 of 82"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 38,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_result",
+      "stepId": "correctness/step-2",
+      "callId": "mock_bug_2_3",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/components/TicketQueue.tsx lines 1-82 of 82"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 39,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_result",
+      "stepId": "performance/step-2",
+      "callId": "mock_performance_2_3",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/components/TicketQueue.tsx lines 1-82 of 82"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 40,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "tool_result",
+      "stepId": "maintainability/step-2",
+      "callId": "mock_best_practice-refactoring_2_3",
+      "name": "read_file",
+      "ok": true,
+      "summary": "Read src/components/TicketQueue.tsx lines 1-82 of 82"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 41,
+      "ts": "2026-12-23T17:01:57.021Z",
+      "type": "step_started",
+      "stepId": "security/step-3",
+      "label": "Step 3",
+      "kind": "review",
+      "agent": "security"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 42,
+      "ts": "2026-12-23T17:01:57.022Z",
+      "type": "step_started",
+      "stepId": "correctness/step-3",
+      "label": "Step 3",
+      "kind": "review",
+      "agent": "correctness"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 43,
+      "ts": "2026-12-23T17:01:57.022Z",
+      "type": "step_started",
+      "stepId": "performance/step-3",
+      "label": "Step 3",
+      "kind": "review",
+      "agent": "performance"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 44,
+      "ts": "2026-12-23T17:01:57.022Z",
+      "type": "step_started",
+      "stepId": "maintainability/step-3",
+      "label": "Step 3",
+      "kind": "review",
+      "agent": "maintainability"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 45,
+      "ts": "2026-12-23T17:01:57.022Z",
+      "type": "tool_call",
+      "stepId": "security/step-3",
+      "callId": "mock_security_3_1",
+      "name": "finish",
+      "input": {
+        "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): specialist focus: security (other categories only when critical); read 3 files; no common problem patterns were detect…",
+        "overallScore": 9
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 46,
+      "ts": "2026-12-23T17:01:57.022Z",
+      "type": "tool_call",
+      "stepId": "correctness/step-3",
+      "callId": "mock_bug_3_1",
+      "name": "finish",
+      "input": {
+        "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): specialist focus: bug (other categories only when critical); read 3 files; no common problem patterns were detected.",
+        "overallScore": 9
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 47,
+      "ts": "2026-12-23T17:01:57.022Z",
+      "type": "tool_call",
+      "stepId": "performance/step-3",
+      "callId": "mock_performance_3_1",
+      "name": "finish",
+      "input": {
+        "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): specialist focus: performance (other categories only when critical); read 3 files; no common problem patterns were det…",
+        "overallScore": 9
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 48,
+      "ts": "2026-12-23T17:01:57.022Z",
+      "type": "tool_call",
+      "stepId": "maintainability/step-3",
+      "callId": "mock_best_practice-refactoring_3_1",
+      "name": "finish",
+      "input": {
+        "summary": "Simulated review (Mock provider, pattern heuristics only; not a real AI review): specialist focus: best_practice, refactoring (other categories only when critical); read 3 files; no common problem pa…",
+        "overallScore": 9
+      }
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 49,
+      "ts": "2026-12-23T17:01:57.022Z",
+      "type": "tool_result",
+      "stepId": "security/step-3",
+      "callId": "mock_security_3_1",
+      "name": "finish",
+      "ok": true,
+      "summary": "Finished with score 9/10"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 50,
+      "ts": "2026-12-23T17:01:57.022Z",
+      "type": "tool_result",
+      "stepId": "correctness/step-3",
+      "callId": "mock_bug_3_1",
+      "name": "finish",
+      "ok": true,
+      "summary": "Finished with score 9/10"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 51,
+      "ts": "2026-12-23T17:01:57.022Z",
+      "type": "tool_result",
+      "stepId": "performance/step-3",
+      "callId": "mock_performance_3_1",
+      "name": "finish",
+      "ok": true,
+      "summary": "Finished with score 9/10"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 52,
+      "ts": "2026-12-23T17:01:57.022Z",
+      "type": "tool_result",
+      "stepId": "maintainability/step-3",
+      "callId": "mock_best_practice-refactoring_3_1",
+      "name": "finish",
+      "ok": true,
+      "summary": "Finished with score 9/10"
+    },
+    {
+      "v": 1,
+      "runId": "demo-react-stale-interval",
+      "seq": 53,
+      "ts": "2026-12-23T17:01:57.022Z",
+      "type": "done",
+      "summary": "Simulated multi-agent review: 4 specialists reported 0 findings; 0 merged as duplicates; the verifier kept 0 and dropped 0.",
+      "overallScore": 9,
+      "findingCount": 0,
+      "usage": {
+        "inputTokens": 33570,
+        "outputTokens": 719
+      },
+      "provider": "mock",
+      "model": "mock-1",
+      "simulated": true,
+      "durationMs": 2,
+      "stopReason": "finished",
+      "steps": 12,
+      "mode": "multi-agent",
+      "sandbox": "off"
+    }
+  ]
+}

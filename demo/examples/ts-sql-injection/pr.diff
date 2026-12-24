@@ -1,0 +1,31 @@
+diff --git a/src/routes/products.ts b/src/routes/products.ts
+--- a/src/routes/products.ts
++++ b/src/routes/products.ts
+@@ -43,6 +43,27 @@
+   }
+ });
+ 
++productsRouter.get("/search", async (req, res, next) => {
++  try {
++    const term = typeof req.query.q === "string" ? req.query.q.trim() : "";
++    if (term.length === 0) {
++      res.status(400).json({ error: "Query parameter q is required" });
++      return;
++    }
++    const limit = Number(req.query.limit) || DEFAULT_PAGE_SIZE;
++    const products = await query<Product>(
++      `SELECT ${PRODUCT_COLUMNS} FROM products
++       WHERE name ILIKE '%${term}%' OR description ILIKE '%${term}%'
++       ORDER BY name ASC
++       LIMIT $1`,
++      [limit],
++    );
++    res.json({ query: term, count: products.length, products });
++  } catch (err) {
++    next(err);
++  }
++});
++
+ productsRouter.get("/:id", async (req, res, next) => {
+   try {
+     const id = Number(req.params.id);
