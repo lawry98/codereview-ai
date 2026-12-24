@@ -125,8 +125,9 @@ made in any phase or in this check. The $50 live budget is unused.
 
 ## Deployed URL
 
-None. No `VERCEL_TOKEN` was available. The steps are in P0-F01 (`.github/workflows/deploy.yml` runs once the
-secrets exist).
+None at the time of this report (no `VERCEL_TOKEN` was available). Since then the Vercel Git integration has been
+connected: it deploys every push to `master` (first deploy: the merge of PR #3), and `.github/workflows/deploy.yml`
+was removed. Remaining steps are in P0-F01.
 
 ## Eval headline
 
@@ -181,8 +182,8 @@ enforces it.
 1. **Live keys**: set `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`), run the smoke tests (P0-F03, P1-F01, P2-F03), then
    `EVAL_BUDGET_USD=10 npm run eval -- --live` in both modes and commit the results (P3-F01, P4-F03). Then
    re-record the demos with `npm run record -- --live` (P4-F04) and refresh the story (P6-F02).
-2. **Deploy**: follow P0-F01 (Vercel project, `VERCEL_TOKEN`/`VERCEL_ORG_ID`/`VERCEL_PROJECT_ID` secrets, merge to
-   `master`), add Upstash and `DEMO_SIGNING_SECRET` (P0-F02, P2-F02), then record `deployed_url`.
+2. **Deploy**: Vercel's Git integration already deploys `master`; follow P0-F01 to find and verify the URL, add
+   Upstash and `DEMO_SIGNING_SECRET` (P0-F02, P2-F02), then record `deployed_url`.
 3. **GitHub App**: register it from `app.yml` per `docs/GITHUB_APP.md`, set `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`
    and `GITHUB_APP_WEBHOOK_SECRET` on the deployment, install it on a test repo and open a PR (P5-F01).
 4. **Sandbox**: start a Docker daemon and run `npm run sandbox:check -- --smoke` (P4-F01), or configure Vercel

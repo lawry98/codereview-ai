@@ -35,8 +35,6 @@ All are read on the server at request time, never at build time, and none is exp
 | `MCP_AUTH_TOKEN` | Protects the [MCP endpoint](#mcp-endpoint-apimcp). At least 32 characters (`openssl rand -hex 32`): every request needs `Authorization: Bearer <token>` and no demo credits are used. Unset: the endpoint is open and each review call uses one demo credit. Set but shorter than 32 characters: `/api/mcp` answers `503` (it never falls back to open). Redacted everywhere. |
 | `PUBLIC_BASE_URL` | Public base URL for the share links (`<base>/r/<id>`) that MCP tools return, for example `https://reviews.example.com`. An absolute `http(s)` URL without credentials, query or fragment; anything else is ignored. Unset: `/api/mcp` uses the request's origin, which behind a proxy can be an internal address, so set it when self-hosting. |
 
-The deploy workflow also uses `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` as **GitHub Actions secrets**; see [Option 1C](#c-through-the-github-actions-deploy-workflow). That use is separate: the app itself reads them only for Vercel Sandbox off Vercel, as above.
-
 ### Zero-key simulated mode
 
 With no provider key the app uses a deterministic **Mock** provider: the same code always gets the same review, built from simple pattern checks, with no network calls. Every mock result is marked `simulated: true` in the API response and carries a **Simulated** badge in the UI, so it is never mistaken for a real AI review. This is what CI, the tests and a fresh deploy without keys run on.
@@ -264,7 +262,7 @@ That is the output (exit code 2) on a machine with the Docker CLI but no running
 
 ## Option 1: Vercel (recommended)
 
-Vercel is built by the Next.js team and needs no configuration for this project. Pick **one** of A, B or C to trigger production deploys; if you use C, turn off A's automatic Git deployments so each push isn't deployed twice.
+Vercel is built by the Next.js team and needs no configuration for this project. Pick **one** of A or B to trigger production deploys. This repository's own project uses A: Vercel's Git integration deploys every push to `master` to production and gives every pull request a preview.
 
 ### A. Through the dashboard (Git integration)
 
@@ -313,61 +311,6 @@ Repeat `vercel env add <NAME> production` for any other variable you want (for e
 ```bash
 openssl rand -base64 48 | vercel env add DEMO_SIGNING_SECRET production
 ```
-
-### C. Through the GitHub Actions deploy workflow
-
-`.github/workflows/deploy.yml` deploys to Vercel production on every push to `master` and on manual runs (**Actions → Deploy → Run workflow**). It only runs when the `VERCEL_TOKEN` secret exists: without it, the first step posts a "Deploy skipped" notice and the run succeeds, so forks and fresh clones stay green.
-
-When enabled, it runs `vercel pull --yes --environment=production`, `vercel build --prod` and `vercel deploy --prebuilt --prod`, then calls `/api/health` on the new deployment. The run fails if the health check can't be reached or reports `degraded`, and the job summary shows the deployment URL and the health response.
-
-Setup:
-
-1. Create the Vercel project and link it locally (this writes `.vercel/project.json`, which is git-ignored):
-
-   ```bash
-   npx vercel@latest link
-   ```
-
-2. Add the app's environment variables to the project's **Production** environment (dashboard → Project → Settings → Environment Variables, or `npx vercel@latest env add <NAME> production`). `vercel pull` copies them into the build.
-3. Create a token at [vercel.com/account/tokens](https://vercel.com/account/tokens), and read `orgId` and `projectId` from `.vercel/project.json`:
-
-   ```bash
-   cat .vercel/project.json
-   ```
-
-4. Add three repository secrets (GitHub → Settings → Secrets and variables → Actions → **New repository secret**), or with the GitHub CLI:
-
-   ```bash
-   gh secret set VERCEL_TOKEN
-   ```
-
-   ```bash
-   gh secret set VERCEL_ORG_ID --body "<orgId>"
-   ```
-
-   ```bash
-   gh secret set VERCEL_PROJECT_ID --body "<projectId>"
-   ```
-
-5. Recommended: set the production URL as a repository **variable** so the health check calls the public production domain. Vercel Deployment Protection can put each deployment's own URL behind a login, which would make the check fail with 401.
-
-   ```bash
-   gh variable set PRODUCTION_URL --body "https://<your-project>.vercel.app"
-   ```
-
-   Alternatively, enable **Protection Bypass for Automation** (Project → Settings → Deployment Protection) and store that value as the `VERCEL_AUTOMATION_BYPASS_SECRET` repository secret; the workflow then checks the per-deployment URL with the bypass header.
-6. If the project is also connected to Git (option A), disable its automatic deployments (Project → Settings → Git) so pushes deploy only once.
-7. Run it: **Actions → Deploy → Run workflow**, or:
-
-   ```bash
-   gh workflow run deploy.yml --ref master
-   ```
-
-   ```bash
-   gh run watch
-   ```
-
-If `VERCEL_TOKEN` is set but `VERCEL_ORG_ID` or `VERCEL_PROJECT_ID` is missing, the first step fails with an error that says so.
 
 ### Shared store with Upstash
 

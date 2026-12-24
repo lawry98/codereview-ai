@@ -21,7 +21,8 @@ specialists review the pull request in parallel, then the merge and verifier ver
   key has been made. Mock output is always labelled **Simulated**.
 - **Bundled recordings are simulated**, and so are the GIF and footage above, which replay them.
 - **Evals are pending**: no live run has been committed, so there are no measured numbers.
-- **Nothing is deployed** (no `VERCEL_TOKEN` was available), **the GitHub App is not registered**, no MCP client has
+- **Deploys go through Vercel's Git integration** (every push to `master`), but no live run with a real AI key has
+  been checked there yet. **The GitHub App is not registered**, no MCP client has
   connected yet, and **nothing is published** (npm, MCP Registry, GitHub Marketplace).
 - **Sandbox proofs are tested only against fakes**: no Docker daemon or Vercel credentials were available.
 - The live checks that remain, with exact steps, are listed in [`.orchestrator/FOLLOWUPS.md`](.orchestrator/FOLLOWUPS.md).

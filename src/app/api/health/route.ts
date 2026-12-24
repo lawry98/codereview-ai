@@ -17,8 +17,7 @@
  *
  * A configuration error (e.g. `AI_PROVIDER=anthropic` without `ANTHROPIC_API_KEY`, a malformed Upstash URL or a
  * `DEMO_SIGNING_SECRET` shorter than 32 characters) still answers 200, with `status: "degraded"`, the same keys set
- * to null and the `ConfigError` message, so monitors and the
- * deploy workflow can tell "up but misconfigured" from "down". `githubApp` and `mcp` are still reported when the
+ * to null and the `ConfigError` message, so monitors can tell "up but misconfigured" from "down". `githubApp` and `mcp` are still reported when the
  * configuration itself was read (the error came later), else null. Core error messages name variables, never values.
  */
 import { NextResponse } from "next/server";
