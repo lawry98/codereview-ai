@@ -122,7 +122,7 @@ export default function ReviewTargetForm({
           aria-invalid={invalid !== null}
           aria-describedby={invalid ? `${errorId} ${hintId}` : hintId}
           className={cn(
-            'h-10 w-full min-w-0 flex-1 rounded-md border border-input bg-transparent px-3 py-2 font-mono text-sm shadow-xs',
+            'h-9 max-md:h-11 pointer-coarse:h-11 w-full min-w-0 flex-1 rounded-md border border-input bg-transparent px-3 py-2 font-mono text-sm shadow-xs',
             'placeholder:text-muted-foreground outline-none transition-[color,box-shadow] dark:bg-input/30',
             'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
             'aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40',
@@ -131,16 +131,16 @@ export default function ReviewTargetForm({
         <div className="flex gap-2">
           <Button
             type="submit"
-            size="lg"
             disabled={running}
             aria-describedby={multiAgent ? modeId : undefined}
+            size="field"
             className="flex-1 sm:flex-none sm:min-w-[140px]"
           >
             {running ? <Loader2 aria-hidden className="animate-spin" /> : <Search aria-hidden />}
             {running ? 'Reviewing…' : 'Review'}
           </Button>
           {running && (
-            <Button type="button" size="lg" variant="outline" onClick={onCancel}>
+            <Button type="button" variant="outline" onClick={onCancel}>
               <Square aria-hidden />
               Cancel
             </Button>
@@ -168,12 +168,12 @@ export default function ReviewTargetForm({
             key={example.url}
             type="button"
             variant="outline"
-            size="xs"
+            size="sm"
             disabled={running}
             onClick={() => runExample(example.url)}
             title={example.url}
             aria-label={`${example.label}: ${example.url}`}
-            className="rounded-full font-normal"
+            className="font-normal"
           >
             <example.icon aria-hidden />
             {example.label}

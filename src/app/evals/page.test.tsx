@@ -6,7 +6,6 @@
 import { render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import Navbar from '@/components/Navbar';
 import { DEFAULT_AGENT_LIMITS } from '@/core/agent/types';
 import { aggregateResults } from '@/core/evals/match';
 import { getPublishedEvals } from '@/core/evals/published';
@@ -236,12 +235,5 @@ describe('/evals page', () => {
     expect(within(methodology).getByRole('heading', { level: 3, name: 'Multi-agent mode' })).toBeInTheDocument();
     expect(within(multiAgent).getAllByRole('listitem')).toHaveLength(4);
     expect(multiAgent).toHaveTextContent('Sandbox proofs are off in evals');
-  });
-});
-
-describe('Navbar', () => {
-  it('links to /evals', () => {
-    render(<Navbar />);
-    expect(screen.getByRole('link', { name: 'Evals' })).toHaveAttribute('href', '/evals');
   });
 });

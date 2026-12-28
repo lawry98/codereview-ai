@@ -2,52 +2,80 @@ import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { Slot } from "radix-ui"
 
+import { RunningDot } from "@/components/ui/running-dot"
 import { cn } from "@/lib/utils"
 
+/**
+ * - `primary`: the one filled action of a view. `outline`: other actions. `quiet`: actions in a bar or a row.
+ * - `link`: an action inside a sentence; it takes the size and weight of the text around it.
+ * - `icon`: a square, icon only; give it an `aria-label`.
+ *
+ * Sizes are 32px and 28px (`sm`), full 44px on phones; small ones take touches on 44px on any touch screen. `field`
+ * is as tall as an `Input`, for the button beside one.
+ */
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive",
+  [
+    "relative inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-transparent font-medium whitespace-nowrap",
+    "transition-colors duration-(--dur-1) ease-out select-none",
+    "disabled:cursor-not-allowed disabled:opacity-50 aria-busy:cursor-progress",
+    "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  ],
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/90",
-        destructive:
-          "bg-destructive text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/60",
+        primary:
+          "border-primary bg-primary text-primary-foreground not-disabled:hover:border-primary-hover not-disabled:hover:bg-primary-hover not-disabled:active:border-primary-active not-disabled:active:bg-primary-active",
         outline:
-          "border bg-background shadow-xs hover:bg-accent hover:text-accent-foreground dark:bg-input/30 dark:border-input dark:hover:bg-input/50",
-        secondary:
-          "bg-secondary text-secondary-foreground hover:bg-secondary/80",
-        ghost:
-          "hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50",
-        link: "text-primary underline-offset-4 hover:underline",
+          "border-border-strong text-foreground not-disabled:hover:bg-surface-hover not-disabled:active:bg-surface-selected",
+        quiet: "text-foreground not-disabled:hover:bg-surface-hover not-disabled:active:bg-surface-selected",
+        link: "text-foreground underline decoration-border-strong underline-offset-3 not-disabled:hover:decoration-current not-disabled:active:text-foreground-soft",
+        icon: "text-muted-foreground not-disabled:hover:bg-surface-hover not-disabled:hover:text-foreground not-disabled:active:bg-surface-selected aria-pressed:text-foreground",
       },
       size: {
-        default: "h-9 px-4 py-2 has-[>svg]:px-3",
-        xs: "h-6 gap-1 rounded-md px-2 text-xs has-[>svg]:px-1.5 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-8 rounded-md gap-1.5 px-3 has-[>svg]:px-2.5",
-        lg: "h-10 rounded-md px-6 has-[>svg]:px-4",
-        icon: "size-9",
-        "icon-xs": "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3",
-        "icon-sm": "size-8",
-        "icon-lg": "size-10",
+        default: "h-(--control-h) px-3 text-sm",
+        sm: "touch-target h-(--control-h-sm) px-3 text-sm",
+        field: "h-9 px-4 text-sm max-md:h-11 pointer-coarse:h-11",
       },
     },
+    compoundVariants: [
+      { variant: "primary", size: "default", class: "px-4" },
+      { variant: "quiet", class: "px-2" },
+      {
+        variant: "link",
+        class:
+          "h-auto gap-1 rounded-sm border-0 px-0 text-[length:inherit] leading-[inherit] font-[number:inherit] [&_svg:not([class*='size-'])]:size-3.5",
+      },
+      { variant: "icon", size: "default", class: "size-(--control-h) px-0" },
+      { variant: "icon", size: "sm", class: "size-7 px-0" },
+    ],
     defaultVariants: {
-      variant: "default",
+      variant: "primary",
       size: "default",
     },
   }
 )
 
+type ButtonProps = React.ComponentProps<"button"> &
+  VariantProps<typeof buttonVariants> & {
+    /** Renders the only child (a link, say) with the button's styles instead of a `<button>`. */
+    asChild?: boolean
+    /**
+     * The action is under way: clicks and form submits through this button do nothing, but it keeps its focus. Change
+     * the label too ("Starting"), because the dot is decorative.
+     */
+    loading?: boolean
+  }
+
 function Button({
   className,
-  variant = "default",
+  variant = "primary",
   size = "default",
   asChild = false,
+  loading = false,
+  onClick,
+  children,
   ...props
-}: React.ComponentProps<"button"> &
-  VariantProps<typeof buttonVariants> & {
-    asChild?: boolean
-  }) {
+}: ButtonProps) {
   const Comp = asChild ? Slot.Root : "button"
 
   return (
@@ -55,10 +83,21 @@ function Button({
       data-slot="button"
       data-variant={variant}
       data-size={size}
-      className={cn(buttonVariants({ variant, size, className }))}
+      className={cn(buttonVariants({ variant, size }), className)}
       {...props}
-    />
+      {...(loading ? { "aria-busy": true, "aria-disabled": true } : null)}
+      onClick={loading ? (event: React.MouseEvent) => event.preventDefault() : onClick}
+    >
+      {loading && !asChild ? (
+        <>
+          <RunningDot className="bg-current" />
+          {children}
+        </>
+      ) : (
+        children
+      )}
+    </Comp>
   )
 }
 
-export { Button, buttonVariants }
+export { Button, buttonVariants, type ButtonProps }

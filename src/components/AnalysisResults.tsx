@@ -72,7 +72,6 @@ export default function AnalysisResults({ analysis }: AnalysisResultsProps) {
             <CategoryCard
               key={category}
               title={config.title}
-              icon={config.icon}
               items={items}
               defaultOpen={items.length > 0}
             />
@@ -94,11 +93,10 @@ export default function AnalysisResults({ analysis }: AnalysisResultsProps) {
                 ) : (
                   <ChevronRight className="h-5 w-5 text-muted-foreground" />
                 )}
-                <span className="text-2xl">✨</span>
                 <span>Improved Code</span>
               </div>
               <Button
-                variant="ghost"
+                variant="quiet"
                 size="sm"
                 onClick={(e) => {
                   e.stopPropagation();

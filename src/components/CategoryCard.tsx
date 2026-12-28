@@ -7,12 +7,12 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import type { AnalysisFinding } from '@/types';
+import { formatLines } from '@/lib/format';
 import { getSeverityColor, copyToClipboard } from '@/lib/utils';
 import { toast } from 'sonner';
 
 interface CategoryCardProps {
   title: string;
-  icon: string;
   items: AnalysisFinding[];
   defaultOpen?: boolean;
   /** Extra badges after an item's location badges (e.g. the run timeline's specialist and verdict); none by default. */
@@ -21,7 +21,6 @@ interface CategoryCardProps {
 
 export default function CategoryCard({
   title,
-  icon,
   items,
   defaultOpen = true,
   itemBadges,
@@ -61,7 +60,6 @@ export default function CategoryCard({
         <CardHeader>
           <CardTitle className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <span className="text-2xl">{icon}</span>
               <span>{title}</span>
             </div>
             <Badge variant="outline" className="bg-green-500/10 text-green-500 border-green-500/20">
@@ -86,7 +84,6 @@ export default function CategoryCard({
             ) : (
               <ChevronRight className="h-5 w-5 text-muted-foreground" />
             )}
-            <span className="text-2xl">{icon}</span>
             <span>{title}</span>
             <Badge variant="outline" className="ml-2">
               {items.length} {items.length === 1 ? 'issue' : 'issues'}
@@ -125,11 +122,10 @@ export default function CategoryCard({
                     {itemBadges?.(item)}
                   </div>
                   <Button
-                    variant="ghost"
+                    variant="icon"
                     size="sm"
                     onClick={() => handleCopy(item)}
                     aria-label="Copy suggestion"
-                    className="h-7 px-2"
                   >
                     {copiedId === item.id ? (
                       <Check className="h-3.5 w-3.5 text-green-500" />
@@ -167,9 +163,4 @@ export default function CategoryCard({
       )}
     </Card>
   );
-}
-
-/** "Line 3", or "Lines 3–7" for a multi-line finding. */
-function formatLines(line: number, endLine: number | null): string {
-  return endLine !== null && endLine > line ? `Lines ${line}–${endLine}` : `Line ${line}`;
 }

@@ -12,7 +12,7 @@ interface CodeEditorProps {
   maxLength?: number;
 }
 
-const EDITOR_FONT = 'var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace';
+const EDITOR_FONT = 'var(--font-spline-mono), ui-monospace, SFMono-Regular, Menlo, monospace';
 
 export default function CodeEditor({
   value,

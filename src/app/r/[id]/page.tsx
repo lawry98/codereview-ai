@@ -14,6 +14,7 @@ import { AlertCircle, FlaskConical } from 'lucide-react';
 
 import RunReplay from '@/components/RunReplay';
 import ScoreBadge from '@/components/ScoreBadge';
+import FooterNote from '@/components/shell/FooterNote';
 import { Badge } from '@/components/ui/badge';
 import {
   BUNDLED_RECORDING_PREFIX,
@@ -21,10 +22,10 @@ import {
   getConfig,
   getRun,
   getStore,
-  type ProviderId,
   type RunEvent,
   type RunRecording,
 } from '@/core';
+import { formatDateTime, pluralise, PROVIDER_NAMES } from '@/lib/format';
 
 // Stored runs come from the shared store at request time: never prerendered.
 export const runtime = 'nodejs';
@@ -33,19 +34,6 @@ export const dynamic = 'force-dynamic';
 const SIMULATED_NOTE = 'Produced by the deterministic Mock provider, not a real AI model.';
 
 const ROBOTS: Metadata['robots'] = { index: false, follow: false };
-
-const PROVIDER_NAMES: Record<ProviderId, string> = {
-  anthropic: 'Anthropic',
-  openai: 'OpenAI',
-  mock: 'Mock provider',
-};
-
-// UTC, so the server-rendered text does not depend on the host's time zone.
-const dateFormat = new Intl.DateTimeFormat('en-GB', {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-  timeZone: 'UTC',
-});
 
 export interface RunPageProps {
   params: Promise<{ id: string }>;
@@ -111,6 +99,8 @@ export default async function RunPage({ params, searchParams }: RunPageProps) {
       {terminal && <FinalResult event={terminal} />}
 
       <RunReplay recording={recording} speed={speed} />
+
+      <FooterNote />
     </div>
   );
 }
@@ -160,13 +150,9 @@ function Meta({ term, value }: { term: string; value: ReactNode }) {
 }
 
 function DateTime({ iso }: { iso: string }) {
-  return <time dateTime={iso}>{dateFormat.format(new Date(iso))} UTC</time>;
+  return <time dateTime={iso}>{formatDateTime(iso)}</time>;
 }
 
 function firstValue(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
-}
-
-function pluralise(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }

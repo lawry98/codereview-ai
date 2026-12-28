@@ -4,154 +4,439 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * CodeReview AI design tokens ("the marked-up listing"). Generated from OKLCH; every text, mark and edge pair passes
+ * WCAG AA in both themes. Two planes: the app speaks on the tinted frame (background), code sits on the clear plane
+ * (surface-code). Severity owns colour; pass and fail are for checks and runs; diff blue and sand are for changed lines.
+ * Components use the token utilities (bg-surface-code, text-critical, border-border-strong), never raw colours.
+ */
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
-  --color-ring: var(--ring);
-  --color-input: var(--input);
-  --color-border: var(--border);
-  --color-destructive: var(--destructive);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-accent: var(--accent);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-muted: var(--muted);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-secondary: var(--secondary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-primary: var(--primary);
-  --color-popover-foreground: var(--popover-foreground);
+  --color-foreground-soft: var(--foreground-soft);
+  --color-surface-code: var(--surface-code);
+  --color-surface-hover: var(--surface-hover);
+  --color-surface-selected: var(--surface-selected);
   --color-popover: var(--popover);
-  --color-card-foreground: var(--card-foreground);
+  --color-popover-foreground: var(--popover-foreground);
   --color-card: var(--card);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  --radius-2xl: calc(var(--radius) + 8px);
-  --radius-3xl: calc(var(--radius) + 12px);
-  --radius-4xl: calc(var(--radius) + 16px);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-critical: var(--critical);
+  --color-critical-mark: var(--critical-mark);
+  --color-critical-surface: var(--critical-surface);
+  --color-warning: var(--warning);
+  --color-warning-mark: var(--warning-mark);
+  --color-warning-surface: var(--warning-surface);
+  --color-info: var(--info);
+  --color-info-mark: var(--info-mark);
+  --color-info-surface: var(--info-surface);
+  --color-pass: var(--pass);
+  --color-fail: var(--fail);
+  --color-diff-add: var(--diff-add);
+  --color-diff-add-gutter: var(--diff-add-gutter);
+  --color-diff-add-word: var(--diff-add-word);
+  --color-diff-add-mark: var(--diff-add-mark);
+  --color-diff-del: var(--diff-del);
+  --color-diff-del-gutter: var(--diff-del-gutter);
+  --color-diff-del-word: var(--diff-del-word);
+  --color-diff-del-mark: var(--diff-del-mark);
+  --color-line-number: var(--line-number);
+  --color-code-foreground: var(--code-foreground);
+  --color-code-comment: var(--code-comment);
+  --color-code-keyword: var(--code-keyword);
+  --color-code-string: var(--code-string);
+  --color-code-number: var(--code-number);
+  --color-code-function: var(--code-function);
+  --color-code-punctuation: var(--code-punctuation);
+
+  --font-sans: var(--font-spline-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-spline-mono), ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --text-xs: var(--fs-xs);
+  --text-xs--line-height: var(--lh-xs);
+  --text-sm: var(--fs-sm);
+  --text-sm--line-height: var(--lh-sm);
+  --text-base: var(--fs-base);
+  --text-base--line-height: var(--lh-base);
+  --text-md: var(--fs-md);
+  --text-md--line-height: var(--lh-md);
+  --text-lg: var(--fs-lg);
+  --text-lg--line-height: var(--lh-lg);
+  --text-xl: var(--fs-xl);
+  --text-xl--line-height: var(--lh-xl);
+  --text-2xl: var(--fs-2xl);
+  --text-2xl--line-height: var(--lh-2xl);
+  --text-code: var(--fs-code);
+  --text-code--line-height: var(--lh-code);
+
+  --radius-sm: 2px;
+  --radius-md: var(--radius);
+  --radius-lg: 6px;
+  --radius-xl: 6px;
+  --shadow-popover: var(--elevation-popover);
+
+  --ease-out: var(--ease-standard);
 }
 
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  color-scheme: light;
+
+  /* Type: 12 13 14 15 18 22 32. 32 is for the evals headline figure only. */
+  --fs-xs: 0.75rem;     --lh-xs: 1rem;
+  --fs-sm: 0.8125rem;   --lh-sm: 1.125rem;
+  --fs-base: 0.875rem;  --lh-base: 1.3125rem;
+  --fs-md: 0.9375rem;   --lh-md: 1.4375rem;
+  --fs-lg: 1.125rem;    --lh-lg: 1.5rem;
+  --fs-xl: 1.375rem;    --lh-xl: 1.75rem;
+  --fs-2xl: 2rem;       --lh-2xl: 2rem;
+  --fs-code: 0.8125rem; --lh-code: 1.25rem;
+
+  /* Shape */
+  --radius: 4px;
+
+  /* Layout: the gutter is one width everywhere (mark, line number, sign) */
+  --header-h: 44px;
+  --panebar-h: 40px;
+  --sheet-w: 400px;          /* resizable 320px to 560px */
+  --gutter-mark: 24px;
+  --gutter-num: 40px;
+  --gutter-sign: 18px;
+  --gutter: calc(var(--gutter-mark) + var(--gutter-num) + var(--gutter-sign));
+  --control-h: 32px;
+
+  /* Motion */
+  --dur-1: 90ms;             /* hover, press */
+  --dur-2: 160ms;            /* disclose, note open, menu */
+  --dur-3: 240ms;            /* a finding landing, sheet to source */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  --z-sticky: 10;
+  --z-header: 20;
+  --z-popover: 40;
+  --z-dialog: 50;
+  --z-toast: 60;
+
+  /* Surfaces: the app speaks on the tinted frame, code sits on the clear plane. */
+  --background: #e9f0eb;          /* frame: header, sheet, inline notes */
+  --surface-code: #fcfdfd;        /* code, diffs, outputs, text fields */
+  --surface-hover: #dfe9e2;
+  --surface-selected: #d2e1d7;
+  --popover: #f7fbf9;             /* menus, dialogs, toasts */
+  --popover-foreground: #16241e;
+  --card: #e9f0eb;                /* shadcn alias: a card is not a new surface */
+  --card-foreground: #16241e;
+
+  /* Text */
+  --foreground: #16241e;
+  --foreground-soft: #35453f;     /* long prose */
+  --muted-foreground: #4d5e57;
+
+  /* Lines */
+  --border: #ccd6d0;              /* separators only, never the edge of a control */
+  --border-strong: #72847b;       /* control edges, 3:1 */
+  --input: #72847b;
+  --ring: #016c4b;
+
+  /* Action: pine ink. One filled button per view. */
+  --primary: #124330;
+  --primary-hover: #0a3525;
+  --primary-foreground: #f6fcf8;
+  --secondary: #dfe9e2;
+  --secondary-foreground: #16241e;
+  --muted: #dfe9e2;
+  --accent: #dfe9e2;              /* shadcn hover and menu highlight: neutral on purpose */
+  --accent-foreground: #16241e;
+  --destructive: #b21a1c;
+
+  /* Severity: text, mark (3:1), surface */
+  --critical: #b21a1c;
+  --critical-mark: #cc211e;
+  --critical-surface: #fee7e4;
+  --warning: #80500a;
+  --warning-mark: #b16d10;
+  --warning-surface: #f8edd5;
+  --info: #445962;
+  --info-mark: #59737e;
+  --info-surface: #e1ecef;
+
+  /* Status: checks and runs, never severity */
+  --pass: #12623e;
+  --fail: #b21a1c;                /* a run or tool call that failed */
+
+  /* Diff: blue and sand, apart under protan, deutan and tritan. The gutter carries the state, the line a trace of it. */
+  --diff-add: #f2f9fe;
+  --diff-add-gutter: #d3ecfe;
+  --diff-add-word: #acdbfa;
+  --diff-add-mark: #155c8e;
+  --diff-del: #fdf4eb;
+  --diff-del-gutter: #fbe4ca;
+  --diff-del-word: #f6cea3;
+  --diff-del-mark: #844c21;
+
+  /* Code */
+  --line-number: #5a6761;
+  --code-foreground: #1d2a25;
+  --code-comment: #51605a;
+  --code-keyword: #045f42;
+  --code-string: #635713;
+  --code-number: #823564;
+  --code-function: #25537c;
+  --code-punctuation: #44504b;
+
+  --elevation-popover: 0 1px 2px rgb(18 40 30 / 0.10), 0 8px 24px rgb(18 40 30 / 0.14);
 }
 
 .dark {
-  --background: #0a0a0a;
-  --foreground: #f5f5f5;
-  --card: #1a1a1a;
-  --card-foreground: #f5f5f5;
-  --popover: #1a1a1a;
-  --popover-foreground: #f5f5f5;
-  --primary: #3b82f6;
-  --primary-foreground: #ffffff;
-  --secondary: #2a2a2a;
-  --secondary-foreground: #f5f5f5;
-  --muted: #2a2a2a;
-  --muted-foreground: #a3a3a3;
-  --accent: #3b82f6;
-  --accent-foreground: #ffffff;
-  --destructive: #ef4444;
-  --border: #2a2a2a;
-  --input: #2a2a2a;
-  --ring: #3b82f6;
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: #1a1a1a;
-  --sidebar-foreground: #f5f5f5;
-  --sidebar-primary: #3b82f6;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #2a2a2a;
-  --sidebar-accent-foreground: #f5f5f5;
-  --sidebar-border: #2a2a2a;
-  --sidebar-ring: #3b82f6;
+  color-scheme: dark;
+
+  /* Surfaces: the app speaks on the tinted frame, code sits on the clear plane. */
+  --background: #1b2823;          /* frame: header, sheet, inline notes */
+  --surface-code: #121b18;        /* code, diffs, outputs, text fields */
+  --surface-hover: #22322c;
+  --surface-selected: #293d36;
+  --popover: #24332e;             /* menus, dialogs, toasts */
+  --popover-foreground: #e3ece7;
+  --card: #1b2823;                /* shadcn alias: a card is not a new surface */
+  --card-foreground: #e3ece7;
+
+  /* Text */
+  --foreground: #e3ece7;
+  --foreground-soft: #c5cfc9;     /* long prose */
+  --muted-foreground: #a6b3ac;
+
+  /* Lines */
+  --border: #32413c;              /* separators only, never the edge of a control */
+  --border-strong: #6f827b;       /* control edges, 3:1 */
+  --input: #6f827b;
+  --ring: #8adcad;
+
+  /* Action: pine ink. One filled button per view. */
+  --primary: #b9e6ca;
+  --primary-hover: #cdf3db;
+  --primary-foreground: #0e231c;
+  --secondary: #22322c;
+  --secondary-foreground: #e3ece7;
+  --muted: #22322c;
+  --accent: #22322c;              /* shadcn hover and menu highlight: neutral on purpose */
+  --accent-foreground: #e3ece7;
+  --destructive: #fc958d;
+
+  /* Severity: text, mark (3:1), surface */
+  --critical: #fc958d;
+  --critical-mark: #fb6157;
+  --critical-surface: #4a2825;
+  --warning: #f0c16e;
+  --warning-mark: #edad44;
+  --warning-surface: #3f321c;
+  --info: #aac2cc;
+  --info-mark: #8fabb7;
+  --info-surface: #2a363b;
+
+  /* Status: checks and runs, never severity */
+  --pass: #8bdaa9;
+  --fail: #fc958d;                /* a run or tool call that failed */
+
+  /* Diff: blue and sand, apart under protan, deutan and tritan. The gutter carries the state, the line a trace of it. */
+  --diff-add: #162228;
+  --diff-add-gutter: #193547;
+  --diff-add-word: #204767;
+  --diff-add-mark: #7bc0ed;
+  --diff-del: #272017;
+  --diff-del-gutter: #402e1c;
+  --diff-del-word: #593d23;
+  --diff-del-mark: #e7b27a;
+
+  /* Code */
+  --line-number: #95a29b;
+  --code-foreground: #dce5e0;
+  --code-comment: #9fada5;
+  --code-keyword: #91dab6;
+  --code-string: #d8d093;
+  --code-number: #edaccc;
+  --code-function: #9dcdeb;
+  --code-punctuation: #b6c1bb;
+
+  --elevation-popover: 0 0 0 1px rgb(0 0 0 / 0.35), 0 12px 32px rgb(0 0 0 / 0.45);
+}
+
+/* Phones: larger text, 44px targets, a narrower gutter. */
+@media (max-width: 767px) {
+  :root {
+    --fs-sm: 0.875rem;    --lh-sm: 1.25rem;
+    --fs-base: 0.9375rem; --lh-base: 1.4375rem;
+    --fs-md: 1rem;        --lh-md: 1.5rem;
+    --fs-code: 0.78125rem; --lh-code: 1.1875rem;
+    --gutter-mark: 18px;
+    --gutter-num: 30px;
+    --gutter-sign: 14px;
+    --control-h: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-1: 0ms;
+    --dur-2: 0ms;
+    --dur-3: 0ms;
+  }
+}
+
+/* ---- Additions to the token set ------------------------------------------------------------------------------- */
+
+@theme inline {
+  --color-primary-active: var(--primary-active);
+  --color-overlay: var(--overlay);
+
+  /* The only looping motion in the app: the dot beside a running review. (`running` itself is a CSS keyword.) */
+  --animate-running: running-dot 1.6s ease-in-out infinite;
+  /* Content that was just opened (a disclosure, a note). */
+  --animate-disclose: disclose var(--dur-2) var(--ease-standard);
+  /* A finding landing in the list, once. */
+  --animate-land: land var(--dur-3) var(--ease-standard);
+
+  @keyframes running-dot {
+    50% {
+      opacity: 0.35;
+    }
+  }
+  @keyframes disclose {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes land {
+    from {
+      background-color: var(--surface-selected);
+    }
+  }
+}
+
+:root {
+  /* Controls inside a bar or a row. Real height on phones; elsewhere touch gets a larger hit area (`touch-target`). */
+  --control-h-sm: 28px;
+  --dur-out: 100ms; /* menus and dialogs closing */
+
+  --primary-active: #072a1d; /* a filled button while it is pressed */
+  --overlay: rgb(18 40 30 / 0.32); /* behind dialogs */
+}
+
+.dark {
+  --primary-active: #a5d8ba;
+  --overlay: rgb(0 0 0 / 0.55);
+}
+
+@media (max-width: 767px) {
+  :root {
+    --control-h-sm: 44px;
+  }
+}
+
+/* Touch screens of any width get full-size controls. */
+@media (pointer: coarse) {
+  :root {
+    --control-h: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-out: 0ms;
+  }
 }
 
 @layer base {
-  * {
-    @apply border-border outline-ring/50;
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
   }
+
+  html {
+    /* Header, pane bar and file header stay in view: anchors and focus must land below them. */
+    scroll-padding-top: calc(var(--header-h) + var(--panebar-h) + 44px);
+  }
+
   body {
-    @apply bg-background text-foreground;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-spline-sans), ui-sans-serif, system-ui, sans-serif;
+    font-size: var(--fs-base);
+    line-height: var(--lh-base);
+    font-variant-numeric: tabular-nums;
+    /* Spline Sans sets words close together; code keeps its own grid. */
+    word-spacing: 0.045em;
+    overflow-wrap: break-word;
+    accent-color: var(--primary);
+  }
+
+  code,
+  pre,
+  kbd,
+  samp,
+  .font-mono {
+    word-spacing: 0;
+    font-variant-ligatures: none;
+  }
+
+  button:not(:disabled),
+  summary,
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  ::placeholder {
+    color: var(--muted-foreground);
+    opacity: 1;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }
 
-@layer utilities {
-  /* Code editor styles */
-  .code-editor-textarea {
-    caret-color: #ffffff;
+/* A small control keeps its size but takes touches on 44px, through an invisible layer. It must be positioned. */
+@utility touch-target {
+  @media (pointer: coarse) {
+    &::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: max(100%, 44px);
+      height: max(100%, 44px);
+      transform: translate(-50%, -50%);
+    }
   }
+}
 
-  .code-editor-textarea::placeholder {
-    color: #6b7280;
-  }
-
-  /* Custom scrollbar for dark mode */
-  .custom-scrollbar::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-
-  .custom-scrollbar::-webkit-scrollbar-track {
-    background: #1a1a1a;
-    border-radius: 4px;
-  }
-
-  .custom-scrollbar::-webkit-scrollbar-thumb {
-    background: #2a2a2a;
-    border-radius: 4px;
-  }
-
-  .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: #3a3a3a;
-  }
+/* Scroll areas inside the page: a thin bar in the frame's own colours. */
+@utility scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }

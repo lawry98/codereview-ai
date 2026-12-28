@@ -1,17 +1,17 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Spline_Sans, Spline_Sans_Mono } from "next/font/google";
 import "./globals.css";
+import Header from "@/components/shell/Header";
+import ThemeProvider from "@/components/ThemeProvider";
 import { Toaster } from "@/components/ui/sonner";
-import Navbar from "@/components/Navbar";
-import Footer from "@/components/Footer";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const splineSans = Spline_Sans({
+  variable: "--font-spline-sans",
   subsets: ["latin"],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const splineSansMono = Spline_Sans_Mono({
+  variable: "--font-spline-mono",
   subsets: ["latin"],
 });
 
@@ -33,14 +33,28 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased min-h-screen bg-background flex flex-col`}
-      >
-        <Navbar />
-        <main className="flex-1">{children}</main>
-        <Footer />
-        <Toaster position="top-right" />
+    // The font variables belong on <html>: the theme tokens there refer to them, and dialogs and menus render outside
+    // the page's own tree. next-themes adds its class before hydration, hence suppressHydrationWarning.
+    <html
+      lang="en"
+      className={`${splineSans.variable} ${splineSansMono.variable}`}
+      suppressHydrationWarning
+    >
+      <body className="flex min-h-dvh flex-col antialiased">
+        <ThemeProvider>
+          <a
+            href="#main"
+            className="absolute top-1.5 left-2 z-(--z-toast) -translate-y-16 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground focus:translate-y-0"
+          >
+            Skip to content
+          </a>
+          <Header />
+          {/* The page's own layout sits in here; min-w-0 keeps long code from widening the page. */}
+          <main id="main" tabIndex={-1} className="min-w-0 flex-1 outline-none">
+            {children}
+          </main>
+          <Toaster position="top-right" />
+        </ThemeProvider>
       </body>
     </html>
   );

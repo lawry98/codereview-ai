@@ -13,6 +13,7 @@ import EvalResultsView from '@/components/evals/EvalResultsView';
 import { getPublishedEvals } from '@/core/evals/published';
 import type { SuiteSummary } from '@/core/evals/schema';
 import { FINDING_CATEGORIES } from '@/core/review/schema';
+import FooterNote from '@/components/shell/FooterNote';
 import { CATEGORY_CONFIG } from '@/lib/categories';
 import { SUPPORTED_LANGUAGES } from '@/types';
 
@@ -30,7 +31,7 @@ export default function EvalsPage() {
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-12">
       <header className="space-y-3">
-        <h1 className="text-3xl md:text-4xl font-bold bg-gradient-to-r from-primary to-blue-400 bg-clip-text text-transparent">
+        <h1 className="text-3xl md:text-4xl font-bold">
           Evals
         </h1>
         <p className="text-lg text-muted-foreground max-w-3xl">
@@ -51,6 +52,8 @@ export default function EvalsPage() {
       <Section id="methodology" title="Methodology">
         <EvalMethodology />
       </Section>
+
+      <FooterNote />
     </div>
   );
 }

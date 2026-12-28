@@ -259,7 +259,7 @@ function DemoExampleCard({ example, onReplay, onRunLive, disabled, liveActionHin
       <CardFooter className="flex-col items-stretch gap-3 border-t [.border-t]:pt-4">
         <Button
           type="button"
-          variant="ghost"
+          variant="quiet"
           size="sm"
           className="self-start"
           aria-expanded={revealed}

@@ -18,6 +18,11 @@ export const CREDITS_ENDPOINT = '/api/credits';
 /** `GET` the bundled demo examples (no answer keys). */
 export const DEMO_EXAMPLES_ENDPOINT = '/api/demo/examples';
 
+/** `GET` one example's files and diff as a `DemoSourceBody` (`lib/demo-source.ts`); never its answer key. */
+export function demoSourceEndpoint(slug: string): string {
+  return `${DEMO_EXAMPLES_ENDPOINT}/${encodeURIComponent(slug)}`;
+}
+
 /** `GET` a saved or bundled run recording as JSON (no key, no credits). */
 export function runEndpoint(id: string): string {
   return `/api/runs/${encodeURIComponent(id)}`;

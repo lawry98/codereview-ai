@@ -14,8 +14,7 @@ export default function AnalyzeButton({ onClick, disabled, loading }: AnalyzeBut
     <Button
       onClick={onClick}
       disabled={disabled || loading}
-      size="lg"
-      className="w-full sm:w-auto min-w-[200px] bg-primary hover:bg-primary/90"
+      className="w-full sm:w-auto min-w-[200px]"
     >
       {loading ? (
         <>

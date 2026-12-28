@@ -1,5 +1,19 @@
 import { clsx, type ClassValue } from "clsx"
-import { twMerge } from "tailwind-merge"
+import { extendTailwindMerge } from "tailwind-merge"
+
+/**
+ * tailwind-merge only knows Tailwind's default theme. Without these names it reads `text-code` as a colour, so
+ * `cn('text-code', 'text-muted-foreground')` would silently drop the font size (same for the popover shadow).
+ */
+const twMerge = extendTailwindMerge({
+  extend: {
+    theme: {
+      text: ["code"],
+      shadow: ["popover"],
+      animate: ["running", "disclose"],
+    },
+  },
+})
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -19,16 +33,17 @@ export async function copyToClipboard(text: string): Promise<boolean> {
 }
 
 /**
- * Get severity color classes
+ * Text, surface and edge of a severity badge. New code uses `SeverityMark` and `SeverityLabel` instead: severity is a
+ * mark and one word, never a filled badge.
  */
 export function getSeverityColor(severity: 'critical' | 'warning' | 'info'): string {
   switch (severity) {
     case 'critical':
-      return 'bg-red-500/10 text-red-500 border-red-500/20';
+      return 'bg-critical-surface text-critical border-critical-mark/40';
     case 'warning':
-      return 'bg-amber-500/10 text-amber-500 border-amber-500/20';
+      return 'bg-warning-surface text-warning border-warning-mark/40';
     case 'info':
-      return 'bg-blue-500/10 text-blue-500 border-blue-500/20';
+      return 'bg-info-surface text-info border-info-mark/40';
   }
 }
 
@@ -36,16 +51,16 @@ export function getSeverityColor(severity: 'critical' | 'warning' | 'info'): str
  * Get overall score color
  */
 export function getScoreColor(score: number): string {
-  if (score >= 8) return 'text-green-500';
-  if (score >= 5) return 'text-amber-500';
-  return 'text-red-500';
+  if (score >= 8) return 'text-pass';
+  if (score >= 5) return 'text-warning';
+  return 'text-critical';
 }
 
 /**
  * Get overall score background color
  */
 export function getScoreBgColor(score: number): string {
-  if (score >= 8) return 'bg-green-500/10 border-green-500/20';
-  if (score >= 5) return 'bg-amber-500/10 border-amber-500/20';
-  return 'bg-red-500/10 border-red-500/20';
+  if (score >= 8) return 'bg-surface-code border-pass/40';
+  if (score >= 5) return 'bg-warning-surface border-warning-mark/40';
+  return 'bg-critical-surface border-critical-mark/40';
 }

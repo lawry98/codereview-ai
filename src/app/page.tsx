@@ -17,6 +17,7 @@ import { DemoExamples, useDemoExamples } from '@/components/DemoExamples';
 import LoadingState from '@/components/LoadingState';
 import ReviewTargetForm from '@/components/ReviewTargetForm';
 import RunTimeline from '@/components/RunTimeline';
+import FooterNote from '@/components/shell/FooterNote';
 import ShareLinkButton from '@/components/ShareLinkButton';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -306,7 +307,7 @@ export default function Home() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         {/* Hero Section */}
         <div className="text-center mb-12">
-          <h1 className="text-4xl md:text-5xl font-bold mb-4 bg-gradient-to-r from-primary to-blue-400 bg-clip-text text-transparent">
+          <h1 className="text-4xl md:text-5xl font-bold mb-4">
             CodeReview AI
           </h1>
           <p className="text-xl text-muted-foreground max-w-2xl mx-auto">
@@ -443,6 +444,8 @@ export default function Home() {
               )}
             </>
           )}
+
+          <FooterNote />
         </div>
       </div>
     </div>

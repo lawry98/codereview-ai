@@ -12,7 +12,10 @@ import {
 } from '@/core/events';
 import { sandboxProofStatus, type SandboxProofStatus } from '@/core/sandbox/types';
 import { Badge } from '@/components/ui/badge';
+import { formatDuration } from '@/lib/format';
 import { cn } from '@/lib/utils';
+
+export { formatDuration };
 
 /**
  * (P4) One sandbox proof of a finding, built from its `sandbox_result` events: the `repro` run on the current code and
@@ -236,14 +239,4 @@ function TextBlock({ text }: { text: string }) {
       <code>{text}</code>
     </pre>
   );
-}
-
-/** A duration for people: `850 ms`, `2.3 s`, `1m 1s`; `n/a` for a value that is not a finite, non-negative number. */
-export function formatDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return 'n/a';
-  if (ms < 1_000) return `${Math.round(ms)} ms`;
-  const seconds = ms / 1_000;
-  if (seconds < 60) return `${seconds.toFixed(1)} s`;
-  const whole = Math.round(seconds);
-  return `${Math.floor(whole / 60)}m ${whole % 60}s`;
 }

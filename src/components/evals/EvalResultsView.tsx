@@ -24,24 +24,12 @@ import type {
   PublishedEvalIndex,
   PublishedEvalResults,
 } from '@/core/evals/schema';
-import type { ProviderId } from '@/core/llm/types';
-import { FINDING_CATEGORIES, SEVERITIES, type Severity } from '@/core/review/schema';
+import { FINDING_CATEGORIES, SEVERITIES } from '@/core/review/schema';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { CATEGORY_CONFIG } from '@/lib/categories';
+import { CATEGORY_CONFIG, SEVERITY_LABELS } from '@/lib/categories';
+import { PROVIDER_NAMES } from '@/lib/format';
 import { SUPPORTED_LANGUAGES } from '@/types';
-
-const PROVIDER_NAMES: Record<ProviderId, string> = {
-  anthropic: 'Anthropic',
-  openai: 'OpenAI',
-  mock: 'Mock provider',
-};
-
-const SEVERITY_LABELS: Record<Severity, string> = {
-  critical: 'Critical',
-  warning: 'Warning',
-  info: 'Info',
-};
 
 const LANGUAGE_LABELS = new Map(SUPPORTED_LANGUAGES.map((language) => [language.value, language.label]));
 

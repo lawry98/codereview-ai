@@ -17,14 +17,8 @@ import { MAX_VERIFIER_EXCERPT_CHARS, VERIFIER_EXCERPT_CONTEXT_LINES } from '@/co
 import { DEFAULT_EVAL_BUDGET_USD, EVAL_BUDGET_ENV_VAR } from '@/core/evals/budget';
 import { COMPATIBLE_CATEGORY_PAIRS, LINE_TOLERANCE, MATCHING_RULE_VERSION } from '@/core/evals/rules';
 import { PRICE_TABLE } from '@/core/llm/pricing';
-import type { ProviderId } from '@/core/llm/types';
 import { CATEGORY_CONFIG } from '@/lib/categories';
-
-const PROVIDER_NAMES: Record<ProviderId, string> = {
-  anthropic: 'Anthropic',
-  openai: 'OpenAI',
-  mock: 'Mock provider',
-};
+import { PROVIDER_NAMES } from '@/lib/format';
 
 const priceFormat = new Intl.NumberFormat('en-US', {
   style: 'currency',
