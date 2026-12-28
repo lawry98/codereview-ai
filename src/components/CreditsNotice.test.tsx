@@ -33,7 +33,7 @@ describe('CreditsNotice', () => {
   it('says free runs are not used while a personal key is active, even when exhausted', () => {
     render(<CreditsNotice credits={{ remaining: 0, limit: 3 }} byokActive exhausted />);
     const region = screen.getByRole('status');
-    expect(region).toHaveTextContent('Using your own key: free runs are not used');
+    expect(region).toHaveTextContent('Free live runs are not used.');
     expect(region).not.toHaveTextContent(/\d+ of \d+ free live runs/);
   });
 
@@ -45,9 +45,9 @@ describe('CreditsNotice', () => {
   ])('points to BYOK and recorded runs when %s', (_label, credits, exhausted) => {
     render(<CreditsNotice credits={credits} byokActive={false} exhausted={exhausted} />);
     const region = screen.getByRole('status');
-    expect(region).toHaveTextContent('No free live runs left today.');
+    expect(region).toHaveTextContent('No free live runs left today. They reset at midnight UTC.');
     expect(region).toHaveTextContent(/your own API key/);
-    expect(region).toHaveTextContent(/watch a recorded run/);
+    expect(region).toHaveTextContent(/watch a recorded review/);
     expect(region).not.toHaveTextContent(/\d+ of \d+ free live runs/);
   });
 

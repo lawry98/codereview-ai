@@ -1,0 +1,89 @@
+'use client';
+
+import { useRef } from 'react';
+
+import {
+  clampSheetWidth,
+  DEFAULT_SHEET_WIDTH,
+  MAX_SHEET_WIDTH,
+  MIN_SHEET_WIDTH,
+  sheetWidthSetting,
+  useSheetWidth,
+} from '@/components/workspace/use-sheet-width';
+import { cn } from '@/lib/utils';
+
+const STEP = 16;
+
+/**
+ * The boundary between the sheet and the source, on wide screens. Put it between the two, in a grid whose columns are
+ * `var(--sheet-w) 0 minmax(0, 1fr)` and which spreads `useSheetWidth().style`. It draws nothing at rest: the sheet's
+ * own edge is the line. A drag only changes that grid's `--sheet-w`, so nothing renders until the width is stored, on
+ * release or on a key.
+ */
+export default function Splitter({
+  controls,
+  label = 'Resize the findings list',
+}: {
+  /** The id of the sheet it resizes. */
+  controls: string;
+  label?: string;
+}) {
+  const { width } = useSheetWidth();
+  const drag = useRef<{ x: number; from: number; width: number } | null>(null);
+
+  const finish = () => {
+    const ended = drag.current;
+    drag.current = null;
+    if (ended !== null && ended.width !== ended.from) sheetWidthSetting.set(ended.width);
+  };
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    let next: number;
+    if (event.key === 'ArrowLeft') next = width - STEP;
+    else if (event.key === 'ArrowRight') next = width + STEP;
+    else if (event.key === 'Home') next = MIN_SHEET_WIDTH;
+    else if (event.key === 'End') next = MAX_SHEET_WIDTH;
+    else return;
+    event.preventDefault();
+    sheetWidthSetting.set(clampSheetWidth(next));
+  };
+
+  return (
+    <div
+      role="separator"
+      tabIndex={0}
+      aria-orientation="vertical"
+      aria-label={label}
+      aria-controls={controls}
+      aria-valuemin={MIN_SHEET_WIDTH}
+      aria-valuemax={MAX_SHEET_WIDTH}
+      aria-valuenow={width}
+      aria-valuetext={`${width} pixels`}
+      onKeyDown={onKeyDown}
+      onDoubleClick={() => sheetWidthSetting.set(DEFAULT_SHEET_WIDTH)}
+      // Without this the browser takes the gesture for a text selection or a drag of what is below, and cancels it.
+      onMouseDown={(event) => event.preventDefault()}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        drag.current = { x: event.clientX, from: width, width };
+      }}
+      onPointerMove={(event) => {
+        const current = drag.current;
+        if (current === null) return;
+        const next = clampSheetWidth(current.from + event.clientX - current.x);
+        if (next === current.width) return;
+        current.width = next;
+        event.currentTarget.parentElement?.style.setProperty('--sheet-w', `${next}px`);
+      }}
+      onPointerUp={finish}
+      onLostPointerCapture={finish}
+      className={cn(
+        'sticky top-(--header-h) z-(--z-sticky) -ml-[5px] h-[calc(100dvh-var(--header-h))] w-[9px] cursor-col-resize touch-none outline-none select-none max-lg:hidden',
+        'after:pointer-events-none after:absolute after:inset-y-0 after:left-[3px] after:w-0.5',
+        'after:transition-colors after:duration-(--dur-1) hover:after:bg-border-strong focus-visible:after:bg-ring active:after:bg-ring',
+      )}
+    />
+  );
+}

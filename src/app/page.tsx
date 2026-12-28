@@ -1,453 +1,338 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
-import dynamic from 'next/dynamic';
-import { SupportedLanguage, AnalyzeResponse, MAX_CODE_LENGTH, SUPPORTED_LANGUAGES } from '@/types';
-import type { Byok } from '@/core/byok';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
+
+import { creditsTone, useCredits } from '@/components/CreditsNotice';
+import LaunchScreen, { type LaunchInputs } from '@/components/launch/LaunchScreen';
+import { SNIPPET_EDITOR_ID } from '@/components/launch/SnippetEditor';
+import { DEFAULT_EXAMPLE_SLUG, exampleName, useDemoExamples } from '@/components/launch/use-demo-examples';
+import {
+  useReviewSession,
+  type ReviewOrigin,
+  type ReviewSubject,
+  type ShownReview,
+} from '@/components/launch/use-review-session';
+import { visitorFailure } from '@/components/launch/visitor-errors';
+import { useDemoSource, type UseDemoSource } from '@/components/source/use-demo-source';
+import ReviewWorkspace, { type WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
 import type { DemoExampleSummary } from '@/core/demo/schema';
-import type { ReviewMode } from '@/core/events';
 import { formatTargetLabel } from '@/core/github/url';
 import type { ReviewTarget } from '@/core/source/types';
-import LanguageSelector from '@/components/LanguageSelector';
-import AnalyzeButton from '@/components/AnalyzeButton';
-import AnalysisResults from '@/components/AnalysisResults';
-import ByokPanel from '@/components/ByokPanel';
-import CreditsNotice, { useCredits } from '@/components/CreditsNotice';
-import { DemoExamples, useDemoExamples } from '@/components/DemoExamples';
-import LoadingState from '@/components/LoadingState';
-import ReviewTargetForm from '@/components/ReviewTargetForm';
-import RunTimeline from '@/components/RunTimeline';
-import FooterNote from '@/components/shell/FooterNote';
-import ShareLinkButton from '@/components/ShareLinkButton';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { AlertCircle, Code2, FastForward, FlaskConical, GitPullRequest, Square } from 'lucide-react';
-import { toast } from 'sonner';
-import { Skeleton } from '@/components/ui/skeleton';
-import { ANALYZE_ENDPOINT, type CreditsErrorBody } from '@/lib/run-protocol';
-import { useReviewRun } from '@/lib/use-review-run';
-import { cn } from '@/lib/utils';
+import { pluralise } from '@/lib/format';
+import type { ReviewModel } from '@/lib/review-model';
 
-// Dynamically import CodeEditor to avoid SSR issues with Prism
-const CodeEditor = dynamic(() => import('@/components/CodeEditor'), {
-  ssr: false,
-  loading: () => <Skeleton className="min-h-[300px] w-full rounded-lg" />,
-});
+const INITIAL_INPUTS: LaunchInputs = {
+  inputMode: 'target',
+  url: '',
+  code: '',
+  language: 'javascript',
+  exampleSlug: DEFAULT_EXAMPLE_SLUG,
+  reviewMode: 'single-agent',
+  byok: null,
+};
 
-type InputMode = 'examples' | 'github' | 'snippet';
+/** From this many free runs left, a review says so when it starts to use one. */
+const FEW_FREE_RUNS = 2;
 
-const INPUT_MODES: { value: InputMode; label: string; icon: typeof Code2 }[] = [
-  { value: 'examples', label: 'Try an example', icon: FlaskConical },
-  { value: 'github', label: 'GitHub PR or repo', icon: GitPullRequest },
-  { value: 'snippet', label: 'Paste code', icon: Code2 },
-];
+/**
+ * Home: the launch screen (a GitHub URL, a bundled example or pasted code), which the review workspace replaces in
+ * place once a review has something to show. "New review" comes back here with every input kept, and the last review
+ * stays in memory behind "Back to ...".
+ *
+ * The visitor's own API key (BYOK) lives only in this page's state: it is passed to each live run or snippet review and
+ * never written to storage, the URL or the DOM. The free runs left are read again after every request that may have
+ * used one. The multi-agent switch is page state too: off on every load, and sent only with live agent runs.
+ */
+export default function Home() {
+  const [inputs, setInputs] = useState<LaunchInputs>(INITIAL_INPUTS);
+  const updateInputs = (change: Partial<LaunchInputs>) => setInputs((current) => ({ ...current, ...change }));
+  const { byok, reviewMode, exampleSlug } = inputs;
 
-const CREDITS_EXHAUSTED_CODE: CreditsErrorBody['code'] = 'credits_exhausted';
+  const review = useReviewSession();
+  const { run, shown, open, refusal, starting, busy } = review;
+  const examples = useDemoExamples();
+  const { credits: status, refresh: refreshCredits } = useCredits();
 
-const SIMULATED_NOTE = 'Produced by the deterministic Mock provider, not a real AI model.';
+  const selected =
+    exampleSlug === null
+      ? null
+      : (examples.examples.find((example) => example.slug === exampleSlug) ?? examples.examples[0] ?? null);
+  const shownExample = shown === null ? null : exampleOf(shown.session.subject);
+  // One source at a time: the example under review, or the one in view on the launch screen.
+  const source = useDemoSource(open ? (shownExample?.slug ?? null) : (selected?.slug ?? null));
 
-/** Label and one-line explanation of the "Multi-agent review" switch (no measured claims: evals are pending). */
-const MULTI_AGENT_LABEL = 'Multi-agent review';
-const MULTI_AGENT_NOTE =
-  'For live runs: four specialists review in parallel, then a verifier checks each finding. More thorough, but it ' +
-  'takes longer; same limits and still one free run. Sandbox proofs only when the server has a sandbox.';
+  // A live request (finished, failed, refused or stopped) may have used a free run: read the count once it settles.
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !busy) void refreshCredits();
+    wasBusy.current = busy;
+  }, [busy, refreshCredits]);
 
-/** The body of a snippet review: the code and, only when the visitor applied one, their own key. */
-function analyzeRequestBody(code: string, language: SupportedLanguage, byok: Byok | null) {
-  return byok
-    ? { code, language, byok: { provider: byok.provider, apiKey: byok.apiKey } }
-    : { code, language };
+  const credits = status ?? run.credits;
+  const creditsExhausted =
+    creditsTone({ credits, byokActive: false, exhausted: review.creditsExhausted }) === 'exhausted';
+  useFewRunsToast(review.freeRuns);
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  useFocusHandover(rootRef, {
+    openId: open ? (shown?.session.id ?? null) : null,
+    refused: refusal === null ? null : { id: refusal.session.id, origin: refusal.session.subject.origin },
+    hasReview: shown !== null,
+  });
+
+  /** `byok` is read here and not kept with the review, so a forgotten key is never used again. */
+  const begin = (subject: ReviewSubject, fromWorkspace = false) => review.start(subject, byok, { fromWorkspace });
+
+  const reviewTarget = (url: string, target: ReviewTarget) => begin({ origin: 'url', url, target, mode: reviewMode });
+  const reviewCode = () => begin({ origin: 'snippet', code: inputs.code, language: inputs.language });
+  const runExample = (example: DemoExampleSummary) => begin({ origin: 'live', example, mode: reviewMode });
+  const replayExample = (example: DemoExampleSummary) => {
+    if (example.recordingId !== null) begin({ origin: 'replay', example, recordingId: example.recordingId });
+  };
+
+  const again = (subject: ReviewSubject) => {
+    // The launch screen shows what is being tried, in case this attempt is refused.
+    updateInputs(inputsOf(subject));
+    begin(subject, true);
+  };
+
+  const editCode = (submitted: string) => {
+    // What is in the editor now wins: it may have changed since this review started.
+    updateInputs({ inputMode: 'snippet', code: inputs.code || submitted });
+    review.leave();
+  };
+
+  const stopStarting = () => {
+    const origin = starting?.subject.origin;
+    review.stop();
+    if (origin) launchControl(rootRef.current, origin)?.focus();
+  };
+
+  return (
+    <div ref={rootRef}>
+      {open && shown !== null ? (
+        <OpenReview
+          shown={shown}
+          source={source}
+          run={run}
+          onLeave={review.leave}
+          onStop={review.stop}
+          onEditCode={editCode}
+          onAgain={() => again(shown.session.subject)}
+        />
+      ) : (
+        <LaunchScreen
+          inputs={inputs}
+          onInputsChange={updateInputs}
+          examples={examples}
+          example={selected}
+          source={source}
+          credits={credits}
+          creditsExhausted={creditsExhausted}
+          starting={starting}
+          refusal={refusal}
+          busy={busy}
+          back={
+            shown === null || starting !== null
+              ? null
+              : {
+                  label: labelOf(shown.session.subject),
+                  onOpen: review.reopen,
+                  running:
+                    shown.model.phase === 'running'
+                      ? { startedAt: shown.session.startedAt, onStop: busy ? review.stop : null }
+                      : null,
+                  outcome: outcomeOf(shown.model),
+                }
+          }
+          onReviewTarget={reviewTarget}
+          onReviewCode={reviewCode}
+          onReplayExample={replayExample}
+          onRunExample={runExample}
+          onStop={stopStarting}
+        />
+      )}
+    </div>
+  );
 }
 
-function isCreditsExhaustedReply(data: unknown): data is CreditsErrorBody {
-  return typeof data === 'object' && data !== null && (data as { code?: unknown }).code === CREDITS_EXHAUSTED_CODE;
+function OpenReview({
+  shown,
+  source,
+  run,
+  onLeave,
+  onStop,
+  onEditCode,
+  onAgain,
+}: {
+  shown: ShownReview;
+  source: UseDemoSource;
+  run: { skipToEnd: () => void };
+  onLeave: () => void;
+  onStop: () => void;
+  onEditCode: (submitted: string) => void;
+  onAgain: () => void;
+}) {
+  const { session, shareId, improvedCode } = shown;
+  const { subject, startedAt } = session;
+  const { failure, phase } = shown.model;
+  const { body, status } = source;
+  const model = useMemo(
+    () => (failure === null ? shown.model : { ...shown.model, failure: visitorFailure(failure) }),
+    [shown.model, failure],
+  );
+  const workspaceSource = useMemo(
+    () => sourceOf(subject, { body, status }, improvedCode),
+    [subject, body, status, improvedCode],
+  );
+  const replaying = subject.origin === 'replay';
+  const unfinished = phase === 'interrupted' || phase === 'cancelled' || (phase === 'failed' && failure?.retryable);
+
+  return (
+    <ReviewWorkspace
+      model={model}
+      title={titleOf(subject, source)}
+      target={targetOf(subject)}
+      source={workspaceSource}
+      playback={replaying ? 'replay' : 'live'}
+      startedAt={startedAt}
+      shareId={shareId}
+      actions={{
+        newReview: { label: 'New review', onClick: onLeave },
+        onStop: replaying ? undefined : onStop,
+        onSkip: replaying ? run.skipToEnd : undefined,
+        onReplay: replaying ? onAgain : undefined,
+        onRunAgain: !replaying && unfinished ? onAgain : undefined,
+        onEditCode: subject.origin === 'snippet' ? () => onEditCode(subject.code) : undefined,
+      }}
+    />
+  );
+}
+
+/* ---- What is under review ------------------------------------------------------------------------------------------ */
+
+function exampleOf(subject: ReviewSubject): DemoExampleSummary | null {
+  return subject.origin === 'live' || subject.origin === 'replay' ? subject.example : null;
+}
+
+function targetOf(subject: ReviewSubject): ReviewTarget | null {
+  if (subject.origin === 'url') return subject.target;
+  const example = exampleOf(subject);
+  return example === null ? null : { kind: 'demo', slug: example.slug };
+}
+
+/** The heading of the workspace: the pull request's own title where it is known. */
+function titleOf(subject: ReviewSubject, source: UseDemoSource): string {
+  if (subject.origin === 'url') return formatTargetLabel(subject.target);
+  if (subject.origin === 'snippet') return 'Your code';
+  const { example } = subject;
+  return source.body?.slug === example.slug ? source.body.pr.title : exampleName(example);
+}
+
+/** What "Back to ..." names: the words the visitor started it with. */
+function labelOf(subject: ReviewSubject): string {
+  if (subject.origin === 'url') return formatTargetLabel(subject.target);
+  return subject.origin === 'snippet' ? 'the review of your code' : exampleName(subject.example);
+}
+
+/** How a review in memory ended, beside the way back to it. */
+function outcomeOf({ phase, kept }: ReviewModel): string | null {
+  switch (phase) {
+    case 'running':
+      return null;
+    case 'done':
+    case 'stopped_early':
+      return pluralise(kept.length, 'finding');
+    case 'cancelled':
+      return 'Stopped';
+    default:
+      return 'Did not finish';
+  }
+}
+
+function sourceOf(
+  subject: ReviewSubject,
+  source: Pick<UseDemoSource, 'body' | 'status'>,
+  improvedCode: string | null,
+): WorkspaceSource {
+  switch (subject.origin) {
+    case 'url':
+      return { kind: 'github', target: subject.target };
+    case 'snippet':
+      return { kind: 'snippet', code: subject.code, language: subject.language, improvedCode };
+    default:
+      if (source.body?.slug === subject.example.slug) return { kind: 'files', files: source.body.files };
+      return { kind: source.status === 'error' ? 'files-error' : 'files-loading' };
+  }
+}
+
+function inputsOf(subject: ReviewSubject): Partial<LaunchInputs> {
+  switch (subject.origin) {
+    case 'url':
+      return { inputMode: 'target', url: subject.url };
+    case 'snippet':
+      return { inputMode: 'snippet', code: subject.code, language: subject.language };
+    default:
+      return { inputMode: 'target', exampleSlug: subject.example.slug };
+  }
+}
+
+/* ---- Focus and toasts ---------------------------------------------------------------------------------------------- */
+
+function launchControl(root: HTMLElement | null, origin: ReviewOrigin): HTMLElement | null {
+  return root?.querySelector<HTMLElement>(`[data-launch-control="${origin}"]`) ?? null;
 }
 
 /**
- * Home page: "Try an example" (default: bundled demo pull requests with planted bugs, replayed from their recordings or
- * run live), a GitHub PR/repo URL, or a pasted snippet. Live runs and replays share one `useReviewRun` and one timeline.
- *
- * The visitor's own API key (BYOK) lives only in this page's state: it is passed to each live run or snippet review and
- * never written to storage, the URL or the DOM. `CreditsNotice` shows the free live runs left and is refreshed after
- * every live run or analysis.
- *
- * The "Multi-agent review" switch (off by default, page state only, never persisted) picks the review mode of the next
- * live run, from a URL or a gallery "Run live"; replays and snippet analyses are unaffected.
+ * Keeps the keyboard where the visitor is looking when the screen changes: on the title of a review that opens, on the
+ * first field of the launch screen when they come back to it, and on the control whose request was refused.
  */
-export default function Home() {
-  const [mode, setMode] = useState<InputMode>('examples');
-  const run = useReviewRun();
-  const demo = useDemoExamples();
-  const { credits, refresh: refreshCredits } = useCredits();
-  const [byok, setByok] = useState<Byok | null>(null);
-  const [reviewMode, setReviewMode] = useState<ReviewMode>('single-agent');
-  const multiAgentId = useId();
-  const multiAgentNoteId = `${multiAgentId}-note`;
-  const multiAgent = reviewMode === 'multi-agent';
-  const [runLabel, setRunLabel] = useState<string | undefined>(undefined);
-  // Bumped on every start so the timeline scrolls into view once it has rendered.
-  const [runStarts, setRunStarts] = useState(0);
-  const timelineRef = useRef<HTMLDivElement>(null);
-
-  const [code, setCode] = useState('');
-  const [language, setLanguage] = useState<SupportedLanguage>('javascript');
-  const [loading, setLoading] = useState(false);
-  const [analysis, setAnalysis] = useState<AnalyzeResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [snippetCreditsExhausted, setSnippetCreditsExhausted] = useState(false);
-  const resultsRef = useRef<HTMLDivElement>(null);
-
-  const languageLabel = SUPPORTED_LANGUAGES.find((l) => l.value === language)?.label ?? language;
-  const creditsExhausted = run.creditsExhausted || snippetCreditsExhausted;
+function useFocusHandover(
+  rootRef: React.RefObject<HTMLDivElement | null>,
+  {
+    openId,
+    refused,
+    hasReview,
+  }: { openId: number | null; refused: { id: number; origin: ReviewOrigin } | null; hasReview: boolean },
+) {
+  const before = useRef<{ openId: number | null; refusedId: number | null; hasReview: boolean }>({
+    openId: null,
+    refusedId: null,
+    hasReview: false,
+  });
+  const refusedId = refused?.id ?? null;
+  const refusedOrigin = refused?.origin ?? null;
 
   useEffect(() => {
-    if (analysis) {
-      resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  }, [analysis]);
+    const root = rootRef.current;
+    const previous = before.current;
+    before.current = { openId, refusedId, hasReview };
+    if (root === null) return;
 
-  useEffect(() => {
-    if (runStarts > 0) {
-      timelineRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  }, [runStarts]);
-
-  // A live run (finished, failed, refused or cancelled) may have used a free run: re-read the credits once it settles.
-  const liveRunInFlight = run.mode === 'live' && run.status === 'running';
-  const liveRunWasInFlight = useRef(false);
-  useEffect(() => {
-    if (liveRunWasInFlight.current && !liveRunInFlight) void refreshCredits();
-    liveRunWasInFlight.current = liveRunInFlight;
-  }, [liveRunInFlight, refreshCredits]);
-
-  const beginRun = (label: string) => {
-    setRunLabel(label);
-    setRunStarts((count) => count + 1);
-  };
-
-  const handleStartRun = (url: string, target: ReviewTarget) => {
-    beginRun(formatTargetLabel(target));
-    run.start(url, { byok, mode: reviewMode });
-  };
-
-  const handleReplayExample = (example: DemoExampleSummary) => {
-    if (!example.recordingId) return;
-    beginRun(example.title);
-    run.replayById(example.recordingId);
-  };
-
-  const handleRunExampleLive = (example: DemoExampleSummary) => {
-    beginRun(example.title);
-    run.start({ demo: example.slug }, { byok, mode: reviewMode });
-  };
-
-  // With no events, RunTimeline renders nothing useful, so failures before the stream (400/413/429/500 JSON replies,
-  // network errors, a missing recording, a stream with no events) are shown here. Once events exist, RunTimeline shows
-  // its own "Run interrupted" alert, so the reason is added as plain text instead of a second alert.
-  const hasRunEvents = run.events.length > 0;
-  const runRunning = run.status === 'running';
-  const showTimeline = hasRunEvents || runRunning;
-  const isReplay = run.mode === 'replay';
-  const showRunBar = showTimeline && (isReplay || run.shareId !== null || (mode === 'examples' && runRunning));
-
-  const knownCredits = credits ?? run.credits;
-  const noFreeRuns = creditsExhausted || knownCredits?.remaining === 0 || credits?.globalRemaining === 0;
-  const liveActionHint = byok
-    ? 'Uses your API key'
-    : noFreeRuns
-      ? 'No free runs left today: add your API key'
-      : 'Uses 1 free run';
-
-  const handleAnalyze = async () => {
-    if (code.trim().length === 0) {
-      toast.error('Please enter some code to analyze');
+    if (openId !== null) {
+      if (openId === previous.openId) return;
+      root.scrollIntoView({ block: 'start' });
+      root.querySelector('h1')?.focus({ preventScroll: true });
       return;
     }
-
-    if (code.length > MAX_CODE_LENGTH) {
-      toast.error(`Code must be ${MAX_CODE_LENGTH.toLocaleString()} characters or less`);
-      return;
+    if (previous.openId !== null) root.scrollIntoView({ block: 'start' });
+    if (refusedOrigin !== null && refusedId !== previous.refusedId) {
+      launchControl(root, refusedOrigin)?.focus();
+    } else if (previous.openId !== null || (previous.hasReview && !hasReview && document.activeElement === document.body)) {
+      (document.getElementById(SNIPPET_EDITOR_ID) ?? launchControl(root, 'url'))?.focus();
     }
+  }, [rootRef, openId, refusedId, refusedOrigin, hasReview]);
+}
 
-    setError(null);
-    setAnalysis(null);
-    setSnippetCreditsExhausted(false);
-    setLoading(true);
-
-    try {
-      const response = await fetch(ANALYZE_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        // The key (if any) goes into this one request body and nowhere else.
-        body: JSON.stringify(analyzeRequestBody(code, language, byok)),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        if (response.status === 429) {
-          setError(data.error);
-          if (isCreditsExhaustedReply(data)) {
-            setSnippetCreditsExhausted(true);
-            toast.error('No free runs left today');
-          } else {
-            toast.error('Rate limit reached');
-          }
-          return;
-        }
-
-        setError(data.error || 'Failed to analyze code');
-        toast.error(data.error || 'Something went wrong');
-        return;
-      }
-
-      setAnalysis(data);
-      toast.success('Analysis complete!');
-
-      const remaining = data.rateLimit?.remaining;
-      if (typeof remaining === 'number' && remaining <= 2) {
-        toast.info(`${remaining} free ${remaining === 1 ? 'run' : 'runs'} left today`);
-      }
-    } catch (err) {
-      console.error('Analysis error:', err);
-      setError('Failed to connect to the server. Please try again.');
-      toast.error('Connection error');
-    } finally {
-      setLoading(false);
-      void refreshCredits();
-    }
-  };
-
-  // A native button with role="switch": Space and Enter toggle it, and the label names it.
-  const reviewModeSwitch = (
-    <div className="flex items-start gap-3 rounded-lg border border-border bg-muted/20 p-4">
-      <button
-        id={multiAgentId}
-        type="button"
-        role="switch"
-        aria-checked={multiAgent}
-        aria-describedby={multiAgentNoteId}
-        onClick={() => setReviewMode(multiAgent ? 'single-agent' : 'multi-agent')}
-        className={cn(
-          'mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent p-0.5 transition-colors',
-          'outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
-          multiAgent ? 'bg-primary' : 'bg-input dark:bg-input/80'
-        )}
-      >
-        <span
-          aria-hidden
-          className={cn(
-            'pointer-events-none block h-3.5 w-3.5 rounded-full bg-background shadow-sm transition-transform',
-            multiAgent ? 'translate-x-4 dark:bg-primary-foreground' : 'translate-x-0 dark:bg-foreground'
-          )}
-        />
-      </button>
-      <div className="space-y-0.5">
-        <label htmlFor={multiAgentId} className="text-sm font-medium">
-          {MULTI_AGENT_LABEL}
-        </label>
-        <p id={multiAgentNoteId} className="text-sm text-muted-foreground">
-          {MULTI_AGENT_NOTE}
-        </p>
-      </div>
-    </div>
-  );
-
-  const runPanel = (
-    <>
-      {run.error && !hasRunEvents && (
-        <Alert variant="destructive" className="animate-in fade-in slide-in-from-top-2">
-          <AlertCircle className="h-4 w-4" />
-          <AlertDescription>{run.error}</AlertDescription>
-        </Alert>
-      )}
-
-      <div ref={timelineRef} className="scroll-mt-24 space-y-3">
-        {showRunBar && (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-              {isReplay && <Badge variant="outline">Recorded run</Badge>}
-              {isReplay && run.simulated && (
-                <>
-                  <Badge variant="outline" className="border-amber-500/20 bg-amber-500/10 text-amber-500">
-                    Simulated
-                  </Badge>
-                  <span>{SIMULATED_NOTE}</span>
-                </>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {isReplay && (
-                <Button type="button" variant="outline" size="sm" onClick={run.skipToEnd} disabled={!runRunning}>
-                  <FastForward aria-hidden />
-                  Show full run
-                </Button>
-              )}
-              {mode === 'examples' && runRunning && (
-                <Button type="button" variant="outline" size="sm" onClick={run.cancel}>
-                  <Square aria-hidden />
-                  Stop run
-                </Button>
-              )}
-              {run.shareId && <ShareLinkButton shareId={run.shareId} />}
-            </div>
-          </div>
-        )}
-        {showTimeline && <RunTimeline events={run.events} status={run.status} label={runLabel} />}
-        {run.error && hasRunEvents && <p className="text-sm text-muted-foreground">Details: {run.error}</p>}
-      </div>
-    </>
-  );
-
-  return (
-    <div className="bg-background">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        {/* Hero Section */}
-        <div className="text-center mb-12">
-          <h1 className="text-4xl md:text-5xl font-bold mb-4">
-            CodeReview AI
-          </h1>
-          <p className="text-xl text-muted-foreground max-w-2xl mx-auto">
-            Watch an AI agent review a pull request with planted bugs, point it at your own GitHub pull request or
-            repository, or paste a snippet for instant feedback on bugs, security, performance, and best practices
-          </p>
-        </div>
-
-        {/* Main Content */}
-        <div className="max-w-5xl mx-auto space-y-8">
-          {/* Input mode switch */}
-          <div className="flex justify-center">
-            <div
-              role="group"
-              aria-label="Review input"
-              className="inline-flex flex-wrap justify-center rounded-lg border border-border bg-muted/40 p-1"
-            >
-              {INPUT_MODES.map(({ value, label, icon: Icon }) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={mode === value}
-                  onClick={() => setMode(value)}
-                  className={cn(
-                    'inline-flex items-center gap-2 rounded-md px-4 py-1.5 text-sm font-medium transition-colors',
-                    'outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
-                    mode === value
-                      ? 'bg-background text-foreground shadow-sm'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  <Icon aria-hidden className="h-4 w-4" />
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Free runs and the visitor's own key apply to every live review */}
-          <section
-            aria-label="Free runs and API key"
-            className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-4 sm:flex-row sm:items-start sm:justify-between"
-          >
-            <CreditsNotice
-              credits={knownCredits}
-              byokActive={byok !== null}
-              exhausted={creditsExhausted}
-              className="sm:pt-1.5"
-            />
-            <ByokPanel value={byok} onChange={setByok} className="sm:max-w-md" />
-          </section>
-
-          {/* Live runs only: snippet analyses have one review mode */}
-          {mode !== 'snippet' && reviewModeSwitch}
-
-          {mode === 'examples' && (
-            <>
-              <div className="space-y-4">
-                <div className="space-y-1">
-                  <h2 className="text-lg font-semibold">Example pull requests with planted bugs</h2>
-                  <p className="text-sm text-muted-foreground">
-                    Each example is a small pull request with hidden bugs and an answer key. Watch a recorded run (no
-                    key or free runs needed) or run the agent live. Recordings made without an AI provider come from
-                    the deterministic Mock provider and are labelled Simulated.
-                  </p>
-                </div>
-                <DemoExamples
-                  examples={demo.examples}
-                  loading={demo.loading}
-                  error={demo.error}
-                  disabled={liveRunInFlight}
-                  liveActionHint={liveActionHint}
-                  onReplay={handleReplayExample}
-                  onRunLive={handleRunExampleLive}
-                />
-              </div>
-              {runPanel}
-            </>
-          )}
-
-          {mode === 'github' && (
-            <>
-              <ReviewTargetForm
-                running={runRunning}
-                onSubmit={handleStartRun}
-                onCancel={run.cancel}
-                reviewMode={reviewMode}
-              />
-              {runPanel}
-            </>
-          )}
-
-          {mode === 'snippet' && (
-            <>
-              {/* Editor Section */}
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-lg font-semibold">Your Code</h2>
-                  <LanguageSelector value={language} onChange={setLanguage} />
-                </div>
-
-                <CodeEditor
-                  value={code}
-                  onChange={setCode}
-                  language={language}
-                  placeholder={`// Paste your ${languageLabel} code here...\n// The AI will analyze it for bugs, security issues, performance, and more!`}
-                />
-
-                <div className="flex justify-center">
-                  <AnalyzeButton
-                    onClick={handleAnalyze}
-                    disabled={code.trim().length === 0 || code.length > MAX_CODE_LENGTH}
-                    loading={loading}
-                  />
-                </div>
-              </div>
-
-              {/* Error Display */}
-              {error && (
-                <Alert variant="destructive" className="animate-in fade-in slide-in-from-top-2">
-                  <AlertCircle className="h-4 w-4" />
-                  <AlertDescription>{error}</AlertDescription>
-                </Alert>
-              )}
-
-              {/* Loading State */}
-              {loading && <LoadingState />}
-
-              {/* Results */}
-              {!loading && analysis && (
-                <div ref={resultsRef} className="scroll-mt-24">
-                  <AnalysisResults analysis={analysis} />
-                </div>
-              )}
-            </>
-          )}
-
-          <FooterNote />
-        </div>
-      </div>
-    </div>
-  );
+/** Says how many free runs are left when only a few are, once per review that used one. The launch screen always does. */
+function useFewRunsToast(freeRuns: { remaining: number } | null) {
+  const announced = useRef<{ remaining: number } | null>(null);
+  useEffect(() => {
+    if (freeRuns === null || freeRuns === announced.current) return;
+    announced.current = freeRuns;
+    const { remaining } = freeRuns;
+    if (remaining === 0) toast.info('No free runs left today');
+    else if (remaining <= FEW_FREE_RUNS) toast.info(`${pluralise(remaining, 'free run')} left today`);
+  }, [freeRuns]);
 }

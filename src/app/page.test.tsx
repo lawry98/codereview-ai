@@ -1,19 +1,24 @@
 // @vitest-environment jsdom
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import Home from '@/app/page';
+import { SNIPPET_SAMPLE } from '@/components/launch/snippet-sample';
+import { resetDemoSources } from '@/components/source/use-demo-source';
 import type { DemoExampleSummary } from '@/core/demo/schema';
 import { createRunEmitter, type RunEvent, type RunEventInput } from '@/core/events';
 import type { FindingWithId } from '@/core/review/schema';
 import { RUN_RECORDING_VERSION, RunRecordingSchema, type RunRecording } from '@/core/runs/recording';
+import type { DemoSourceBody } from '@/lib/demo-source';
 import {
   ANALYZE_ENDPOINT,
   CREDITS_ENDPOINT,
   CREDITS_LIMIT_HEADER,
   CREDITS_REMAINING_HEADER,
   DEMO_EXAMPLES_ENDPOINT,
+  demoSourceEndpoint,
   REVIEW_ENDPOINT,
   runEndpoint,
   SHARE_ID_HEADER,
@@ -129,6 +134,26 @@ const UNRECORDED_EXAMPLE: DemoExampleSummary = {
   recordingMode: null,
 };
 
+/** What the demo source route answers for `slug`. */
+function sourceBody(slug: string, title: string): DemoSourceBody {
+  return {
+    slug,
+    pr: { title, description: '' },
+    files: [
+      {
+        path: 'src/search.ts',
+        previousPath: null,
+        status: 'modified',
+        additions: 1,
+        deletions: 0,
+        patch: '@@ -1,2 +1,3 @@\n import { db } from "./db";\n+export const search = (q) => db.query(q);\n export default db;',
+        head: 'import { db } from "./db";\nexport const search = (q) => db.query(q);\nexport default db;\n',
+      },
+    ],
+  };
+}
+const PR_TITLE = 'Add product search endpoint';
+
 const RECORDING: RunRecording = RunRecordingSchema.parse({
   v: RUN_RECORDING_VERSION,
   id: 'demo-ts-sql-injection',
@@ -176,6 +201,10 @@ beforeEach(() => {
   fetchMock.mockImplementation(async (input, init) => {
     const url = requestUrl(input);
     if (url === DEMO_EXAMPLES_ENDPOINT) return jsonResponse({ examples }, 200);
+    if (url === demoSourceEndpoint(EXAMPLE.slug)) return jsonResponse(sourceBody(EXAMPLE.slug, PR_TITLE), 200);
+    if (url === demoSourceEndpoint(UNRECORDED_EXAMPLE.slug)) {
+      return jsonResponse(sourceBody(UNRECORDED_EXAMPLE.slug, 'Paginate the listing'), 200);
+    }
     if (url === CREDITS_ENDPOINT) return jsonResponse(creditsBody, 200);
     if (url === runEndpoint(RECORDING.id)) return jsonResponse(RECORDING, 200);
     if (url.startsWith('/api/runs/')) return jsonResponse({ error: 'Run not found' }, 404);
@@ -188,6 +217,9 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  resetDemoSources();
+  window.history.replaceState(null, '', '/');
 });
 
 function callsTo(endpoint: string) {
@@ -202,320 +234,400 @@ function urlInput(): HTMLInputElement {
   return screen.getByLabelText('GitHub pull request or repository URL');
 }
 
-async function openGithubMode(user: ReturnType<typeof userEvent.setup>) {
-  if (screen.queryByLabelText('GitHub pull request or repository URL')) return;
-  await user.click(screen.getByRole('button', { name: 'GitHub PR or repo' }));
+type User = ReturnType<typeof userEvent.setup>;
+
+/** Opens the URL form first if a review or the paste editor is on screen. */
+async function openLaunch(user: User) {
+  const newReview = screen.queryByRole('button', { name: 'New review' });
+  if (newReview) await user.click(newReview);
+  await user.click(await screen.findByRole('button', { name: 'Pull request or repo' }));
 }
 
-async function submitUrl(user: ReturnType<typeof userEvent.setup>, url: string) {
-  await openGithubMode(user);
+async function submitUrl(user: User, url: string) {
+  await openLaunch(user);
+  await user.clear(urlInput());
   await user.type(urlInput(), url);
   await user.click(screen.getByRole('button', { name: 'Review' }));
 }
 
 function creditsNotice(): HTMLElement {
-  const panel = screen.getByRole('region', { name: 'Free runs and API key' });
-  const notice = within(panel)
+  const options = screen.getByRole('region', { name: 'Run options' });
+  const notice = within(options)
     .getAllByRole('status')
     .find((element) => element.getAttribute('aria-live') === 'polite' && element.hasAttribute('data-tone'));
   if (!notice) throw new Error('credits notice not found');
   return notice;
 }
 
-async function exampleCard(): Promise<HTMLElement> {
-  const gallery = await screen.findByRole('list', { name: 'Demo examples' });
-  const heading = within(gallery).getByRole('heading', { name: EXAMPLE.title });
-  const card = heading.closest('li');
-  if (!card) throw new Error('example card not found');
-  return card;
+/** The row of an example in the list. */
+async function exampleRow(name: string): Promise<HTMLElement> {
+  const list = await screen.findByRole('list', { name: 'Demo examples' });
+  return within(list).getByRole('button', { name: new RegExp(`^${name}`) });
 }
 
-async function applyKey(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: /Use your own API key/ }));
+/** The pane of the example in view, once its diff is there. */
+async function examplePane(title = PR_TITLE): Promise<HTMLElement> {
+  return screen.findByRole('region', { name: title });
+}
+
+async function runLive(user: User) {
+  await user.click(within(await examplePane()).getByRole('button', { name: 'Run live' }));
+}
+
+async function watchRecording(user: User) {
+  await user.click(within(await examplePane()).getByRole('button', { name: 'Watch the recorded review' }));
+}
+
+async function applyKey(user: User) {
+  await user.click(screen.getByRole('button', { name: 'Use your own API key' }));
   await user.type(screen.getByLabelText('API key'), BYOK_KEY);
   await user.click(screen.getByRole('button', { name: 'Use key' }));
 }
 
-describe('Home page', () => {
-  it('opens on the example gallery and switches to GitHub URL and snippet modes', async () => {
+/** The review on screen; its heading is the only h1. */
+async function openReview(): Promise<HTMLElement> {
+  await screen.findByRole('button', { name: 'New review' });
+  return screen.getByRole('heading', { level: 1 });
+}
+
+function findingsList(): HTMLElement {
+  return screen.getByRole('list', { name: 'Findings' });
+}
+
+async function typeCode(user: User, code: string) {
+  await user.click(screen.getByRole('button', { name: 'Paste code' }));
+  await user.type(screen.getByLabelText('Your code'), code);
+}
+
+function multiAgentSwitch(): HTMLElement {
+  return screen.getByRole('switch', { name: 'Multi-agent review' });
+}
+
+function liveRunResponse(headers: Record<string, string> = {}): Response {
+  return new Response(sseBody(stamp([...STEPS, DONE]).map(encodeSseEvent)), {
+    status: 200,
+    headers: { 'Content-Type': SSE_CONTENT_TYPE, ...headers },
+  });
+}
+
+/** Answers the next review with these events and then stays open until the page lets go of it. */
+function holdReview(inputs: RunEventInput[]): { signal: () => AbortSignal | undefined; send: (more: RunEventInput[]) => void } {
+  let signal: AbortSignal | undefined;
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const sent: RunEventInput[] = [];
+  const send = (more: RunEventInput[]) => {
+    const before = sent.length;
+    sent.push(...more);
+    for (const event of stamp(sent).slice(before)) controller?.enqueue(new TextEncoder().encode(encodeSseEvent(event)));
+  };
+  apiMock.mockImplementationOnce(async (_input, init) => {
+    signal = init?.signal ?? undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(stream) {
+        controller = stream;
+        send(inputs);
+      },
+    });
+    return new Response(body, { status: 200, headers: { 'Content-Type': SSE_CONTENT_TYPE } });
+  });
+  return { signal: () => signal, send };
+}
+
+const ANALYSIS = {
+  summary: 'Simulated review of the snippet.',
+  overallScore: 7,
+  improvedCode: null,
+  findings: [],
+  simulated: true,
+  provider: 'mock',
+  model: 'mock-reviewer',
+  rateLimit: { limit: 10, remaining: 9 },
+};
+
+describe('Launch screen', () => {
+  it('opens on the URL form with the examples listed, and keeps both when switching to paste code and back', async () => {
     const user = userEvent.setup();
     render(<Home />);
 
-    expect(screen.getByRole('button', { name: 'Try an example' })).toHaveAttribute('aria-pressed', 'true');
-    const card = await exampleCard();
-    expect(within(card).getByText('Simulated recording')).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: /Watch recorded run/ })).toBeEnabled();
-    expect(within(card).getByRole('button', { name: /Run live/ })).toHaveAccessibleDescription('Uses 1 free run');
-    expect(screen.getByRole('heading', { name: UNRECORDED_EXAMPLE.title })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Start a review' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pull request or repo' })).toHaveAttribute('aria-pressed', 'true');
+    expect(urlInput()).toHaveAttribute('placeholder', 'github.com/owner/repo/pull/123');
+    expect(await exampleRow(EXAMPLE.title)).toHaveAttribute('aria-pressed', 'true');
+    expect(await exampleRow(UNRECORDED_EXAMPLE.title)).toHaveAttribute('aria-pressed', 'false');
     expect(await within(creditsNotice()).findByText('3 of 3 free live runs left today')).toBeInTheDocument();
     expect(callsTo(DEMO_EXAMPLES_ENDPOINT)).toHaveLength(1);
-    expect(screen.queryByLabelText('GitHub pull request or repository URL')).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'GitHub PR or repo' }));
-
-    expect(screen.getByRole('button', { name: 'GitHub PR or repo' })).toHaveAttribute('aria-pressed', 'true');
-    expect(urlInput()).toHaveAttribute('placeholder', 'https://github.com/owner/repo/pull/123');
-    expect(screen.queryByRole('list', { name: 'Demo examples' })).not.toBeInTheDocument();
-    expect(screen.queryByText('Your Code')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Your code')).not.toBeInTheDocument();
+    await user.type(urlInput(), PR_URL);
 
     await user.click(screen.getByRole('button', { name: 'Paste code' }));
 
     expect(screen.getByRole('button', { name: 'Paste code' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByLabelText('GitHub pull request or repository URL')).not.toBeInTheDocument();
-    expect(screen.getByText('Your Code')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Analyze Code/ })).toBeDisabled();
-    expect(await screen.findByPlaceholderText(/Paste your JavaScript code here/)).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Demo examples' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Your code')).toHaveAttribute('placeholder', expect.stringContaining('Paste JavaScript code here'));
+    expect(screen.getByRole('combobox', { name: 'Language' })).toHaveTextContent('JavaScript');
 
-    // Switching back reuses the loaded examples.
-    await user.click(screen.getByRole('button', { name: 'Try an example' }));
-    expect(await exampleCard()).toBeInTheDocument();
+    // Switching back reuses the loaded examples and the typed address.
+    await user.click(screen.getByRole('button', { name: 'Pull request or repo' }));
+    expect(await exampleRow(EXAMPLE.title)).toBeInTheDocument();
+    expect(urlInput()).toHaveValue(PR_URL);
     expect(callsTo(DEMO_EXAMPLES_ENDPOINT)).toHaveLength(1);
   });
 
-  it('replays a recorded example with a "Recorded run" caption and a share link to /r/demo-<slug>', async () => {
+  it('shows the example that is picked, and starts nothing', async () => {
     const user = userEvent.setup();
     render(<Home />);
 
-    await user.click(within(await exampleCard()).getByRole('button', { name: /Watch recorded run/ }));
+    const pane = await examplePane();
+    expect(within(pane).getByText(EXAMPLE.summary)).toBeInTheDocument();
+    expect(within(pane).getByRole('button', { name: 'Watch the recorded review' })).toHaveAccessibleDescription(
+      'Simulated multi-agent recording, free.',
+    );
+    expect(within(pane).getByRole('button', { name: 'Run live' })).toHaveAccessibleDescription(
+      'A live run uses 1 of your 3 free runs.',
+    );
 
-    // The share link appears as soon as playback starts; "Show full run" then flushes the paced replay.
-    const link = await screen.findByLabelText('Share link');
-    expect(link).toHaveValue(`${window.location.origin}/r/demo-ts-sql-injection`);
-    await user.click(screen.getByRole('button', { name: 'Show full run' }));
+    await user.click(await exampleRow(UNRECORDED_EXAMPLE.title));
 
-    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
-    expect(callsTo(runEndpoint(RECORDING.id))).toHaveLength(1);
+    const other = await examplePane('Paginate the listing');
+    const watch = within(other).getByRole('button', { name: 'Watch the recorded review' });
+    expect(watch).toBeDisabled();
+    expect(watch).toHaveAccessibleDescription('No recorded review yet. Run it live instead.');
+    expect(within(other).getByRole('button', { name: 'Run live' })).toBeEnabled();
+    expect(screen.queryByRole('region', { name: PR_TITLE })).not.toBeInTheDocument();
     expect(apiMock).not.toHaveBeenCalled();
-
-    const timeline = screen.getByRole('region', { name: 'Review run' });
-    expect(within(timeline).getByText(EXAMPLE.title)).toBeInTheDocument();
-    expect(within(timeline).getByText('Fetching lawry98/codereview-ai#1')).toBeInTheDocument();
-    expect(within(timeline).getByText('Finished')).toBeInTheDocument();
-    expect(screen.getByText('Recorded run')).toBeInTheDocument();
-    expect(screen.getAllByText('Simulated').length).toBeGreaterThan(0);
-    expect(screen.getByText('Produced by the deterministic Mock provider, not a real AI model.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Show full run' })).toBeDisabled();
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
-    // Replays never use a free run, so the credits are not re-read.
-    expect(callsTo(CREDITS_ENDPOINT)).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 1, name: 'Start a review' })).toBeInTheDocument();
   });
 
-  it('explains why an example has no recorded run', async () => {
+  it('stays until the first event, with "Starting" and Stop where the review was started', async () => {
+    const user = userEvent.setup();
+    const held = holdReview([]);
+    render(<Home />);
+    await examplePane();
+
+    await submitUrl(user, PR_URL);
+
+    const starting = screen.getByRole('button', { name: 'Starting' });
+    expect(starting).toHaveAttribute('aria-busy', 'true');
+    expect(starting).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+    expect(within(await examplePane()).getByRole('button', { name: 'Run live' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'New review' })).not.toBeInTheDocument();
+    // The button keeps its focus but takes no second press.
+    await user.click(starting);
+    expect(apiMock).toHaveBeenCalledTimes(1);
+
+    held.send(STEPS.slice(0, 1));
+
+    expect(await openReview()).toHaveFocus();
+    expect(screen.queryByRole('heading', { name: 'Start a review' })).not.toBeInTheDocument();
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+  });
+
+  it('stops a review that is still starting and gives the field its focus back', async () => {
+    const user = userEvent.setup();
+    const held = holdReview([]);
     render(<Home />);
 
-    const gallery = await screen.findByRole('list', { name: 'Demo examples' });
-    const card = within(gallery).getByRole('heading', { name: UNRECORDED_EXAMPLE.title }).closest('li');
-    expect(card).not.toBeNull();
-    expect(within(card as HTMLElement).getByRole('button', { name: /Watch recorded run/ })).toBeDisabled();
-    expect(within(card as HTMLElement).getByText('No recorded run yet: try it live instead.')).toBeInTheDocument();
+    await submitUrl(user, PR_URL);
+    await user.click(screen.getByRole('button', { name: 'Stop' }));
+
+    expect(held.signal()?.aborted).toBe(true);
+    expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled();
+    expect(urlInput()).toHaveFocus();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Back to/ })).not.toBeInTheDocument();
   });
 
-  it('shows a missing recording as an error', async () => {
+  it('shows inline validation for an invalid URL and never calls fetch', async () => {
+    const user = userEvent.setup();
+    render(<Home />);
+
+    await submitUrl(user, 'https://gitlab.com/owner/repo');
+
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('Enter a GitHub pull request or repository URL');
+    expect(alert).toHaveTextContent('Only github.com URLs are supported.');
+    expect(urlInput()).toHaveAttribute('aria-invalid', 'true');
+    expect(urlInput()).toHaveAccessibleDescription(expect.stringContaining('Only github.com URLs are supported.'));
+    expect(urlInput()).toHaveFocus();
+    expect(apiMock).not.toHaveBeenCalled();
+
+    // The message clears as soon as the input becomes valid.
+    await user.clear(urlInput());
+    await user.type(urlInput(), 'lawry98/codereview-ai');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(urlInput()).toHaveAttribute('aria-invalid', 'false');
+  });
+
+  it('starts a review from an example address and fills the field with it', async () => {
+    const user = userEvent.setup();
+    apiMock.mockResolvedValueOnce(liveRunResponse());
+    render(<Home />);
+
+    // An invalid address before it does not swallow the click.
+    await user.type(urlInput(), 'nope');
+    await user.click(screen.getByRole('button', { name: /a repository/ }));
+
+    expect(JSON.parse(String(apiMock.mock.calls[0][1]?.body))).toEqual({
+      url: 'https://github.com/lawry98/codereview-ai',
+    });
+    expect(await openReview()).toHaveTextContent('lawry98/codereview-ai');
+    await user.click(screen.getByRole('button', { name: 'New review' }));
+    expect(urlInput()).toHaveValue('https://github.com/lawry98/codereview-ai');
+  });
+});
+
+describe('Launch screen on a phone', () => {
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('max-width: 767px'),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+  });
+
+  it('opens the example in its row, closes it again, and starts its recording from there', async () => {
+    const user = userEvent.setup();
+    render(<Home />);
+
+    const row = await exampleRow(EXAMPLE.title);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(EXAMPLE.summary)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: PR_TITLE })).not.toBeInTheDocument();
+    await user.click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: 'Watch the recorded review' })).not.toBeInTheDocument();
+
+    await user.click(row);
+    await user.click(screen.getByRole('button', { name: 'Watch the recorded review' }));
+    expect(await openReview()).toHaveTextContent(PR_TITLE);
+  });
+
+  it('puts the editor between the language and Review', async () => {
+    const user = userEvent.setup();
+    render(<Home />);
+    await user.click(screen.getByRole('button', { name: 'Paste code' }));
+
+    const form = screen.getByRole('form', { name: 'Review pasted code' });
+    const editor = within(form).getByLabelText('Your code');
+    const before = within(form).getByRole('combobox', { name: 'Language' });
+    const after = within(form).getByRole('button', { name: 'Review' });
+    expect(before.compareDocumentPosition(editor)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(editor.compareDocumentPosition(after)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getAllByLabelText('Your code')).toHaveLength(1);
+  });
+});
+
+describe('A refused start', () => {
+  it('shows a JSON error reply at the URL field, with focus on it, until the address changes', async () => {
+    const user = userEvent.setup();
+    const message = 'Daily limit reached (10 reviews per day). Please try again tomorrow.';
+    apiMock.mockResolvedValueOnce(jsonResponse({ error: message, limit: 10, remaining: 0 }, 429));
+    render(<Home />);
+
+    await submitUrl(user, PR_URL);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(message);
+    expect(screen.getByRole('form', { name: 'Review a GitHub URL' })).toContainElement(alert);
+    expect(urlInput()).toHaveFocus();
+    expect(urlInput()).toHaveValue(PR_URL);
+    expect(urlInput()).toHaveAccessibleDescription(expect.stringContaining(message));
+    expect(screen.queryByRole('button', { name: 'New review' })).not.toBeInTheDocument();
+
+    await user.type(urlInput(), '2');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows a network failure and a malformed stream there too', async () => {
+    const user = userEvent.setup();
+    apiMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    render(<Home />);
+    await submitUrl(user, PR_URL);
+    expect(await screen.findByRole('alert')).toHaveTextContent(REVIEW_RUN_MESSAGES.network);
+
+    apiMock.mockResolvedValueOnce(sseResponse(['event: done\ndata: {"type":"done"}\n\n']));
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(REVIEW_RUN_MESSAGES.malformed));
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+  });
+
+  it('shows a missing recording at the example, with focus on the button that asked', async () => {
     const user = userEvent.setup();
     examples = [{ ...EXAMPLE, recordingId: 'demo-gone' }];
     render(<Home />);
 
-    await user.click(within(await exampleCard()).getByRole('button', { name: /Watch recorded run/ }));
+    await watchRecording(user);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(REVIEW_RUN_MESSAGES.runNotFound);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(REVIEW_RUN_MESSAGES.runNotFound);
+    expect(await examplePane()).toContainElement(alert);
+    expect(screen.getByRole('button', { name: 'Watch the recorded review' })).toHaveFocus();
   });
 
-  it('runs an example live: POSTs { demo } without a key, links the saved run and re-reads the credits', async () => {
-    const user = userEvent.setup();
-    apiMock.mockResolvedValueOnce(
-      new Response(sseBody(stamp([...STEPS, DONE]).map(encodeSseEvent)), {
-        status: 200,
-        headers: {
-          'Content-Type': SSE_CONTENT_TYPE,
-          [SHARE_ID_HEADER]: SHARE_ID,
-          [CREDITS_REMAINING_HEADER]: '2',
-          [CREDITS_LIMIT_HEADER]: '3',
-        },
-      }),
-    );
-    render(<Home />);
-    expect(await within(creditsNotice()).findByText('3 of 3 free live runs left today')).toBeInTheDocument();
-    creditsBody = creditsStatus(2);
-
-    await user.click(within(await exampleCard()).getByRole('button', { name: /Run live/ }));
-
-    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
-    expect(apiMock).toHaveBeenCalledTimes(1);
-    const [endpoint, init] = apiMock.mock.calls[0];
-    expect(endpoint).toBe(REVIEW_ENDPOINT);
-    expect(init?.method).toBe('POST');
-    expect(sentBody(apiMock.mock.calls[0])).toEqual({ demo: 'ts-sql-injection' });
-
-    const timeline = screen.getByRole('region', { name: 'Review run' });
-    expect(within(timeline).getByText(EXAMPLE.title)).toBeInTheDocument();
-    expect(screen.queryByText('Recorded run')).not.toBeInTheDocument();
-    expect(await screen.findByLabelText('Share link')).toHaveValue(`${window.location.origin}/r/${SHARE_ID}`);
-    await waitFor(() => expect(callsTo(CREDITS_ENDPOINT)).toHaveLength(2));
-    expect(await within(creditsNotice()).findByText('2 of 3 free live runs left today')).toBeInTheDocument();
-  });
-
-  it('stops a live example run from the run panel', async () => {
-    const user = userEvent.setup();
-    let signal: AbortSignal | undefined;
-    apiMock.mockImplementationOnce(async (_input, init) => {
-      signal = init?.signal ?? undefined;
-      const [first] = stamp(STEPS);
-      const body = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode(encodeSseEvent(first)));
-        },
-      });
-      return new Response(body, { status: 200, headers: { 'Content-Type': SSE_CONTENT_TYPE } });
-    });
-    render(<Home />);
-
-    const card = await exampleCard();
-    await user.click(within(card).getByRole('button', { name: /Run live/ }));
-    expect(await screen.findByText('Fetching lawry98/codereview-ai#1')).toBeInTheDocument();
-    // One live run at a time: the gallery's run buttons wait for it.
-    expect(within(card).getByRole('button', { name: /Run live/ })).toBeDisabled();
-
-    await user.click(screen.getByRole('button', { name: 'Stop run' }));
-
-    expect(signal?.aborted).toBe(true);
-    expect(screen.queryByRole('button', { name: 'Stop run' })).not.toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: /Run live/ })).toBeEnabled();
-    expect(screen.getByText(/ended before it finished/)).toBeInTheDocument();
-    await waitFor(() => expect(callsTo(CREDITS_ENDPOINT)).toHaveLength(2));
-  });
-
-  it('sends the visitor key with live runs only once applied, and never renders or stores it', async () => {
-    const user = userEvent.setup();
-    const setItem = vi.spyOn(Storage.prototype, 'setItem');
-    apiMock.mockResolvedValueOnce(sseResponse(stamp([...STEPS, DONE]).map(encodeSseEvent)));
-    apiMock.mockResolvedValueOnce(sseResponse(stamp([...STEPS, DONE]).map(encodeSseEvent)));
-    render(<Home />);
-
-    await applyKey(user);
-
-    expect(within(creditsNotice()).getByText('Using your own key: free runs are not used')).toBeInTheDocument();
-    const card = await exampleCard();
-    expect(within(card).getByRole('button', { name: /Run live/ })).toHaveAccessibleDescription('Uses your API key');
-    expect(document.body.innerHTML).not.toContain(BYOK_KEY);
-
-    await user.click(within(card).getByRole('button', { name: /Run live/ }));
-    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
-    expect(sentBody(apiMock.mock.calls[0])).toEqual({
-      demo: 'ts-sql-injection',
-      byok: { provider: 'anthropic', apiKey: BYOK_KEY },
-    });
-
-    // GitHub runs carry the key too; after "Forget key" nothing is sent.
-    await submitUrl(user, PR_URL);
-    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(2));
-    expect(sentBody(apiMock.mock.calls[1])).toEqual({ url: PR_URL, byok: { provider: 'anthropic', apiKey: BYOK_KEY } });
-
-    await user.click(screen.getByRole('button', { name: 'Forget key' }));
-    expect(screen.getByRole('button', { name: /Use your own API key/ })).toBeInTheDocument();
-    expect(document.body.innerHTML).not.toContain(BYOK_KEY);
-    expect(setItem).not.toHaveBeenCalled();
-    expect(document.cookie).not.toContain(BYOK_KEY);
-    setItem.mockRestore();
-  });
-
-  it('shows the credits reply of a live example run and points to BYOK and recorded runs', async () => {
+  it('shows used-up free runs at the example, and points to a key and to recorded reviews', async () => {
     const user = userEvent.setup();
     apiMock.mockResolvedValueOnce(jsonResponse(CREDITS_REPLY, 429));
     render(<Home />);
 
-    await user.click(within(await exampleCard()).getByRole('button', { name: /Run live/ }));
+    await runLive(user);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(CREDITS_REPLY.error);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(CREDITS_REPLY.error);
+    const pane = await examplePane();
+    expect(pane).toContainElement(alert);
     const notice = creditsNotice();
     expect(within(notice).getByText('No free live runs left today.')).toBeInTheDocument();
     expect(notice).toHaveTextContent(/your own API key/);
-    expect(notice).toHaveTextContent(/recorded run/);
-    expect(within(await exampleCard()).getByRole('button', { name: /Run live/ })).toHaveAccessibleDescription(
-      'No free runs left today: add your API key',
+    expect(notice).toHaveTextContent(/recorded review/);
+    expect(within(pane).getByRole('button', { name: 'Run live' })).toHaveAccessibleDescription(
+      'No free live runs left today. Use your own API key to run it live.',
     );
-    expect(screen.queryByRole('region', { name: 'Review run' })).not.toBeInTheDocument();
+    expect(within(pane).getByRole('button', { name: 'Run live' })).toHaveFocus();
     await waitFor(() => expect(callsTo(CREDITS_ENDPOINT)).toHaveLength(2));
-  });
 
-  it('keeps the snippet flow: analyses pasted code through /api/analyze', async () => {
-    const user = userEvent.setup();
-    apiMock.mockResolvedValueOnce(
-      jsonResponse(
-        {
-          summary: 'Simulated review of the snippet.',
-          overallScore: 7,
-          improvedCode: null,
-          findings: [],
-          simulated: true,
-          provider: 'mock',
-          model: 'mock-reviewer',
-          rateLimit: { limit: 10, remaining: 9 },
-        },
-        200,
-      ),
-    );
-    render(<Home />);
-
-    await user.click(screen.getByRole('button', { name: 'Paste code' }));
-    await user.type(await screen.findByPlaceholderText(/Paste your JavaScript code here/), 'eval(input)');
-    await user.click(screen.getByRole('button', { name: /Analyze Code/ }));
-
-    expect(await screen.findByText('Simulated review of the snippet.')).toBeInTheDocument();
-    const [endpoint, init] = apiMock.mock.calls[0];
-    expect(endpoint).toBe(ANALYZE_ENDPOINT);
-    expect(JSON.parse(String(init?.body))).toEqual({ code: 'eval(input)', language: 'javascript' });
-    await waitFor(() => expect(callsTo(CREDITS_ENDPOINT)).toHaveLength(2));
-  });
-
-  it('sends the visitor key with a snippet analysis once applied', async () => {
-    const user = userEvent.setup();
-    apiMock.mockResolvedValueOnce(
-      jsonResponse(
-        {
-          summary: 'Review of the snippet.',
-          overallScore: 8,
-          improvedCode: null,
-          findings: [],
-          simulated: false,
-          provider: 'anthropic',
-          model: 'claude-test',
-        },
-        200,
-      ),
-    );
-    render(<Home />);
-
-    await user.click(screen.getByRole('button', { name: 'Paste code' }));
+    // A key answers the message.
     await applyKey(user);
-    await user.type(await screen.findByPlaceholderText(/Paste your JavaScript code here/), 'eval(input)');
-    await user.click(screen.getByRole('button', { name: /Analyze Code/ }));
-
-    expect(await screen.findByText('Review of the snippet.')).toBeInTheDocument();
-    expect(sentBody(apiMock.mock.calls[0])).toEqual({
-      code: 'eval(input)',
-      language: 'javascript',
-      byok: { provider: 'anthropic', apiKey: BYOK_KEY },
-    });
-    expect(document.body.innerHTML).not.toContain(BYOK_KEY);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('shows the credits reply of a snippet analysis', async () => {
+  it('leaves out the internal names in the server\u2019s message about used-up runs', async () => {
     const user = userEvent.setup();
-    apiMock.mockResolvedValueOnce(jsonResponse(CREDITS_REPLY, 429));
+    const error =
+      'Free demo runs are used up: you have reached your daily limit of 3 free live runs (visitor limit). ' +
+      'They reset at midnight UTC (2026-01-02T00:00:00.000Z). Add your own API key to continue.';
+    apiMock.mockResolvedValueOnce(jsonResponse({ ...CREDITS_REPLY, error }, 429));
     render(<Home />);
 
-    await user.click(screen.getByRole('button', { name: 'Paste code' }));
-    await user.type(await screen.findByPlaceholderText(/Paste your JavaScript code here/), 'eval(input)');
-    await user.click(screen.getByRole('button', { name: /Analyze Code/ }));
+    await submitUrl(user, PR_URL);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(CREDITS_REPLY.error);
-    expect(within(creditsNotice()).getByText('No free live runs left today.')).toBeInTheDocument();
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Free demo runs are used up: you have reached your daily limit of 3 free live runs. They reset at midnight UTC. ' +
+        'Add your own API key to continue.',
+    );
   });
 
-  it('streams a URL review into the live timeline and ends with the Simulated summary', async () => {
+  it('keeps the review before it', async () => {
     const user = userEvent.setup();
-    const events = stamp([...STEPS, DONE]);
-    const frames = events.map(encodeSseEvent);
+    apiMock.mockResolvedValueOnce(liveRunResponse());
+    render(<Home />);
+    await submitUrl(user, PR_URL);
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+
+    apiMock.mockResolvedValueOnce(jsonResponse({ error: 'Busy.' }, 500));
+    await submitUrl(user, 'lawry98/other');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Busy.');
+
+    await user.click(screen.getByRole('button', { name: 'Back to lawry98/codereview-ai#1' }));
+    expect(screen.getByText(SUMMARY)).toBeInTheDocument();
+  });
+});
+
+describe('Agent reviews', () => {
+  it('streams a URL review into the workspace and ends with its summary, labelled Simulated once', async () => {
+    const user = userEvent.setup();
+    const frames = stamp([...STEPS, DONE]).map(encodeSseEvent);
     frames.splice(2, 0, SSE_HEARTBEAT_FRAME);
     apiMock.mockResolvedValueOnce(sseResponse(frames));
     render(<Home />);
@@ -529,93 +641,177 @@ describe('Home page', () => {
     expect(init?.method).toBe('POST');
     expect(JSON.parse(String(init?.body))).toEqual({ url: PR_URL });
 
-    const steps = screen.getByRole('list', { name: 'Run steps' });
-    expect(within(steps).getByText('Fetching lawry98/codereview-ai#1')).toBeInTheDocument();
-    expect(within(steps).getByText('3 changed files (+8 -8)')).toBeInTheDocument();
-    expect(within(steps).getAllByText(FINDING.issue).length).toBeGreaterThan(0);
-    expect(screen.getByText('Simulated')).toBeInTheDocument();
-    expect(screen.getByText('Finished')).toBeInTheDocument();
-    expect(screen.getByText('lawry98/codereview-ai#1')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('lawry98/codereview-ai#1');
+    expect(within(findingsList()).getByText(FINDING.issue)).toBeInTheDocument();
+    expect(screen.getAllByText('Simulated.')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Run again' })).not.toBeInTheDocument();
     expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
   });
 
-  it('shows the message of a JSON error reply such as a generic 429', async () => {
-    const user = userEvent.setup();
-    const message = 'Daily limit reached (10 reviews per day). Please try again tomorrow.';
-    apiMock.mockResolvedValueOnce(jsonResponse({ error: message, limit: 10, remaining: 0 }, 429));
-    render(<Home />);
-
-    await submitUrl(user, PR_URL);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(message);
-    expect(screen.queryByRole('region', { name: 'Review run' })).not.toBeInTheDocument();
-  });
-
-  it('shows inline validation for an invalid URL and never calls fetch', async () => {
+  it('plays a recorded example without a request for a review, and links to its share page', async () => {
     const user = userEvent.setup();
     render(<Home />);
 
-    await submitUrl(user, 'https://gitlab.com/owner/repo');
+    await watchRecording(user);
+    await user.click(await screen.findByRole('button', { name: 'Skip to results' }));
 
-    const alert = screen.getByRole('alert');
-    expect(alert).toHaveTextContent('Enter a GitHub pull request or repository URL');
-    expect(urlInput()).toHaveAttribute('aria-invalid', 'true');
-    expect(apiMock).not.toHaveBeenCalled();
-
-    // The message clears as soon as the input becomes valid.
-    await user.clear(urlInput());
-    await user.type(urlInput(), 'lawry98/codereview-ai');
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(urlInput()).toHaveAttribute('aria-invalid', 'false');
-  });
-
-  it('starts a review from an example chip', async () => {
-    const user = userEvent.setup();
-    apiMock.mockResolvedValueOnce(sseResponse(stamp([...STEPS, DONE]).map(encodeSseEvent)));
-    render(<Home />);
-
-    await openGithubMode(user);
-    await user.click(screen.getByRole('button', { name: /Example repo/ }));
-
-    expect(urlInput()).toHaveValue('https://github.com/lawry98/codereview-ai');
-    expect(JSON.parse(String(apiMock.mock.calls[0][1]?.body))).toEqual({
-      url: 'https://github.com/lawry98/codereview-ai',
-    });
     expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(PR_TITLE);
+    expect(screen.getAllByText('Simulated.')).toHaveLength(1);
+    expect(callsTo(runEndpoint(RECORDING.id))).toHaveLength(1);
+    expect(apiMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Skip to results' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+    expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/r/demo-ts-sql-injection`);
+    // Replays never use a free run, so the credits are not read again.
+    expect(callsTo(CREDITS_ENDPOINT)).toHaveLength(1);
+
+    // Replay plays it again in place.
+    await user.click(screen.getByRole('button', { name: 'Replay' }));
+    expect(await screen.findByRole('button', { name: 'Skip to results' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Start a review' })).not.toBeInTheDocument();
+    expect(callsTo(runEndpoint(RECORDING.id))).toHaveLength(2);
   });
 
-  it('cancels a running review by aborting the request', async () => {
+  it('runs an example live: POSTs { demo } without a key, links the saved run and reads the credits again', async () => {
     const user = userEvent.setup();
-    const encoder = new TextEncoder();
-    let signal: AbortSignal | undefined;
-    apiMock.mockImplementationOnce(async (_input, init) => {
-      signal = init?.signal ?? undefined;
-      const [first] = stamp(STEPS);
-      // Sends one event, then stays open until the reader cancels it.
-      const body = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(encoder.encode(encodeSseEvent(first)));
-        },
-      });
-      return new Response(body, { status: 200, headers: { 'Content-Type': SSE_CONTENT_TYPE } });
-    });
+    const info = vi.spyOn(toast, 'info').mockReturnValue('id');
+    apiMock.mockResolvedValueOnce(
+      liveRunResponse({ [SHARE_ID_HEADER]: SHARE_ID, [CREDITS_REMAINING_HEADER]: '2', [CREDITS_LIMIT_HEADER]: '3' }),
+    );
+    render(<Home />);
+    expect(await within(creditsNotice()).findByText('3 of 3 free live runs left today')).toBeInTheDocument();
+    creditsBody = creditsStatus(2);
+
+    await runLive(user);
+
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+    expect(apiMock).toHaveBeenCalledTimes(1);
+    expect(apiMock.mock.calls[0][0]).toBe(REVIEW_ENDPOINT);
+    expect(sentBody(apiMock.mock.calls[0])).toEqual({ demo: 'ts-sql-injection' });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(PR_TITLE);
+    await user.click(await screen.findByRole('button', { name: 'Copy link' }));
+    expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/r/${SHARE_ID}`);
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(info).toHaveBeenCalledWith('2 free runs left today');
+    await waitFor(() => expect(callsTo(CREDITS_ENDPOINT)).toHaveLength(2));
+
+    await user.click(screen.getByRole('button', { name: 'New review' }));
+    expect(await within(creditsNotice()).findByText('2 of 3 free live runs left today')).toBeInTheDocument();
+  });
+
+  it('stops a running review, keeps what it found, and runs it again with the same request', async () => {
+    const user = userEvent.setup();
+    const held = holdReview(STEPS);
     render(<Home />);
 
     await submitUrl(user, PR_URL);
-    expect(await screen.findByText('Fetching lawry98/codereview-ai#1')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Reviewing/ })).toBeDisabled();
+    await openReview();
+    expect(await within(findingsList()).findByText(FINDING.issue)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Stop' }));
 
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
-
-    expect(signal?.aborted).toBe(true);
-    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled();
+    expect(held.signal()?.aborted).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
     // The partial run stays visible, marked as unfinished, without an error.
-    expect(screen.getByText('Fetching lawry98/codereview-ai#1')).toBeInTheDocument();
-    expect(screen.getByText(/ended before it finished/)).toBeInTheDocument();
+    expect(within(findingsList()).getByText(FINDING.issue)).toBeInTheDocument();
+    expect(screen.getByText(/There is no final result/)).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await waitFor(() => expect(callsTo(CREDITS_ENDPOINT)).toHaveLength(2));
+
+    apiMock.mockResolvedValueOnce(liveRunResponse());
+    await user.click(screen.getByRole('button', { name: 'Run again' }));
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+    expect(sentBody(apiMock.mock.calls[1])).toEqual(sentBody(apiMock.mock.calls[0]));
+  });
+
+  it('returns to the launch screen when "Run again" is refused, with the message at the control', async () => {
+    const user = userEvent.setup();
+    apiMock.mockResolvedValueOnce(sseResponse(stamp(STEPS).map(encodeSseEvent)));
+    render(<Home />);
+    await submitUrl(user, PR_URL);
+    await openReview();
+    const again = await screen.findByRole('button', { name: 'Run again' });
+
+    apiMock.mockResolvedValueOnce(jsonResponse({ error: 'Service configuration error.' }, 500));
+    await user.click(again);
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Start a review' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Service configuration error.');
+    expect(urlInput()).toHaveValue(PR_URL);
+    expect(urlInput()).toHaveFocus();
+    // The interrupted run is still there.
+    expect(screen.getByRole('button', { name: 'Back to lawry98/codereview-ai#1' })).toBeInTheDocument();
+  });
+
+  it('lets no second review start while one is running, and says why', async () => {
+    const user = userEvent.setup();
+    const held = holdReview(STEPS.slice(0, 2));
+    render(<Home />);
+    await runLive(user);
+    await openReview();
+
+    await user.click(screen.getByRole('button', { name: 'New review' }));
+
+    const reason = 'A review is running. Stop it to start another.';
+    const back = screen.getByRole('button', { name: `Back to ${EXAMPLE.title}` });
+    expect(screen.getByText(/^Reviewing, 0:0\d$/)).toBeInTheDocument();
+    expect(within(back.parentElement as HTMLElement).getByRole('status')).toBeEmptyDOMElement();
+    const review = screen.getByRole('button', { name: 'Review' });
+    expect(review).toBeDisabled();
+    expect(review).toHaveAccessibleDescription(reason);
+    const pane = await examplePane();
+    for (const name of ['Run live', 'Watch the recorded review']) {
+      expect(within(pane).getByRole('button', { name })).toBeDisabled();
+      expect(within(pane).getByRole('button', { name })).toHaveAccessibleDescription(reason);
+    }
+    expect(held.signal()?.aborted).toBe(false);
+
+    // The way back shows the same run, still going.
+    await user.click(back);
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'New review' }));
+
+    await user.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(held.signal()?.aborted).toBe(true);
+    expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled();
+    expect(within(await examplePane()).getByRole('button', { name: 'Run live' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: `Back to ${EXAMPLE.title}` })).toHaveFocus();
+    expect(screen.getByText('Stopped')).toHaveAttribute('role', 'status');
+  });
+
+  it('says that a review has ended to a visitor who left it running', async () => {
+    const user = userEvent.setup();
+    const held = holdReview(STEPS);
+    render(<Home />);
+    await submitUrl(user, PR_URL);
+    await openReview();
+    await user.click(screen.getByRole('button', { name: 'New review' }));
+    expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled();
+
+    held.send([DONE]);
+
+    expect(await screen.findByText('1 finding')).toHaveAttribute('role', 'status');
+    expect(screen.queryByText(/^Reviewing/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled();
+    // It does not take the screen away from them.
+    expect(screen.getByRole('heading', { level: 1, name: 'Start a review' })).toBeInTheDocument();
+  });
+
+  it('never blocks the form with a replay', async () => {
+    const user = userEvent.setup();
+    render(<Home />);
+    await watchRecording(user);
+    await openReview();
+
+    await user.click(screen.getByRole('button', { name: 'New review' }));
+
+    expect(screen.getByText('Replaying a recording')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled();
+    expect(within(await examplePane()).getByRole('button', { name: 'Run live' })).toBeEnabled();
   });
 
   it('aborts the request when the page unmounts', async () => {
@@ -634,40 +830,21 @@ describe('Home page', () => {
     expect(signal?.aborted).toBe(true);
   });
 
-  it('shows one "Run interrupted" alert when the stream ends without a terminal event', async () => {
+  it('shows one alert when the stream ends without a terminal event', async () => {
     const user = userEvent.setup();
     apiMock.mockResolvedValueOnce(sseResponse(stamp(STEPS).map(encodeSseEvent)));
     render(<Home />);
 
     await submitUrl(user, PR_URL);
+    await openReview();
 
-    expect(await screen.findByText('Run interrupted')).toBeInTheDocument();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(REVIEW_RUN_MESSAGES.incomplete);
     expect(screen.getAllByRole('alert')).toHaveLength(1);
-    expect(screen.getByText(`Details: ${REVIEW_RUN_MESSAGES.incomplete}`)).toBeInTheDocument();
-    expect(screen.getByText('Failed')).toBeInTheDocument();
+    expect(within(findingsList()).getByText(FINDING.issue)).toBeInTheDocument();
   });
 
-  it('shows a malformed stream as an error', async () => {
-    const user = userEvent.setup();
-    apiMock.mockResolvedValueOnce(sseResponse(['event: done\ndata: {"type":"done"}\n\n']));
-    render(<Home />);
-
-    await submitUrl(user, PR_URL);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(REVIEW_RUN_MESSAGES.malformed);
-  });
-
-  it('shows a network failure as an error', async () => {
-    const user = userEvent.setup();
-    apiMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
-    render(<Home />);
-
-    await submitUrl(user, PR_URL);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(REVIEW_RUN_MESSAGES.network);
-  });
-
-  it('renders a terminal error event from the run without a second page alert', async () => {
+  it('shows an error of the run itself once', async () => {
     const user = userEvent.setup();
     const events = stamp([
       STEPS[0],
@@ -680,49 +857,288 @@ describe('Home page', () => {
 
     expect(await screen.findByText('Repository or pull request not found.')).toBeInTheDocument();
     expect(screen.getAllByRole('alert')).toHaveLength(1);
-    expect(screen.queryByText(/^Details:/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Run again' })).not.toBeInTheDocument();
   });
 
-  it('keeps a URL run when switching modes and back', async () => {
+  it('never tells a visitor to configure the server', async () => {
     const user = userEvent.setup();
-    apiMock.mockResolvedValueOnce(sseResponse(stamp([...STEPS, DONE]).map(encodeSseEvent)));
+    const events = stamp([
+      STEPS[0],
+      {
+        type: 'error',
+        code: 'source_rate_limit',
+        message: 'The GitHub API rate limit was reached. Try again later, or set GITHUB_TOKEN to raise the limit.',
+        retryable: true,
+      },
+    ]);
+    apiMock.mockResolvedValueOnce(sseResponse(events.map(encodeSseEvent)));
     render(<Home />);
 
     await submitUrl(user, PR_URL);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/GitHub is limiting requests from this server right now/);
+    expect(document.body).not.toHaveTextContent('GITHUB_TOKEN');
+    expect(screen.getByRole('button', { name: 'Run again' })).toBeInTheDocument();
+  });
+
+  it('keeps every input and the review itself behind "New review"', async () => {
+    const user = userEvent.setup();
+    apiMock.mockResolvedValueOnce(liveRunResponse());
+    render(<Home />);
+    await typeCode(user, 'eval(input)');
+    await openLaunch(user);
+    await user.click(await exampleRow(UNRECORDED_EXAMPLE.title));
+    await user.click(multiAgentSwitch());
+    await submitUrl(user, PR_URL);
     expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Paste code' }));
+    await user.click(screen.getByRole('button', { name: 'New review' }));
+
     expect(screen.queryByText(SUMMARY)).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'GitHub PR or repo' }));
+    expect(urlInput()).toHaveValue(PR_URL);
+    expect(urlInput()).toHaveFocus();
+    expect(multiAgentSwitch()).toBeChecked();
+    expect(await exampleRow(UNRECORDED_EXAMPLE.title)).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: 'Paste code' }));
+    expect(screen.getByLabelText('Your code')).toHaveValue('eval(input)');
+
+    // The review survives the switch of input mode.
+    await user.click(screen.getByRole('button', { name: 'Back to lawry98/codereview-ai#1' }));
     expect(screen.getByText(SUMMARY)).toBeInTheDocument();
+    expect(apiMock).toHaveBeenCalledTimes(1);
   });
 });
 
-describe('Home page: multi-agent review', () => {
-  const MULTI_AGENT_NOTE =
-    'For live runs: four specialists review in parallel, then a verifier checks each finding. More thorough, but it ' +
-    'takes longer; same limits and still one free run. Sandbox proofs only when the server has a sandbox.';
-  const SIMULATED_RUN_NOTE = 'Produced by the deterministic Mock provider, not a real AI model.';
-
-  function multiAgentSwitch(): HTMLElement {
-    return screen.getByRole('switch', { name: 'Multi-agent review' });
-  }
-
-  function liveRunResponse(): Response {
-    return sseResponse(stamp([...STEPS, DONE]).map(encodeSseEvent));
-  }
-
-  /** Clicks "Run live" on the example card once no other live run is in flight, then waits for the request. */
-  async function runExampleLive(user: ReturnType<typeof userEvent.setup>, calls: number) {
-    const runLive = within(await exampleCard()).getByRole('button', { name: /Run live/ });
-    await waitFor(() => expect(runLive).toBeEnabled());
-    await user.click(runLive);
-    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(calls));
-  }
-
-  it('offers a labelled switch, off by default, with an honest one-line explanation', async () => {
+describe('The visitor\u2019s own key', () => {
+  it('goes with live runs only once applied, and is never rendered or stored', async () => {
+    const user = userEvent.setup();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    apiMock.mockImplementation(async () => liveRunResponse());
     render(<Home />);
-    await exampleCard();
+
+    await applyKey(user);
+
+    expect(within(creditsNotice()).getByText('Free live runs are not used.')).toBeInTheDocument();
+    expect(within(await examplePane()).getByRole('button', { name: 'Run live' })).toHaveAccessibleDescription(
+      'A live run uses your API key.',
+    );
+    expect(document.body.innerHTML).not.toContain(BYOK_KEY);
+
+    await runLive(user);
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+    expect(sentBody(apiMock.mock.calls[0])).toEqual({
+      demo: 'ts-sql-injection',
+      byok: { provider: 'anthropic', apiKey: BYOK_KEY },
+    });
+    expect(document.body.innerHTML).not.toContain(BYOK_KEY);
+
+    // GitHub runs carry the key too; after "Forget key" nothing is sent.
+    await submitUrl(user, PR_URL);
+    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(2));
+    expect(sentBody(apiMock.mock.calls[1])).toEqual({ url: PR_URL, byok: { provider: 'anthropic', apiKey: BYOK_KEY } });
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+
+    await openLaunch(user);
+    await user.click(screen.getByRole('button', { name: 'Forget key' }));
+    expect(screen.getByRole('button', { name: 'Use your own API key' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(3));
+    expect(sentBody(apiMock.mock.calls[2])).toEqual({ url: PR_URL });
+
+    expect(document.body.innerHTML).not.toContain(BYOK_KEY);
+    expect(setItem).not.toHaveBeenCalled();
+    expect(document.cookie).not.toContain(BYOK_KEY);
+    expect(window.location.href).not.toContain(BYOK_KEY);
+  });
+
+  it('is not used again by "Run again" once it was forgotten', async () => {
+    const user = userEvent.setup();
+    apiMock.mockResolvedValueOnce(sseResponse(stamp(STEPS).map(encodeSseEvent)));
+    render(<Home />);
+    await applyKey(user);
+    await submitUrl(user, PR_URL);
+    await openReview();
+    await openLaunch(user);
+    await user.click(screen.getByRole('button', { name: 'Forget key' }));
+    await user.click(screen.getByRole('button', { name: /^Back to/ }));
+
+    apiMock.mockResolvedValueOnce(liveRunResponse());
+    await user.click(screen.getByRole('button', { name: 'Run again' }));
+
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+    expect(sentBody(apiMock.mock.calls[1])).toEqual({ url: PR_URL });
+  });
+});
+
+describe('Pasted code', () => {
+  it('is reviewed through the snippet route and shown as it was submitted', async () => {
+    const user = userEvent.setup();
+    const success = vi.spyOn(toast, 'success').mockReturnValue('id');
+    apiMock.mockResolvedValueOnce(jsonResponse(ANALYSIS, 200));
+    render(<Home />);
+
+    await typeCode(user, 'eval(input)');
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+
+    expect(await screen.findByText('Simulated review of the snippet.')).toBeInTheDocument();
+    const [endpoint, init] = apiMock.mock.calls[0];
+    expect(endpoint).toBe(ANALYZE_ENDPOINT);
+    expect(JSON.parse(String(init?.body))).toEqual({ code: 'eval(input)', language: 'javascript' });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+    expect(screen.getByRole('region', { name: 'Source' })).toHaveTextContent('eval(input)');
+    expect(screen.queryByRole('button', { name: 'Copy link' })).not.toBeInTheDocument();
+    expect(success).not.toHaveBeenCalled(); // the result is on screen; no toast repeats it
+    await waitFor(() => expect(callsTo(CREDITS_ENDPOINT)).toHaveLength(2));
+
+    // Back in the editor, a change does not touch the finished review.
+    await user.click(screen.getByRole('button', { name: 'Edit code' }));
+    const editor = screen.getByLabelText('Your code');
+    expect(editor).toHaveFocus();
+    expect(editor).toHaveValue('eval(input)');
+    await user.type(editor, ' // later');
+    await user.click(screen.getByRole('button', { name: 'Back to the review of your code' }));
+    expect(screen.getByRole('region', { name: 'Source' })).not.toHaveTextContent('later');
+    await user.click(screen.getByRole('button', { name: 'Edit code' }));
+    expect(screen.getByLabelText('Your code')).toHaveValue('eval(input) // later');
+  });
+
+  it('carries the visitor key once applied', async () => {
+    const user = userEvent.setup();
+    apiMock.mockResolvedValueOnce(
+      jsonResponse({ ...ANALYSIS, simulated: false, provider: 'anthropic', model: 'claude-test', rateLimit: undefined }, 200),
+    );
+    render(<Home />);
+
+    await user.click(screen.getByRole('button', { name: 'Paste code' }));
+    await applyKey(user);
+    await user.type(screen.getByLabelText('Your code'), 'eval(input)');
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+
+    expect(await screen.findByText(ANALYSIS.summary)).toBeInTheDocument();
+    expect(sentBody(apiMock.mock.calls[0])).toEqual({
+      code: 'eval(input)',
+      language: 'javascript',
+      byok: { provider: 'anthropic', apiKey: BYOK_KEY },
+    });
+    expect(document.body.innerHTML).not.toContain(BYOK_KEY);
+  });
+
+  it('says how many free runs are left when only a few are', async () => {
+    const user = userEvent.setup();
+    const info = vi.spyOn(toast, 'info').mockReturnValue('id');
+    apiMock.mockResolvedValueOnce(jsonResponse({ ...ANALYSIS, rateLimit: { limit: 3, remaining: 1 } }, 200));
+    apiMock.mockResolvedValueOnce(jsonResponse({ ...ANALYSIS, rateLimit: { limit: 3, remaining: 0 } }, 200));
+    render(<Home />);
+    await typeCode(user, 'eval(input)');
+
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    expect(await screen.findByText(ANALYSIS.summary)).toBeInTheDocument();
+    expect(info).toHaveBeenLastCalledWith('1 free run left today');
+
+    await user.click(screen.getByRole('button', { name: 'Edit code' }));
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    expect(await screen.findByText(ANALYSIS.summary)).toBeInTheDocument();
+    expect(info).toHaveBeenLastCalledWith('No free runs left today');
+    expect(info).toHaveBeenCalledTimes(2);
+  });
+
+  it('never sends an empty editor, and says so at once', async () => {
+    const user = userEvent.setup();
+    render(<Home />);
+
+    await user.click(screen.getByRole('button', { name: 'Paste code' }));
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+
+    const editor = screen.getByLabelText('Your code');
+    expect(screen.getByRole('alert')).toHaveTextContent('Paste some code to review.');
+    expect(editor).toHaveFocus();
+    expect(editor).toHaveAttribute('aria-invalid', 'true');
+    expect(editor).toHaveAccessibleDescription('Paste some code to review.');
+    expect(apiMock).not.toHaveBeenCalled();
+
+    await user.type(editor, 'x');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(editor).toHaveAttribute('aria-invalid', 'false');
+  });
+
+  it('shows a refusal under Review and keeps the code', async () => {
+    const user = userEvent.setup();
+    const error = vi.spyOn(toast, 'error').mockReturnValue('id');
+    apiMock.mockResolvedValueOnce(jsonResponse(CREDITS_REPLY, 429));
+    render(<Home />);
+
+    await typeCode(user, 'eval(input)');
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(CREDITS_REPLY.error);
+    expect(screen.getByRole('form', { name: 'Review pasted code' })).toContainElement(alert);
+    expect(screen.getByRole('button', { name: 'Review' })).toHaveFocus();
+    expect(screen.getByLabelText('Your code')).toHaveValue('eval(input)');
+    expect(within(creditsNotice()).getByText('No free live runs left today.')).toBeInTheDocument();
+    expect(error).not.toHaveBeenCalled(); // no toast repeats an inline error
+  });
+
+  it('can be stopped, which aborts the request and returns to the editor', async () => {
+    const user = userEvent.setup();
+    let signal: AbortSignal | undefined;
+    apiMock.mockImplementationOnce((_input, init) => {
+      signal = init?.signal ?? undefined;
+      return new Promise<Response>(() => undefined);
+    });
+    render(<Home />);
+    await typeCode(user, 'eval(input)');
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+
+    // It opens without waiting for the result, once the server has had time to refuse.
+    expect(await openReview()).toHaveFocus();
+    expect(screen.getByRole('region', { name: 'Source' })).toHaveTextContent('eval(input)');
+    await user.click(screen.getByRole('button', { name: 'Stop' }));
+
+    expect(signal?.aborted).toBe(true);
+    expect(screen.getByLabelText('Your code')).toHaveValue('eval(input)');
+    expect(screen.getByLabelText('Your code')).toHaveFocus();
+    expect(screen.queryByRole('button', { name: /^Back to/ })).not.toBeInTheDocument();
+  });
+
+  it('offers a sample for an empty editor only, and can clear it again', async () => {
+    const user = userEvent.setup();
+    render(<Home />);
+    await user.click(screen.getByRole('button', { name: 'Paste code' }));
+
+    await user.click(screen.getByRole('button', { name: 'Try a sample' }));
+    const editor = screen.getByLabelText('Your code');
+    expect(editor).toHaveValue(SNIPPET_SAMPLE.code);
+    expect(screen.queryByRole('button', { name: 'Try a sample' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear the sample' }));
+    expect(editor).toHaveValue('');
+
+    // The visitor's own code is never one click away from being lost.
+    await user.type(editor, 'mine');
+    expect(screen.queryByRole('button', { name: /sample/ })).not.toBeInTheDocument();
+  });
+
+  it('keeps the first 10,000 characters and says that the rest is left out', async () => {
+    const user = userEvent.setup();
+    render(<Home />);
+    await user.click(screen.getByRole('button', { name: 'Paste code' }));
+    await user.click(screen.getByLabelText('Your code'));
+    await user.paste('x'.repeat(10_050));
+
+    expect((screen.getByLabelText('Your code') as HTMLTextAreaElement).value).toHaveLength(10_000);
+    expect(screen.getByText(/10,000 of 10,000 characters/)).toBeInTheDocument();
+    expect(screen.getByText('That is the limit. Anything after it is left out.')).toBeInTheDocument();
+  });
+});
+
+describe('Multi-agent review', () => {
+  const MULTI_AGENT_NOTE =
+    'Four specialists review in parallel, then a verifier checks each finding. Slower, still one free run. Proofs need a ' +
+    'sandbox on the server.';
+
+  it('is a labelled switch, off by default, with an honest explanation', async () => {
+    render(<Home />);
+    await examplePane();
 
     const toggle = multiAgentSwitch();
     expect(toggle).toHaveAttribute('aria-checked', 'false');
@@ -730,51 +1146,56 @@ describe('Home page: multi-agent review', () => {
     expect(toggle).toHaveAccessibleDescription(MULTI_AGENT_NOTE);
     // No measured claim (no percentages or "x times" figures) in the explanation.
     expect(MULTI_AGENT_NOTE).not.toMatch(/\d+(\.\d+)?\s*(%|x\b|times)/);
-    expect(screen.getByText(MULTI_AGENT_NOTE)).toBeInTheDocument();
   });
 
-  it('sends no mode by default and mode "multi-agent" once switched on, for gallery and URL runs', async () => {
+  it('sends no mode by default and mode "multi-agent" once switched on, for examples and URLs', async () => {
     const user = userEvent.setup();
     apiMock.mockImplementation(async () => liveRunResponse());
     render(<Home />);
+    const calls = (count: number) => waitFor(() => expect(apiMock).toHaveBeenCalledTimes(count));
+    const nextReview = async () => {
+      expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'New review' }));
+    };
 
     // Default: the single-agent body, unchanged.
-    await runExampleLive(user, 1);
+    await runLive(user);
+    await calls(1);
     expect(sentBody(apiMock.mock.calls[0])).toEqual({ demo: 'ts-sql-injection' });
+    await nextReview();
 
+    expect(screen.getByRole('button', { name: 'Review' })).not.toHaveAccessibleDescription();
     await user.click(multiAgentSwitch());
-    expect(multiAgentSwitch()).toHaveAttribute('aria-checked', 'true');
-    await runExampleLive(user, 2);
+    expect(within(await examplePane()).getByRole('button', { name: 'Run live' })).toHaveAccessibleDescription(
+      'A live multi-agent run uses 1 of your 3 free runs.',
+    );
+    await runLive(user);
+    await calls(2);
     expect(sentBody(apiMock.mock.calls[1])).toEqual({ demo: 'ts-sql-injection', mode: 'multi-agent' });
+    await nextReview();
 
-    // The same switch applies to URL runs, and the form shows the mode next to Review.
-    await openGithubMode(user);
+    // The same switch applies to URLs, and describes Review while it is on.
     expect(multiAgentSwitch()).toHaveAttribute('aria-checked', 'true');
-    const review = screen.getByRole('button', { name: 'Review' });
-    expect(review).toHaveAccessibleDescription('Runs as a multi-agent review.');
-    await waitFor(() => expect(review).toBeEnabled());
+    expect(screen.getByRole('button', { name: 'Review' })).toHaveAccessibleDescription(MULTI_AGENT_NOTE);
     await user.type(urlInput(), PR_URL);
-    await user.click(review);
-    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(3));
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    await calls(3);
     expect(sentBody(apiMock.mock.calls[2])).toEqual({ url: PR_URL, mode: 'multi-agent' });
+    await nextReview();
 
-    // Example chips too.
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled());
-    await user.click(screen.getByRole('button', { name: /Example repo/ }));
-    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(4));
+    // The example addresses too.
+    await user.click(screen.getByRole('button', { name: /a repository/ }));
+    await calls(4);
     expect(sentBody(apiMock.mock.calls[3])).toEqual({
       url: 'https://github.com/lawry98/codereview-ai',
       mode: 'multi-agent',
     });
+    await nextReview();
 
-    // Switched off again: no mode, and the form drops its note.
+    // Switched off again: no mode.
     await user.click(multiAgentSwitch());
-    expect(multiAgentSwitch()).toHaveAttribute('aria-checked', 'false');
-    expect(screen.queryByText('Runs as a multi-agent review.')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Review' })).not.toHaveAccessibleDescription();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: 'Review' }));
-    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(5));
+    await calls(5);
     expect(sentBody(apiMock.mock.calls[4])).toEqual({ url: 'https://github.com/lawry98/codereview-ai' });
     expect(apiMock.mock.calls.every(([input]) => requestUrl(input) === REVIEW_ENDPOINT)).toBe(true);
   });
@@ -782,87 +1203,71 @@ describe('Home page: multi-agent review', () => {
   it('toggles from the keyboard and from its label', async () => {
     const user = userEvent.setup();
     render(<Home />);
-    await exampleCard();
+    await examplePane();
 
     const toggle = multiAgentSwitch();
     toggle.focus();
-    expect(toggle).toHaveFocus();
     await user.keyboard(' ');
     expect(toggle).toHaveAttribute('aria-checked', 'true');
     await user.keyboard('{Enter}');
     expect(toggle).toHaveAttribute('aria-checked', 'false');
-
     await user.click(screen.getByText('Multi-agent review', { selector: 'label' }));
     expect(toggle).toHaveAttribute('aria-checked', 'true');
 
-    // Reachable with Tab from the control before it (the BYOK panel's toggle).
-    toggle.blur();
-    screen.getByRole('button', { name: /Use your own API key/ }).focus();
+    // The own-key link follows it with Tab.
+    toggle.focus();
     await user.tab();
-    expect(toggle).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Use your own API key' })).toHaveFocus();
   });
 
-  it('is not persisted and does not apply to snippet analyses or replays', async () => {
+  it('is not persisted and does not apply to pasted code or replays', async () => {
     const user = userEvent.setup();
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
-    apiMock.mockResolvedValueOnce(
-      jsonResponse(
-        {
-          summary: 'Simulated review of the snippet.',
-          overallScore: 7,
-          improvedCode: null,
-          findings: [],
-          simulated: true,
-          provider: 'mock',
-          model: 'mock-reviewer',
-        },
-        200,
-      ),
-    );
+    apiMock.mockResolvedValueOnce(jsonResponse(ANALYSIS, 200));
     const { unmount } = render(<Home />);
-    await exampleCard();
+    await examplePane();
     await user.click(multiAgentSwitch());
 
     // A replay plays the recording: no review request, whatever the switch says; it stays labelled Simulated.
-    await user.click(within(await exampleCard()).getByRole('button', { name: /Watch recorded run/ }));
-    await user.click(await screen.findByRole('button', { name: 'Show full run' }));
+    await watchRecording(user);
+    await user.click(await screen.findByRole('button', { name: 'Skip to results' }));
     expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
-    expect(screen.getByText('Recorded run')).toBeInTheDocument();
-    expect(screen.getByText(SIMULATED_RUN_NOTE)).toBeInTheDocument();
+    expect(screen.getAllByText('Simulated.')).toHaveLength(1);
     expect(apiMock).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'New review' }));
 
-    // Snippet mode has no switch and its body never carries a mode.
-    await user.click(screen.getByRole('button', { name: 'Paste code' }));
+    // Pasted code has no switch and its body never carries a mode.
+    await typeCode(user, 'eval(input)');
     expect(screen.queryByRole('switch', { name: 'Multi-agent review' })).not.toBeInTheDocument();
-    await user.type(await screen.findByPlaceholderText(/Paste your JavaScript code here/), 'eval(input)');
-    await user.click(screen.getByRole('button', { name: /Analyze Code/ }));
+    expect(screen.getByRole('button', { name: 'Review' })).not.toHaveAccessibleDescription();
+    await user.click(screen.getByRole('button', { name: 'Review' }));
     expect(await screen.findByText('Simulated review of the snippet.')).toBeInTheDocument();
     expect(sentBody(apiMock.mock.calls[0])).toEqual({ code: 'eval(input)', language: 'javascript' });
 
-    // Back in a live mode the choice is still on for this page view...
-    await user.click(screen.getByRole('button', { name: 'Try an example' }));
+    // Back on the URL form the choice is still on for this page view...
+    await openLaunch(user);
     expect(multiAgentSwitch()).toHaveAttribute('aria-checked', 'true');
     expect(setItem).not.toHaveBeenCalled();
     expect(document.cookie).toBe('');
     expect(window.location.search).toBe('');
-    setItem.mockRestore();
 
     // ...but a fresh page starts single-agent again.
     unmount();
     render(<Home />);
-    await exampleCard();
     expect(multiAgentSwitch()).toHaveAttribute('aria-checked', 'false');
   });
 
-  it('sends the visitor key with a multi-agent run and still never renders or stores it', async () => {
+  it('goes together with the visitor key, which is still never rendered or stored', async () => {
     const user = userEvent.setup();
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
     apiMock.mockImplementation(async () => liveRunResponse());
     render(<Home />);
 
     await applyKey(user);
+    // With an own key there is no free run to speak of.
+    expect(multiAgentSwitch()).not.toHaveAccessibleDescription(expect.stringContaining('free run'));
     await user.click(multiAgentSwitch());
-    await runExampleLive(user, 1);
+    await runLive(user);
     expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
 
     expect(sentBody(apiMock.mock.calls[0])).toEqual({
@@ -873,31 +1278,5 @@ describe('Home page: multi-agent review', () => {
     expect(document.body.innerHTML).not.toContain(BYOK_KEY);
     expect(setItem).not.toHaveBeenCalled();
     expect(document.cookie).not.toContain(BYOK_KEY);
-    setItem.mockRestore();
-  });
-
-  it('badges multi-agent recordings in the gallery', async () => {
-    render(<Home />);
-
-    const card = await exampleCard();
-    expect(within(card).getByText('Multi-agent')).toBeInTheDocument();
-    expect(within(card).getByText('Simulated recording')).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: /Watch recorded run/ })).toHaveAccessibleDescription(
-      'Simulated recording Multi-agent',
-    );
-
-    const gallery = screen.getByRole('list', { name: 'Demo examples' });
-    const unrecorded = within(gallery).getByRole('heading', { name: UNRECORDED_EXAMPLE.title }).closest('li');
-    expect(unrecorded).not.toBeNull();
-    expect(within(unrecorded as HTMLElement).queryByText('Multi-agent')).not.toBeInTheDocument();
-  });
-
-  it('shows no badge for a single-agent recording', async () => {
-    examples = [{ ...EXAMPLE, recordingMode: 'single-agent' }];
-    render(<Home />);
-
-    const card = await exampleCard();
-    expect(within(card).queryByText('Multi-agent')).not.toBeInTheDocument();
-    expect(within(card).getByText('Simulated recording')).toBeInTheDocument();
   });
 });

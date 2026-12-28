@@ -100,6 +100,8 @@ describe('ByokPanel', () => {
       expect(alert.textContent).not.toContain(typed.trim().slice(0, 10));
     }
     expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveFocus();
+    expect(input).toHaveAccessibleDescription(expect.stringContaining(reason));
     expect(onChange).not.toHaveBeenCalled();
 
     // Editing the key clears the message.
@@ -120,8 +122,10 @@ describe('ByokPanel', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenCalledWith({ provider: 'anthropic', apiKey: KEY });
     expect(screen.getByRole('status')).toHaveTextContent(
-      "Using your Anthropic key: kept in this tab's memory only, sent with each review, never stored or shared.",
+      "Using your Anthropic key. It stays in this tab's memory and is never saved.",
     );
+    // The field and its button are gone, so focus moves to what replaced them, and back again.
+    expect(screen.getByRole('button', { name: 'Forget key' })).toHaveFocus();
 
     // The key is gone from the DOM: no input holds it and no text or attribute renders it.
     expect(screen.queryByLabelText('API key')).not.toBeInTheDocument();
@@ -134,11 +138,12 @@ describe('ByokPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Forget key' }));
     expect(onChange).toHaveBeenLastCalledWith(null);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Use your own API key' })).toBeInTheDocument();
+    const toggle = screen.getByRole('button', { name: 'Use your own API key' });
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
 
     // A fresh form starts empty: the forgotten key is not restored anywhere.
-    const again = screen.queryByLabelText('API key') as HTMLInputElement | null;
-    expect(again?.value ?? '').toBe('');
+    expect((await expand(user)).value).toBe('');
     expect(document.body.innerHTML).not.toContain(KEY);
     expectKeyNowhere(KEY);
   });
@@ -154,7 +159,7 @@ describe('ByokPanel', () => {
     await user.type(input, `${OPENAI_KEY}{Enter}`);
 
     expect(onChange).toHaveBeenCalledWith({ provider: 'openai', apiKey: OPENAI_KEY });
-    expect(screen.getByRole('status')).toHaveTextContent('Using your OpenAI key:');
+    expect(screen.getByRole('status')).toHaveTextContent('Using your OpenAI key.');
     expect(document.body.innerHTML).not.toContain(OPENAI_KEY);
     expectKeyNowhere(OPENAI_KEY);
   });
@@ -178,7 +183,7 @@ describe('ByokPanel', () => {
 
   it('renders an applied value from the parent without exposing it', () => {
     render(<ByokPanel value={{ provider: 'openai', apiKey: OPENAI_KEY }} onChange={() => {}} />);
-    expect(screen.getByRole('status')).toHaveTextContent('Using your OpenAI key:');
+    expect(screen.getByRole('status')).toHaveTextContent('Using your OpenAI key.');
     expect(screen.queryByLabelText('API key')).not.toBeInTheDocument();
     expect(document.body.innerHTML).not.toContain(OPENAI_KEY);
   });

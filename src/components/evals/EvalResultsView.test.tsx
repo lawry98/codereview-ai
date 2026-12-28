@@ -5,6 +5,7 @@
  * Each one is validated with the real published schemas, so the view is tested on data a real run could produce.
  */
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_AGENT_LIMITS } from '@/core/agent/types';
@@ -243,12 +244,20 @@ function multiResults(options: FixtureOptions = {}, cases = [MULTI_ALPHA, MULTI_
   return buildResults(cases, { createdAt: '2026-12-03T10:00:00.000Z', ...options, mode: 'multi-agent' });
 }
 
-/** The comparison table's rows as [label, single-agent cell, multi-agent cell]. */
-function comparisonRows(table: HTMLElement): string[][] {
+/** The body rows of a table, cell by cell. */
+function tableRows(table: HTMLElement): string[][] {
   return within(table)
     .getAllByRole('row')
     .slice(1)
     .map((row) => [...row.children].map((cell) => cell.textContent ?? ''));
+}
+
+/** The comparison table's rows as [label, single-agent cell, multi-agent cell, difference], without the explanations. */
+function comparisonRows(table: HTMLElement): string[][] {
+  return tableRows(table).map(([label, ...cells], index) => {
+    const heading = within(table).getAllByRole('rowheader')[index];
+    return [label.replace(heading.querySelector('span')?.textContent ?? '', ''), ...cells];
+  });
 }
 
 function indexOf(results: PublishedEvalResults[], suiteDigest = DIGEST_A): PublishedEvalIndex {
@@ -263,10 +272,10 @@ function stat(container: HTMLElement, label: string): string {
 }
 
 describe('EvalResultsView', () => {
-  it('shows "No results yet" and how to run a live benchmark, with no metric, for an empty index', () => {
+  it('shows "No results published yet" and how to run a live benchmark, with no metric, for an empty index', () => {
     const { container } = render(<EvalResultsView index={indexOf([])} />);
 
-    expect(screen.getByRole('heading', { name: 'No results yet' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'No results published yet' })).toBeInTheDocument();
     expect(container).toHaveTextContent('npm run eval -- --live');
     expect(container).toHaveTextContent('ANTHROPIC_API_KEY');
     expect(container).toHaveTextContent('OPENAI_API_KEY');
@@ -281,7 +290,14 @@ describe('EvalResultsView', () => {
     render(<EvalResultsView index={indexOf([results])} />);
 
     const card = screen.getByTestId('eval-result');
-    expect(within(card).getByRole('heading', { level: 3 })).toHaveTextContent('Anthropic claude-opus-5-5');
+    expect(within(card).getByRole('heading', { level: 3 })).toHaveTextContent('Anthropic claude-opus-5-5, Single-agent');
+    // Catches, misses and false alarms stand side by side, each with what it is counted from.
+    const outcome = within(card).getByRole('list', { name: 'Outcome' });
+    expect(within(outcome).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Planted bugs found2 of 31 missed',
+      'Correct findings2 of 42 false positives',
+      'Clean cases left alone0 of 11 of 1 clean cases flagged',
+    ]);
     // tp 2, fp 2, fn 1: precision 2/4, recall 2/3, F1 4/7.
     expect(stat(card, 'Precision')).toBe('0.500');
     expect(stat(card, 'Recall')).toBe('0.667');
@@ -290,26 +306,31 @@ describe('EvalResultsView', () => {
     expect(stat(card, 'Total spend')).toBe('$0.90');
     expect(card).toHaveTextContent('budget $10');
     expect(stat(card, 'Latency p50 / p95')).toBe('20.0 s / 30.0 s');
+    expect(stat(card, 'Tokens per review')).toBe('12,000');
+    expect(stat(card, 'Steps per review')).toBe('4.0');
     expect(stat(card, 'Errors')).toBe('0');
     expect(stat(card, 'Clean-case false positives')).toBe('1');
     expect(card).toHaveTextContent('1 of 1 clean cases flagged');
     expect(screen.getByTestId('eval-counts')).toHaveTextContent(
-      '2 true positives, 2 false positives, 1 missed bugs, 0 neutral findings over 3 reviews',
+      '2 true positives, 2 false positives, 1 missed bug, 0 neutral findings over 3 reviews',
     );
 
     const byCategory = within(card).getByRole('table', { name: 'Recall by category' });
-    expect(within(byCategory).getByRole('row', { name: /Security/ })).toHaveTextContent('1 / 11.000');
-    expect(within(byCategory).getByRole('row', { name: /Bug/ })).toHaveTextContent('0 / 10.000');
+    expect(within(byCategory).getByRole('row', { name: /Security/ })).toHaveTextContent('1 of 11.000');
+    expect(within(byCategory).getByRole('row', { name: /Bug/ })).toHaveTextContent('0 of 10.000');
     expect(within(byCategory).queryByRole('row', { name: /Refactoring/ })).toBeNull();
     const bySeverity = within(card).getByRole('table', { name: 'Recall by severity' });
-    expect(within(bySeverity).getByRole('row', { name: /Warning/ })).toHaveTextContent('1 / 20.500');
+    expect(within(bySeverity).getByRole('row', { name: /Warning/ })).toHaveTextContent('1 of 20.500');
 
     expect(within(card).getByText('1 Dec 2026')).toHaveAttribute('dateTime', '2026-12-01T10:00:00.000Z');
     expect(within(card).getByText('abcdef1')).toBeInTheDocument();
-    expect(card).toHaveTextContent('2026-12-01-single-agent-anthropic-claude-opus-5-5.json');
+    expect(within(card).getByRole('link', { name: /2026-12-01-single-agent-anthropic-claude-opus-5-5\.json/ })).toHaveAttribute(
+      'href',
+      expect.stringMatching(/\/evals\/results\/2026-12-01-single-agent-anthropic-claude-opus-5-5\.json$/),
+    );
     expect(screen.queryByTestId('eval-partial')).toBeNull();
     expect(screen.queryByRole('note')).toBeNull();
-    expect(screen.queryByText('No results yet')).toBeNull();
+    expect(screen.queryByText('No results published yet')).toBeNull();
   });
 
   it('lists every case in a collapsed per-case table', () => {
@@ -319,9 +340,9 @@ describe('EvalResultsView', () => {
     expect(details).not.toBeNull();
     expect(details).not.toHaveAttribute('open');
     expect(screen.getByTestId('eval-case-ts-fixture-alpha')).toHaveTextContent(
-      'ts-fixture-alphaTypeScriptdone2111010.0 s$0.30',
+      'ts-fixture-alphaMissed 1 of 2, 1 false positiveTypeScript2111010.0 s$0.30',
     );
-    expect(screen.getByTestId('eval-case-clean-py-fixture')).toHaveTextContent('clean-py-fixture(clean)Python');
+    expect(screen.getByTestId('eval-case-clean-py-fixture')).toHaveTextContent('clean-py-fixture(clean)1 false positivePython');
   });
 
   it('labels a run the budget stopped early as partial and shows its skipped and failed cases', () => {
@@ -341,8 +362,8 @@ describe('EvalResultsView', () => {
     expect(stat(card, 'F1')).toBe('0.000');
     expect(stat(card, 'Errors')).toBe('1');
     expect(card).toHaveTextContent('of 2 reviews run');
-    expect(screen.getByTestId('eval-case-ts-fixture-alpha')).toHaveTextContent('error (provider_error)');
-    expect(screen.getByTestId('eval-case-go-fixture-gamma')).toHaveTextContent('skipped (budget)');
+    expect(screen.getByTestId('eval-case-ts-fixture-alpha')).toHaveTextContent('Review failed (provider_error)');
+    expect(screen.getByTestId('eval-case-go-fixture-gamma')).toHaveTextContent('Not run (budget)');
   });
 
   it('shows n/a for undefined ratios', () => {
@@ -354,7 +375,8 @@ describe('EvalResultsView', () => {
     expect(stat(card, 'Precision')).toBe('0.000');
     expect(stat(card, 'Recall')).toBe('n/a');
     expect(stat(card, 'F1')).toBe('n/a');
-    expect(within(card).getAllByText('No planted bugs in the cases that ran.')).toHaveLength(2);
+    // In the outcome and in both recall tables.
+    expect(within(card).getAllByText('No planted bugs in the cases that ran.')).toHaveLength(3);
   });
 
   it('flags a run from another suite or matching rule', () => {
@@ -397,7 +419,7 @@ describe('EvalResultsView', () => {
       const { container, unmount } = render(
         <EvalResultsView index={{ v: 1, suite: real.suite, results: [result] }} />,
       );
-      expect(screen.getByRole('heading', { name: 'No results yet' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'No results published yet' })).toBeInTheDocument();
       expect(screen.queryByTestId('eval-result')).toBeNull();
       expect(container.textContent).not.toMatch(/Precision|\d\.\d{3}/);
       unmount();
@@ -429,16 +451,14 @@ describe('EvalResultsView', () => {
       name: 'Single-agent and multi-agent results for Anthropic claude-opus-5-5',
     });
     const headers = within(table).getAllByRole('columnheader').map((header) => header.textContent);
-    expect(headers).toEqual(['Metric', 'Single-agent2 Dec 2026', 'Multi-agent3 Dec 2026']);
+    expect(headers).toEqual(['Metric', 'Single-agent2 Dec 2026', 'Multi-agent3 Dec 2026', 'Difference']);
     expect(comparisonRows(table)).toEqual([
-      ['Precision', '0.500', '0.667'],
-      ['Recall', '0.667', '0.667'],
-      ['F1', '0.571', '0.667'],
-      ['Clean cases with false positives', '1 of 1', '0 of 1'],
-      ['Cost per review', '$0.30', '$0.90'],
-      ['Latency p50 / p95', '20.0 s / 30.0 s', '50.0 s / 60.0 s'],
-      ['Precision before → after the verifier', 'no verifier', '0.286 → 0.667'],
-      ['Recall before → after the verifier', 'no verifier', '0.667 → 0.667'],
+      ['Precision', '0.500 2 of 4 findings', '0.667 2 of 3 findings', '+0.167'],
+      ['Recall', '0.667 2 of 3 bugs', '0.667 2 of 3 bugs', 'same'],
+      ['F1', '0.571', '0.667', '+0.096'],
+      ['Clean cases with false positives', '1 of 1', '0 of 1', '−1'],
+      ['Cost per review', '$0.30', '$0.90', '+$0.60'],
+      ['Latency p50 / p95', '20.0 s / 30.0 s', '50.0 s / 60.0 s', '+30.0 s / +30.0 s'],
     ]);
     expect(within(comparison).queryByRole('note')).toBeNull();
 
@@ -451,9 +471,16 @@ describe('EvalResultsView', () => {
     ]);
     expect(within(cards[0]).queryByTestId('eval-verification')).toBeNull();
     expect(within(cards[1]).getByTestId('eval-verification')).toHaveTextContent(
-      'Verifier: the specialists reported 8 findings, 1 were merged as duplicates and the verifier dropped 4. ' +
-        'Before the verifier, over the same cases: precision 0.286, recall 0.667, F1 0.400.',
+      'The specialists reported 8 findings. 1 was merged as a duplicate and the verifier dropped 4. ' +
+        'The rates before it are over the same cases.',
     );
+    const verifier = within(cards[1]).getByRole('table', { name: 'Rates before and after the verifier' });
+    expect(tableRows(verifier)).toEqual([
+      ['Precision', '0.286', '0.667', '+0.381'],
+      ['Recall', '0.667', '0.667', 'same'],
+      ['F1', '0.400', '0.667', '+0.267'],
+    ]);
+    expect(within(cards[0]).queryByRole('table', { name: 'Rates before and after the verifier' })).toBeNull();
     expect(stat(cards[1], 'Precision')).toBe('0.667');
     expect(screen.getAllByTestId('eval-result')).toHaveLength(2);
   });
@@ -470,8 +497,8 @@ describe('EvalResultsView', () => {
       'OpenAI gpt-5 (multi-agent)',
       'Anthropic claude-opus-5-5 (single-agent)',
     ]);
-    expect(within(cards[0]).getByText('multi-agent')).toBeInTheDocument();
-    expect(within(cards[0]).getByTestId('eval-verification')).toHaveTextContent('precision 0.286, recall 0.667');
+    expect(within(cards[0]).getByRole('heading', { level: 3 })).toHaveTextContent('Multi-agent');
+    expect(within(cards[0]).getByRole('table', { name: 'Rates before and after the verifier' })).toHaveTextContent('0.286');
     expect(within(cards[1]).queryByTestId('eval-verification')).toBeNull();
   });
 
@@ -507,6 +534,8 @@ describe('EvalResultsView', () => {
     const table = within(comparison).getByRole('table');
     expect(within(table).getAllByRole('columnheader')[2]).toHaveTextContent('Multi-agent (partial)');
     expect(within(table).getAllByRole('columnheader')[1]).not.toHaveTextContent('partial');
+    // Runs that do not compare get no difference.
+    expect(within(table).queryByRole('columnheader', { name: 'Difference' })).toBeNull();
   });
 
   it('never puts a simulated or subset multi-agent run into a comparison', () => {
@@ -524,9 +553,59 @@ describe('EvalResultsView', () => {
       expect(screen.queryByTestId('eval-verification')).toBeNull();
       const cards = screen.getAllByTestId('eval-result');
       expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual(['Anthropic claude-opus-5-5 (single-agent)']);
-      expect(container).not.toHaveTextContent('multi-agent');
+      expect(container).not.toHaveTextContent(/multi-agent/i);
       unmount();
     }
+  });
+
+  it('opens a case to its planted bugs, the findings that matched them and the false positives', async () => {
+    const user = userEvent.setup();
+    render(<EvalResultsView index={indexOf([multiResults()])} />);
+    const alpha = screen.getByRole('button', { name: 'ts-fixture-alpha', hidden: true });
+    expect(alpha).toHaveAttribute('aria-expanded', 'false');
+    await user.click(alpha);
+
+    const details = document.getElementById(alpha.getAttribute('aria-controls')!)!;
+    const [found, missed] = within(details).getAllByRole('listitem', { hidden: true });
+    expect(found).toHaveTextContent('FoundFixture bug b1');
+    expect(found).toHaveTextContent('src/app.ts:10-12');
+    expect(found).toHaveTextContent('Reported as f1: Fixture finding f1');
+    expect(missed).toHaveTextContent('MissedFixture bug b2');
+    expect(details).toHaveTextContent('False positivesReported as f2: Fixture finding f2');
+    expect(details).toHaveTextContent(
+      'Verifier: 4 findings reported, 1 merged, 1 dropped. Before it: 1 found, 1 missed, 2 false positives.',
+    );
+    expect(details).toHaveTextContent('4 steps');
+
+    await user.click(alpha);
+    expect(within(screen.getByTestId('eval-result')).queryByText(/Fixture finding f1/)).toBeNull();
+  });
+
+  it('filters the cases by what went wrong', async () => {
+    const user = userEvent.setup();
+    render(<EvalResultsView index={indexOf([buildResults([ALPHA, CLEAN, errored(GAMMA)])])} />);
+    const shown = () => screen.getAllByTestId(/^eval-case-/).map((row) => row.dataset.testid);
+    const filter = (name: string) => screen.getByRole('button', { name, hidden: true });
+    expect(shown()).toHaveLength(3);
+    expect(filter('All 3')).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(filter('Missed a bug 1'));
+    expect(shown()).toEqual(['eval-case-ts-fixture-alpha']);
+    await user.click(filter('False positives 2'));
+    expect(shown()).toEqual(['eval-case-ts-fixture-alpha', 'eval-case-clean-py-fixture']);
+    await user.click(filter('Failed or not run 1'));
+    expect(shown()).toEqual(['eval-case-go-fixture-gamma']);
+    await user.click(filter('All 3'));
+    expect(shown()).toHaveLength(3);
+  });
+
+  it('renders what a model wrote as text, never as HTML', async () => {
+    const user = userEvent.setup();
+    const hostile = { ...ALPHA, findings: ALPHA.findings.map((f) => ({ ...f, issue: '<img src=x onerror="alert(1)">' })) };
+    const { container } = render(<EvalResultsView index={indexOf([buildResults([hostile, CLEAN, GAMMA])])} />);
+    await user.click(screen.getByRole('button', { name: 'ts-fixture-alpha', hidden: true }));
+    expect(container).toHaveTextContent('<img src=x onerror="alert(1)">');
+    expect(container.querySelector('img')).toBeNull();
   });
 
   it('mentions --mode multi-agent in the empty state, still with no numbers', () => {

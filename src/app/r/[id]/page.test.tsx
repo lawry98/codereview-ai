@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { notFound } from 'next/navigation';
 
-import { getRun } from '@/core';
+import { getDemoExample, getRun } from '@/core';
 import { createRunEmitter, type RunEvent, type RunEventInput } from '@/core/events';
 import { RunRecordingSchema, type RunRecording } from '@/core/runs/recording';
+
+import { getDemoSource } from '@/lib/demo-source.server';
+import { done, RICH_FINDINGS, SINGLE_INPUTS, stampRun } from '@/test/run-fixtures';
 
 import RunPage, { dynamic, generateMetadata, runtime } from './page';
 
@@ -21,14 +24,6 @@ vi.mock('@/core', async (importOriginal) => {
   return { ...actual, getRun: vi.fn() };
 });
 
-// The replay is a client component with its own tests: here only its props matter.
-vi.mock('@/components/RunReplay', () => ({
-  default: ({ recording, speed }: { recording: RunRecording; speed: number }) => (
-    <div data-testid="run-replay" data-id={recording.id} data-speed={String(speed)} />
-  ),
-}));
-
-const SIMULATED_NOTE = 'Produced by the deterministic Mock provider, not a real AI model.';
 const SHARE_ID = 'AbCdEfGhIjKlMnOpQrStUv';
 
 /** Every variable `getConfig` / `getStore` read that could make them throw or pick Upstash. */
@@ -104,6 +99,12 @@ function props(id: string, query: Record<string, string | string[] | undefined> 
   return { params: Promise.resolve({ id }), searchParams: Promise.resolve(query) };
 }
 
+/** The page of a recording the store holds. */
+async function stagedPage(recording: RunRecording) {
+  vi.mocked(getRun).mockResolvedValueOnce(recording);
+  return RunPage(props(recording.id));
+}
+
 async function renderPage(id: string, query?: Record<string, string | string[] | undefined>) {
   return render(await RunPage(props(id, query)));
 }
@@ -120,6 +121,15 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+const sourcePane = () => screen.getByRole('region', { name: 'Source' });
+const phase = () => document.querySelector('[data-phase]')?.getAttribute('data-phase');
+
+/** The single-agent run of `run-fixtures` as a stored review of a GitHub pull request. */
+const STORED = RunRecordingSchema.parse({
+  ...LIVE,
+  events: stampRun([...SINGLE_INPUTS, done({ findingCount: 2, provider: 'anthropic', model: 'claude-opus-4-7' })]),
+});
+
 describe('/r/[id] page', () => {
   it('is dynamic and runs on Node', () => {
     expect(dynamic).toBe('force-dynamic');
@@ -132,86 +142,119 @@ describe('/r/[id] page', () => {
     expect(getRun).toHaveBeenCalledWith('nope', { store: expect.objectContaining({ kind: 'memory' }) });
   });
 
-  it('renders the Simulated badge, the Mock note and the final result of a simulated recording', async () => {
+  it('shows a demo recording as finished, titled like its pull request, with its code', async () => {
     await renderPage(SIMULATED.id);
 
     expect(notFound).not.toHaveBeenCalled();
-    expect(screen.getByRole('heading', { level: 1, name: 'demo/ts-sql-injection' })).toBeInTheDocument();
-    expect(screen.getByText('Simulated')).toBeInTheDocument();
-    expect(screen.getByText(SIMULATED_NOTE)).toBeInTheDocument();
-    expect(screen.getByText('Demo recording')).toBeInTheDocument();
+    expect(phase()).toBe('done');
+    const title = getDemoSource('ts-sql-injection')!.pr.title;
+    expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+    expect(screen.getByText('demo/ts-sql-injection')).toBeInTheDocument();
+    expect(screen.getByText('Simulated.')).toBeInTheDocument();
+    expect(screen.getByText(/Recorded with the built-in Mock provider, not a real AI model/)).toBeInTheDocument();
+    expect(screen.getByText('Demo recording, 1 Jan 2026')).toBeInTheDocument();
     expect(screen.getByText('Mock provider')).toBeInTheDocument();
     expect(screen.getByText('mock-reviewer')).toBeInTheDocument();
     expect(screen.getByText('1 Jan 2026, 09:30 UTC')).toBeInTheDocument();
-    expect(screen.queryByText('Link expires:')).not.toBeInTheDocument();
-
-    const result = screen.getByRole('region', { name: 'Final result' });
-    expect(result).toHaveTextContent('Final result: score 4/10, 2 findings');
-    expect(result).toHaveTextContent('Simulated review: two issues found in the search endpoint.');
-
-    const replay = screen.getByTestId('run-replay');
-    expect(replay).toHaveAttribute('data-id', SIMULATED.id);
-    expect(replay).toHaveAttribute('data-speed', '1');
+    expect(screen.queryByText(/Link expires/)).not.toBeInTheDocument();
+    expect(screen.getByText('Simulated review: two issues found in the search endpoint.')).toBeInTheDocument();
+    expect(sourcePane()).toHaveTextContent('productsRouter');
   });
 
-  it('puts the header and final result in the server-rendered HTML (no JavaScript needed)', async () => {
+  it('has the result, every finding and the Simulated sentence in the server HTML (no JavaScript needed)', async () => {
     const html = renderToStaticMarkup(await RunPage(props(SIMULATED.id)));
-    expect(html).toContain('Simulated');
-    expect(html).toContain(SIMULATED_NOTE);
+    expect(html).toContain('Simulated.');
+    expect(html).toContain('not a real AI model');
     expect(html).toContain('Simulated review: two issues found in the search endpoint.');
-    expect(html).toContain('score 4/10');
+    expect(html).toContain('/10');
+
+    const stored = document.createElement('div');
+    stored.innerHTML = renderToStaticMarkup(await stagedPage(STORED));
+    for (const { id, issue, suggestion } of [RICH_FINDINGS.f1, RICH_FINDINGS.f4]) {
+      expect(stored.querySelector(`a[href="#${id}"]`)).not.toBeNull();
+      expect(stored.textContent).toContain(issue);
+      expect(stored.textContent).toContain(suggestion);
+    }
   });
 
-  it('renders a stored live run without a Simulated label and with its expiry', async () => {
-    await renderPage(SHARE_ID);
+  it('never sends the planted bugs of a demo to the browser', async () => {
+    const example = getDemoExample('ts-sql-injection')!;
+    expect(example.answerKey.bugs.length).toBeGreaterThan(0);
+    const page = JSON.stringify(((await RunPage(props(SIMULATED.id))) as { props: unknown }).props);
+    expect(page).not.toContain('answerKey');
+    for (const bug of example.answerKey.bugs) {
+      expect(page).not.toContain(bug.title);
+      expect(page).not.toContain(bug.explanation);
+    }
+  });
+
+  it('shows a stored pull request review with its dates and links to GitHub, and no Simulated label', async () => {
+    render(await stagedPage(STORED));
 
     expect(screen.getByRole('heading', { level: 1, name: 'octo/shop#7' })).toBeInTheDocument();
-    expect(screen.getByText('Shared run')).toBeInTheDocument();
+    expect(screen.getByText('Shared run, created 1 Jan 2026, 09:30 UTC. Link expires 31 Jan 2026.')).toBeInTheDocument();
     expect(screen.getByText('Anthropic')).toBeInTheDocument();
     expect(screen.getByText('claude-opus-4-7')).toBeInTheDocument();
-    expect(screen.getByText('31 Jan 2026, 09:30 UTC')).toBeInTheDocument();
-    expect(screen.queryByText('Simulated')).not.toBeInTheDocument();
-    expect(screen.queryByText(SIMULATED_NOTE)).not.toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Final result' })).toHaveTextContent('Two issues found.');
+    expect(screen.queryByText(/^Simulated/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^Open pull request/ })).toHaveAttribute(
+      'href',
+      'https://github.com/octo/shop/pull/7',
+    );
   });
 
-  it('renders the error of a run that failed', async () => {
+  it('shows the code of a shared run of a demo example too', async () => {
+    const shared = RunRecordingSchema.parse({ ...LIVE, target: SIMULATED.target, label: SIMULATED.label });
+    render(await stagedPage(shared));
+    expect(screen.getByText(/^Shared run/)).toBeInTheDocument();
+    expect(sourcePane()).toHaveTextContent('productsRouter');
+  });
+
+  it('still opens an old recording without a target, and one of an example that is gone', async () => {
+    render(await stagedPage(RunRecordingSchema.parse({ ...LIVE, target: null })));
+    expect(phase()).toBe('done');
+    expect(screen.getByRole('heading', { level: 1, name: 'octo/shop#7' })).toBeInTheDocument();
+    cleanup();
+    const gone = { ...LIVE, target: { kind: 'demo', slug: 'no-longer-there' }, label: 'demo/no-longer-there' };
+    render(await stagedPage(RunRecordingSchema.parse(gone)));
+    expect(phase()).toBe('done');
+    expect(screen.getByRole('heading', { level: 1, name: 'demo/no-longer-there' })).toBeInTheDocument();
+  });
+
+  it('shows the error of a run that failed', async () => {
     const failed = makeRecording(
       { type: 'error', code: 'upstream', message: 'GitHub rate limit reached.', retryable: true },
       { id: 'demo-failed-run' },
     );
-    vi.mocked(getRun).mockResolvedValueOnce(failed);
-    await renderPage(failed.id);
-
-    const result = screen.getByRole('region', { name: 'Final result' });
-    expect(result).toHaveTextContent('This run ended with an error');
-    expect(result).toHaveTextContent('GitHub rate limit reached.');
+    render(await stagedPage(failed));
+    expect(phase()).toBe('failed');
+    expect(screen.getByRole('alert')).toHaveTextContent('GitHub rate limit reached.');
   });
 
   it.each([
-    [{ speed: '2' }, '2'],
-    [{ speed: '100' }, '8'],
-    [{ speed: '0.1' }, '0.5'],
-    [{ speed: 'fast' }, '1'],
-    [{ speed: '' }, '1'],
-    [{ speed: ['4', '8'] }, '4'],
-    [{}, '1'],
-  ])('passes ?speed=%j to the replay clamped (%s)', async (query, expected) => {
-    await renderPage(SIMULATED.id, query);
-    expect(screen.getByTestId('run-replay')).toHaveAttribute('data-speed', expected);
+    [{ speed: '2' }, 2],
+    [{ speed: '100' }, 8],
+    [{ speed: '0.1' }, 0.5],
+    [{ speed: 'fast' }, 1],
+    [{ speed: '' }, 1],
+    [{ speed: ['4', '8'] }, 4],
+    [{}, null],
+  ])('replays on load only when ?speed= is there, clamped (%j -> %s)', async (query, expected) => {
+    const page = (await RunPage(props(SIMULATED.id, query))) as { props: { autoplaySpeed: number | null } };
+    expect(page.props.autoplaySpeed).toBe(expected);
   });
 
   describe('generateMetadata', () => {
-    it('titles the page with the run label and keeps it out of search engines', async () => {
+    it('titles the page with what was reviewed and keeps it out of search engines', async () => {
       await expect(generateMetadata(props(SIMULATED.id))).resolves.toEqual({
-        title: 'Review run · demo/ts-sql-injection',
+        title: `Review of ${getDemoSource('ts-sql-injection')!.pr.title}`,
         robots: { index: false, follow: false },
       });
+      await expect(generateMetadata(props(SHARE_ID))).resolves.toMatchObject({ title: 'Review of octo/shop#7' });
     });
 
     it('is noindex for unknown ids too', async () => {
       await expect(generateMetadata(props('nope'))).resolves.toEqual({
-        title: 'Run not found',
+        title: 'Review not available',
         robots: { index: false, follow: false },
       });
     });

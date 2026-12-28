@@ -1,0 +1,48 @@
+// @vitest-environment jsdom
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { toast } from 'sonner';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import CopyLink, { shareUrl } from '@/components/workspace/CopyLink';
+
+afterEach(() => vi.restoreAllMocks());
+
+const LINK = 'http://localhost:3000/r/demo-ts-sql-injection';
+
+describe('CopyLink', () => {
+  it('builds the address of the share page, whatever the id holds', () => {
+    expect(shareUrl('Ab_9-x', 'https://example.com')).toBe('https://example.com/r/Ab_9-x');
+    expect(shareUrl('a/b?c', 'https://example.com')).toBe('https://example.com/r/a%2Fb%3Fc');
+  });
+
+  it('copies the full link and confirms it in a toast', async () => {
+    const user = userEvent.setup();
+    const success = vi.spyOn(toast, 'success').mockReturnValue('id');
+    render(<CopyLink shareId="demo-ts-sql-injection" />);
+    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+    expect(await navigator.clipboard.readText()).toBe(LINK);
+    expect(success).toHaveBeenCalledWith('Link copied');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('shows the link, selected, when the browser refuses to copy, and gives focus back', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const success = vi.spyOn(toast, 'success').mockReturnValue('id');
+    render(<CopyLink shareId="demo-ts-sql-injection" />);
+    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+
+    expect(await screen.findByRole('dialog', { name: 'Copy this link' })).toBeInTheDocument();
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Link to this review' });
+    expect(field).toHaveValue(LINK);
+    expect(field).toHaveAttribute('readonly');
+    await waitFor(() => expect(field).toHaveFocus());
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, LINK.length]);
+    expect(success).not.toHaveBeenCalled();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Copy link' })).toHaveFocus());
+  });
+});

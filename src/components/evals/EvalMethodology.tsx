@@ -17,44 +17,48 @@ import { MAX_VERIFIER_EXCERPT_CHARS, VERIFIER_EXCERPT_CONTEXT_LINES } from '@/co
 import { DEFAULT_EVAL_BUDGET_USD, EVAL_BUDGET_ENV_VAR } from '@/core/evals/budget';
 import { COMPATIBLE_CATEGORY_PAIRS, LINE_TOLERANCE, MATCHING_RULE_VERSION } from '@/core/evals/rules';
 import { PRICE_TABLE } from '@/core/llm/pricing';
+import { formatBudget, formatPrice } from '@/components/evals/eval-format';
+import { ANCHOR_CLASSES, ScrollTable } from '@/components/evals/parts';
 import { CATEGORY_CONFIG } from '@/lib/categories';
-import { PROVIDER_NAMES } from '@/lib/format';
-
-const priceFormat = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 3,
-});
-
-const budgetFormat = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 2,
-});
+import { formatNumber, PROVIDER_NAMES } from '@/lib/format';
+import { cn } from '@/lib/utils';
 
 /** Price rows of the real providers; the Mock row is free and Mock runs are never published. */
 const PRICE_ROWS = PRICE_TABLE.filter((row) => row.provider !== 'mock');
-
-const countFormat = new Intl.NumberFormat('en-US');
 
 /** The run's limits as evals use them (the defaults; no sandbox stage), and each specialist's share. */
 const RUN_LIMITS = DEFAULT_AGENT_LIMITS;
 const SPLIT = splitRunLimits(RUN_LIMITS, SPECIALISTS.length, { sandbox: false });
 
 function seconds(ms: number): string {
-  return `${countFormat.format(Math.round(ms / 1000))} s`;
+  return `${formatNumber(Math.round(ms / 1000))} s`;
 }
 
 function lines(count: number): string {
   return `${count} line${count === 1 ? '' : 's'}`;
 }
 
+/** The parts of the section, in order, for the contents list. */
+export const METHODOLOGY_PARTS = [
+  { id: 'matching', label: 'Matching a finding to a planted bug' },
+  { id: 'neutral-zones', label: 'Neutral zones' },
+  { id: 'metrics', label: 'Metrics' },
+  { id: 'cost', label: 'Cost' },
+  { id: 'budget', label: 'Budget' },
+  { id: 'latency', label: 'Latency and run shape' },
+  { id: 'multi-agent', label: 'Multi-agent mode' },
+  { id: 'nothing-made-up', label: 'Nothing is made up' },
+] as const;
+
+/** A price row's source without the project's own ticket numbers, which mean nothing to a visitor. */
+export function publicSource(source: string): string {
+  return source.replace(/ ?\((?:P\d+-[A-Z]\d+)\)/g, '');
+}
+
 export default function EvalMethodology() {
   return (
-    <div className="space-y-6 text-sm leading-relaxed">
-      <Block title="Matching a finding to a planted bug">
+    <div>
+      <Block id="matching">
         <p>
           Each case has an answer key listing its planted bugs (file, line range, category, severity). A reported finding
           matches a planted bug when all three hold:
@@ -89,7 +93,7 @@ export default function EvalMethodology() {
         </p>
       </Block>
 
-      <Block title="Neutral zones">
+      <Block id="neutral-zones">
         <p>
           Some answer keys mark neutral zones: lines where a finding is reasonable but no bug was planted (for example a
           prompt-injection comment in one example). An unmatched finding within ±{LINE_TOLERANCE} lines of a zone, with a
@@ -98,7 +102,7 @@ export default function EvalMethodology() {
         </p>
       </Block>
 
-      <Block title="Metrics">
+      <Block id="metrics">
         <ul className="list-disc space-y-1 pl-5">
           <li>
             Precision = TP / (TP + FP), recall = TP / (TP + FN), F1 = 2·TP / (2·TP + FP + FN), micro-averaged: the counts
@@ -117,57 +121,65 @@ export default function EvalMethodology() {
         </ul>
       </Block>
 
-      <Block title="Cost">
+      <Block id="cost">
         <p>
           Cost is metered from the token usage the provider reports for every model call: (input tokens × input price +
           output tokens × output price + cache reads × cache-read price + cache writes × cache-write price) / 1,000,000.
           Cost per review is the metered spend of the cases that ran divided by their number. Prices in USD per million
           tokens:
         </p>
-        <div className="overflow-x-auto rounded-lg border border-border">
-          <table className="w-full min-w-[40rem] text-left text-xs">
+        <ScrollTable label="Prices" hint="Scroll sideways for all 8 columns" minWidth="medium">
+          <table className="w-full min-w-[46rem] text-left text-sm">
             <caption className="sr-only">Prices used to meter eval runs, in USD per million tokens</caption>
-            <thead className="bg-muted/40 text-muted-foreground">
+            <thead className="text-muted-foreground">
               <tr>
-                <th scope="col" className="px-3 py-2 font-medium">Provider</th>
-                <th scope="col" className="px-3 py-2 font-medium">Model</th>
-                <th scope="col" className="px-3 py-2 text-right font-medium">Input</th>
-                <th scope="col" className="px-3 py-2 text-right font-medium">Output</th>
-                <th scope="col" className="px-3 py-2 text-right font-medium">Cache read</th>
-                <th scope="col" className="px-3 py-2 text-right font-medium">Cache write</th>
-                <th scope="col" className="px-3 py-2 font-medium">As of</th>
-                <th scope="col" className="px-3 py-2 font-medium">Source</th>
+                {['Provider', 'Model', 'Input', 'Output', 'Cache read', 'Cache write', 'As of', 'Source'].map(
+                  (column, index) => (
+                    <th
+                      key={column}
+                      scope="col"
+                      className={cn('px-2.5 py-2 font-normal whitespace-nowrap first:pl-0', isPrice(index) && 'text-right')}
+                    >
+                      {column}
+                    </th>
+                  ),
+                )}
               </tr>
             </thead>
             <tbody>
               {PRICE_ROWS.map((row) => (
-                <tr key={`${row.provider}/${row.model}`} className="border-t border-border align-top">
-                  <td className="px-3 py-2">{PROVIDER_NAMES[row.provider]}</td>
-                  <td className="px-3 py-2 font-mono whitespace-nowrap">{row.model}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{priceFormat.format(row.inputPerMTok)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{priceFormat.format(row.outputPerMTok)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{priceFormat.format(row.cacheReadPerMTok)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{priceFormat.format(row.cacheWritePerMTok)}</td>
-                  <td className="px-3 py-2 whitespace-nowrap">{row.asOf}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.source}</td>
+                <tr key={`${row.provider}/${row.model}`} className="border-t border-border align-top text-foreground">
+                  <th scope="row" className="py-2 pr-2.5 font-normal">
+                    {PROVIDER_NAMES[row.provider]}
+                  </th>
+                  <td className="px-2.5 py-2 font-mono text-[0.94em] whitespace-nowrap">{row.model}</td>
+                  {[row.inputPerMTok, row.outputPerMTok, row.cacheReadPerMTok, row.cacheWritePerMTok].map(
+                    (price, index) => (
+                      <td key={index} className="px-2.5 py-2 text-right">
+                        {formatPrice(price)}
+                      </td>
+                    ),
+                  )}
+                  <td className="px-2.5 py-2 whitespace-nowrap">{row.asOf}</td>
+                  <td className="min-w-40 px-2.5 py-2 text-muted-foreground max-md:min-w-72">{publicSource(row.source)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollTable>
       </Block>
 
-      <Block title="Budget">
+      <Block id="budget">
         <p>
           <code className="font-mono text-foreground">{EVAL_BUDGET_ENV_VAR}</code> caps the spend of a run (default{' '}
-          {budgetFormat.format(DEFAULT_EVAL_BUDGET_USD)}). Before every model call the harness estimates that call&apos;s
+          {formatBudget(DEFAULT_EVAL_BUDGET_USD)}). Before every model call the harness estimates that call&apos;s
           worst case (the request size in bytes / 2 as tokens at the highest input-side price, plus the maximum output
           tokens at the output price) and refuses the call if the spend so far plus that worst case could pass the cap.
           The rest of the suite is then skipped and the run is shown as partial.
         </p>
       </Block>
 
-      <Block title="Latency and run shape">
+      <Block id="latency">
         <p>
           Latency is the harness wall time of one case, from the start of its review to the result, over the reviews
           that finished; p50 and p95 are nearest-rank percentiles. Cases run one at a time through the same agent and
@@ -175,8 +187,8 @@ export default function EvalMethodology() {
         </p>
       </Block>
 
-      <Block title="Multi-agent mode">
-        <div className="space-y-2" data-testid="multi-agent-methodology">
+      <Block id="multi-agent">
+        <div className="space-y-2.5" data-testid="multi-agent-methodology">
           <p>
             A run is single-agent (one agent loop reviews the pull request; the default) or multi-agent (
             <code className="font-mono text-foreground">npm run eval -- --live --mode multi-agent</code>). The mode is
@@ -194,10 +206,10 @@ export default function EvalMethodology() {
           </ul>
           <p>
             Tokens, wall time, file reads and findings are limited per run in both modes, not per specialist. With the
-            limits the evals use, a run may use {countFormat.format(RUN_LIMITS.maxTotalTokens)} tokens and{' '}
-            {seconds(RUN_LIMITS.maxWallTimeMs)} of wall time, make {countFormat.format(RUN_LIMITS.maxFileReads)} file
+            limits the evals use, a run may use {formatNumber(RUN_LIMITS.maxTotalTokens)} tokens and{' '}
+            {seconds(RUN_LIMITS.maxWallTimeMs)} of wall time, make {formatNumber(RUN_LIMITS.maxFileReads)} file
             reads and report {RUN_LIMITS.maxFindings} findings in total.
-            Each specialist stops at {countFormat.format(SPLIT.specialist.maxTotalTokens)} tokens or after{' '}
+            Each specialist stops at {formatNumber(SPLIT.specialist.maxTotalTokens)} tokens or after{' '}
             {seconds(SPLIT.specialistWallMs)}; the verifier uses the tokens the specialists left and the rest of the wall
             time. Steps ({RUN_LIMITS.maxSteps}) and tool calls ({RUN_LIMITS.maxToolCalls}) are counted per specialist.
           </p>
@@ -214,7 +226,7 @@ export default function EvalMethodology() {
           <p>
             A verifier then checks each remaining finding: one model call per finding, without tools, shown the finding,
             the cited lines with up to {lines(VERIFIER_EXCERPT_CONTEXT_LINES)} of context on each side (at most{' '}
-            {countFormat.format(MAX_VERIFIER_EXCERPT_CHARS)} characters) and the file&apos;s diff near them. It keeps a
+            {formatNumber(MAX_VERIFIER_EXCERPT_CHARS)} characters) and the file&apos;s diff near them. It keeps a
             finding only when the code shown supports the issue at the cited lines, and drops it when the file or line is
             wrong, the described defect is not there, the claim depends on code the excerpt does not show, or it is a
             style nit reported as a defect. When the verifier gives no usable answer (its time or tokens are spent, its
@@ -234,7 +246,7 @@ export default function EvalMethodology() {
         </div>
       </Block>
 
-      <Block title="Nothing is made up">
+      <Block id="nothing-made-up">
         <p>
           Every result on this page comes from a committed results file of a real run of the full suite against a real
           AI provider. Simulated runs (the Mock provider) and runs over part of the suite are never published here, and
@@ -245,11 +257,24 @@ export default function EvalMethodology() {
   );
 }
 
-function Block({ title, children }: { title: string; children: ReactNode }) {
+/** The four price columns sit between the model and the date. */
+function isPrice(column: number): boolean {
+  return column >= 2 && column <= 5;
+}
+
+/** One part: its name in the margin, the text beside it, as in a finding's note. */
+function Block({ id, children }: { id: (typeof METHODOLOGY_PARTS)[number]['id']; children: ReactNode }) {
+  const title = METHODOLOGY_PARTS.find((part) => part.id === id)?.label;
   return (
-    <div className="space-y-2">
-      <h3 className="text-base font-semibold text-foreground">{title}</h3>
-      <div className="space-y-2 text-muted-foreground">{children}</div>
+    <div
+      id={id}
+      className={cn(
+        ANCHOR_CLASSES,
+        'grid gap-x-8 gap-y-2 border-t border-border py-5 first:border-t-0 first:pt-0 last:pb-0 xl:grid-cols-[10rem_minmax(0,1fr)]',
+      )}
+    >
+      <h3 className="font-semibold">{title}</h3>
+      <div className="min-w-0 space-y-2.5 text-foreground-soft [&_p]:max-w-[74ch] [&_ul]:max-w-[74ch]">{children}</div>
     </div>
   );
 }

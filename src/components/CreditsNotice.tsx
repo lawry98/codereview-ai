@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Ban, KeyRound, Sparkles } from 'lucide-react';
 import { z } from 'zod';
 
 import { CREDITS_ENDPOINT, type CreditsStatusBody } from '@/lib/run-protocol';
@@ -94,65 +93,34 @@ export interface CreditsNoticeProps {
   className?: string;
 }
 
-type Notice = { tone: 'info' | 'byok' | 'exhausted'; text: string; detail?: string } | null;
+export type CreditsTone = 'info' | 'byok' | 'exhausted' | 'none';
 
-function noticeFor({ credits, byokActive, exhausted }: CreditsNoticeProps): Notice {
-  if (byokActive) {
-    return { tone: 'byok', text: 'Using your own key: free runs are not used' };
-  }
-  // Any cap (visitor, IP or the shared daily one) ends free runs until the next UTC midnight.
-  if (exhausted || credits?.remaining === 0 || credits?.globalRemaining === 0) {
-    return {
-      tone: 'exhausted',
-      text: 'No free live runs left today.',
-      detail:
-        'Add your own API key to keep reviewing, or watch a recorded run (no key needed). ' +
-        'Free runs reset at midnight UTC.',
-    };
-  }
-  if (credits) {
-    return { tone: 'info', text: `${credits.remaining} of ${credits.limit} free live runs left today` };
-  }
-  return null;
+/** Any cap (visitor, IP or the shared daily one) ends free runs until the next UTC midnight. */
+export function creditsTone({ credits, byokActive, exhausted }: Omit<CreditsNoticeProps, 'className'>): CreditsTone {
+  if (byokActive) return 'byok';
+  if (exhausted || credits?.remaining === 0 || credits?.globalRemaining === 0) return 'exhausted';
+  return credits === null ? 'none' : 'info';
 }
 
-const ICONS = { info: Sparkles, byok: KeyRound, exhausted: Ban } as const;
-
 export default function CreditsNotice(props: CreditsNoticeProps) {
-  const notice = noticeFor(props);
-  const Icon = notice ? ICONS[notice.tone] : null;
+  const { credits, className } = props;
+  const tone = creditsTone(props);
 
   // The live region is always mounted, so screen readers announce changes to its text.
   return (
     <div
       role="status"
       aria-live="polite"
-      data-tone={notice?.tone ?? 'none'}
-      className={cn(
-        'text-sm',
-        notice?.tone === 'exhausted'
-          ? [
-              'rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900',
-              'dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200',
-            ]
-          : 'text-muted-foreground',
-        !notice && 'sr-only',
-        props.className,
-      )}
+      data-tone={tone}
+      className={cn('text-sm text-muted-foreground', tone === 'none' && 'sr-only', className)}
     >
-      {notice && Icon && (
-        <p className="flex items-start gap-2">
-          <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
-          <span>
-            <span className={cn(notice.tone === 'exhausted' && 'font-medium')}>{notice.text}</span>
-            {notice.detail && (
-              <>
-                {' '}
-                <span className="block">{notice.detail}</span>
-              </>
-            )}
-          </span>
-        </p>
+      {tone === 'byok' && 'Free live runs are not used.'}
+      {tone === 'info' && credits !== null && `${credits.remaining} of ${credits.limit} free live runs left today`}
+      {tone === 'exhausted' && (
+        <>
+          <strong className="font-medium text-foreground">No free live runs left today.</strong> They reset at midnight
+          UTC. Use your own API key, or watch a recorded review.
+        </>
       )}
     </div>
   );

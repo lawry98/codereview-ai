@@ -1,0 +1,68 @@
+'use client';
+
+import { ChevronDown, ChevronUp, Menu } from 'lucide-react';
+
+import { Button } from '@/components/ui/button';
+import { FINDINGS_LIST_ID } from '@/components/workspace/FindingsList';
+
+/** Below 1024px, where the list is far from the source: a bar at the bottom edge that walks the findings. */
+export default function FindingBar({
+  position,
+  count,
+  onStep,
+  onList,
+}: {
+  /** Of the selected finding, from 1. */
+  position: number;
+  count: number;
+  onStep: (by: 1 | -1) => void;
+  onList: () => void;
+}) {
+  const atStart = position <= 1;
+  const atEnd = position >= count;
+  return (
+    <nav
+      aria-label="Findings"
+      className="sticky bottom-0 z-(--z-header) border-t border-border bg-background pb-[env(safe-area-inset-bottom)] lg:hidden"
+    >
+      <div className="flex h-[calc(var(--control-h)+12px)] items-center gap-1 px-3 text-sm">
+        {/* aria-disabled, not disabled: the button under the thumb keeps its focus at either end. */}
+        <Button
+          type="button"
+          variant="quiet"
+          aria-disabled={atStart}
+          className="aria-disabled:opacity-50"
+          onClick={() => !atStart && onStep(-1)}
+        >
+          <ChevronUp aria-hidden />
+          Previous
+        </Button>
+        <p className="min-w-13 text-center whitespace-nowrap">
+          <strong className="font-semibold">{position}</strong> of {count}
+        </p>
+        <Button
+          type="button"
+          variant="quiet"
+          aria-disabled={atEnd}
+          className="aria-disabled:opacity-50"
+          onClick={() => !atEnd && onStep(1)}
+        >
+          Next
+          <ChevronDown aria-hidden />
+        </Button>
+        <Button asChild variant="quiet" className="ml-auto">
+          <a
+            href={`#${FINDINGS_LIST_ID}`}
+            onClick={(event) => {
+              event.preventDefault();
+              onList();
+            }}
+          >
+            <Menu aria-hidden />
+            List
+          </a>
+        </Button>
+      </div>
+    </nav>
+  );
+}

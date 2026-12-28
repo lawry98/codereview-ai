@@ -20,6 +20,8 @@ import {
 } from '@/core/evals/schema';
 import { getModelPrice, PRICE_TABLE } from '@/core/llm/pricing';
 
+import { publicSource } from '@/components/evals/EvalMethodology';
+
 import EvalsPage, { dynamic, metadata } from './page';
 
 vi.mock('@/core/evals/published', async (importOriginal) => {
@@ -148,14 +150,17 @@ describe('/evals page', () => {
     }
   });
 
-  it('without results says "No results yet", how to run npm run eval, and shows no metric', () => {
+  it('without results says so first, then how to run npm run eval, and shows no metric', () => {
     vi.mocked(getPublishedEvals).mockReturnValue(emptyIndex());
     const { container } = render(<EvalsPage />);
 
     const results = region('Results');
-    expect(within(results).getByRole('heading', { name: 'No results yet' })).toBeInTheDocument();
+    expect(within(results).getByRole('heading', { name: 'No results published yet' })).toBeInTheDocument();
     expect(results).toHaveTextContent('npm run eval -- --live');
+    expect(results).toHaveTextContent('None has been published so far');
     expect(results).toHaveTextContent('ANTHROPIC_API_KEY or OPENAI_API_KEY set');
+    // The commands are for the maintainer: closed at first.
+    expect(within(results).getByText('Run the benchmark yourself').closest('details')).not.toHaveAttribute('open');
     expect(results).toHaveTextContent('EVAL_BUDGET_USD caps spend (default $10)');
     expect(results).toHaveTextContent('Mock runs are simulated and never shown here');
     expect(results).toHaveTextContent('Add --mode multi-agent to benchmark the multi-agent reviewer');
@@ -176,6 +181,10 @@ describe('/evals page', () => {
     expect(benchmark).toHaveTextContent(`The suite has ${suite.caseCount} cases`);
     expect(benchmark).toHaveTextContent(`${suite.cleanCount} are clean`);
     expect(benchmark).toHaveTextContent(`${suite.bugCount} planted bugs`);
+    const figures = screen.getByText('planted bugs', { selector: 'dt' }).closest('dl')!;
+    expect([...figures.querySelectorAll('dd')].map((figure) => figure.textContent)).toEqual(
+      [suite.caseCount, suite.bugCount, suite.cleanCount, languages].map(String),
+    );
     expect(benchmark).toHaveTextContent(`${languages} languages`);
     expect(benchmark).toHaveTextContent(`${suite.demoCount} reused from the demo examples`);
     const byCategory = within(benchmark).getByRole('heading', { name: 'Planted bugs by category' }).parentElement!;
@@ -185,14 +194,35 @@ describe('/evals page', () => {
     expect(within(byCategory).queryByText('Refactoring')).toBeNull();
     const byLanguage = within(benchmark).getByRole('heading', { name: 'Cases by language' }).parentElement!;
     expect(within(byLanguage).getAllByRole('listitem')).toHaveLength(languages);
+    // Longest bar first.
+    const counts = within(byLanguage).getAllByRole('listitem').map((item) => Number(item.children[1].textContent));
+    expect(counts).toEqual([...counts].sort((a, b) => b - a));
   });
 
-  it('shows a real result from the index: metrics, partial badge and the suite-changed note', () => {
+  it('has a contents list whose links all lead somewhere', () => {
+    const { container } = render(<EvalsPage />);
+    const contents = screen.getByRole('navigation', { name: 'Contents' });
+    const targets = within(contents).getAllByRole('link').map((link) => link.getAttribute('href')!);
+    expect(targets).toEqual(expect.arrayContaining(['#results', '#benchmark', '#methodology', '#matching']));
+    for (const target of targets) expect(container.querySelector(target)).not.toBeNull();
+    // Nothing is published, and the list does not pretend otherwise.
+    expect(within(contents).getByRole('link', { name: 'Results None yet' })).toBeInTheDocument();
+  });
+
+  it('lists the published models in the contents', () => {
+    vi.mocked(getPublishedEvals).mockReturnValue(partialIndex());
+    const { container } = render(<EvalsPage />);
+    const link = screen.getByRole('link', { name: 'Anthropic claude-opus-5-5' });
+    expect(container.querySelector(link.getAttribute('href')!)).toContainElement(screen.getByTestId('eval-result'));
+    expect(screen.getByRole('link', { name: 'Results 1 run' })).toBeInTheDocument();
+  });
+
+  it('shows a real result from the index: metrics, partial label and the suite-changed note', () => {
     vi.mocked(getPublishedEvals).mockReturnValue(partialIndex());
     render(<EvalsPage />);
 
     const results = region('Results');
-    expect(within(results).queryByText('No results yet')).toBeNull();
+    expect(within(results).queryByText('No results published yet')).toBeNull();
     const card = within(results).getByTestId('eval-result');
     expect(within(card).getByTestId('eval-partial')).toHaveTextContent('Partial: 1 of 2 cases, stopped: budget');
     expect(within(card).getByText('Precision', { selector: 'dt' }).nextElementSibling).toHaveTextContent('1.000');
@@ -227,8 +257,10 @@ describe('/evals page', () => {
     for (const row of realRows) {
       const cells = within(prices).getByText(row.model).closest('tr')!;
       expect(cells).toHaveTextContent(row.asOf);
-      expect(cells).toHaveTextContent(row.source);
+      expect(cells).toHaveTextContent(publicSource(row.source));
     }
+    // The project's own ticket numbers are not for visitors.
+    expect(prices.textContent).not.toMatch(/P\d+-[A-Z]\d+/);
     expect(within(prices).queryByText('*')).toBeNull();
 
     const multiAgent = within(methodology).getByTestId('multi-agent-methodology');

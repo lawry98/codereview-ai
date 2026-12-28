@@ -1,11 +1,52 @@
 'use client';
 
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
+
+import type { Severity } from '@/core/review/schema';
 import type { ReviewTarget } from '@/core/source/types';
-import SimulatedNote from '@/components/review/SimulatedNote';
+import ActivityView from '@/components/activity/ActivityView';
+import FooterNote from '@/components/shell/FooterNote';
+import { findingMarkdown } from '@/components/source/finding-markdown';
+import ImprovedCode from '@/components/source/ImprovedCode';
 import SourcePane from '@/components/source/SourcePane';
 import { Button } from '@/components/ui/button';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
+import Announcer from '@/components/workspace/Announcer';
+import FilterBar, { hasFilters, type FilterName } from '@/components/workspace/FilterBar';
+import FindingBar from '@/components/workspace/FindingBar';
+import FindingsList from '@/components/workspace/FindingsList';
+import LeftOutList from '@/components/workspace/LeftOutList';
+import PaneTabs, { BARS, paneTabs, type PaneTab } from '@/components/workspace/PaneTabs';
+import Readout from '@/components/workspace/Readout';
+import { EndNote, ReviewIdentity } from '@/components/workspace/ReviewSheet';
+import RunDetails from '@/components/workspace/RunDetails';
+import RunStatusBlock from '@/components/workspace/RunStatusBlock';
+import SheetTools from '@/components/workspace/SheetTools';
+import ShortcutsDialog from '@/components/workspace/ShortcutsDialog';
+import Splitter from '@/components/workspace/Splitter';
+import {
+  clearHashFinding,
+  resolveSelection,
+  setHashFinding,
+  useHashFinding,
+} from '@/components/workspace/use-selection';
+import { useSheetWidth } from '@/components/workspace/use-sheet-width';
+import { useShortcuts, useShortcutsEnabled } from '@/components/workspace/use-shortcuts';
+import { DESKTOP_QUERY } from '@/hooks/use-media-query';
+import { SEVERITY_LABELS } from '@/lib/categories';
 import type { DemoSourceFile } from '@/lib/demo-source';
-import type { ReviewModel } from '@/lib/review-model';
+import { formatShortLocation, pluralise } from '@/lib/format';
+import {
+  filterFindings,
+  filterOptions,
+  NO_FILTERS,
+  type FindingFilters,
+  type FindingView,
+  type OpenedFile,
+  type ReviewModel,
+} from '@/lib/review-model';
+import { cn, copyToClipboard } from '@/lib/utils';
 import type { SupportedLanguage } from '@/types';
 
 /** What the source pane has to show. */
@@ -49,52 +90,580 @@ export interface ReviewWorkspaceProps {
   };
 }
 
-/** STUB (phase A): the contract with just enough markup to build and test against. B1 replaces the body. */
-export default function ReviewWorkspace({ model, title, source, playback, actions }: ReviewWorkspaceProps) {
-  const { newReview } = actions;
+const SHEET_ID = 'review-summary';
+
+/** A selection that has to be brought into view. A new object is a new request, even for the same finding. */
+interface Reveal {
+  id: string;
+  /** Scroll the source to it. Not when it was chosen there. */
+  source: boolean;
+  /** Where focus goes: its row, its note, or nowhere. */
+  focus: 'row' | 'note' | null;
+}
+
+/**
+ * A review, from its first event to its saved result: the marked-up listing. The left sheet lists the findings by
+ * severity, the pane shows them where they are, and one selection moves both. The sheet scrolls by itself; the pane
+ * scrolls with the window. Below 1024px the two stand in one column and a bar at the bottom walks the findings.
+ */
+export default function ReviewWorkspace({
+  model,
+  title,
+  target,
+  source,
+  playback,
+  replaySpeed,
+  startedAt = null,
+  shareId,
+  saved,
+  actions,
+}: ReviewWorkspaceProps) {
+  const running = model.phase === 'running';
+
+  const [filters, setFilters] = useState<FindingFilters>(NO_FILTERS);
+  const filtered = hasFilters(filters);
+  const visible = useStableList(
+    useMemo(() => filterFindings(model, filters), [model, filters]),
+    sameItem,
+  );
+  const openedFiles = useStableList(model.openedFiles, sameOpenedFile);
+  const options = useMemo(() => filterOptions(model, filters), [model, filters]);
+
+  const hashId = useHashFinding();
+  const selectedId = resolveSelection(model, visible, hashId, playback !== 'saved');
+  const isVisible = (id: string) => visible.some((view) => view.finding.id === id);
+  const isLeftOut = (id: string) => model.leftOut.some((view) => view.finding.id === id);
+
+  const [chosenTab, setTab] = useState<PaneTab>('source');
+  const tabs = paneTabs(source, model.timeline !== null);
+  const tab = tabs.some(({ value }) => value === chosenTab) ? chosenTab : 'source';
+  const [wrap, setWrap] = useState(true);
+  // Files stand in path order while a run goes on, and stay there when it ends: what is being read does not move.
+  const [ranHere, setRanHere] = useState(running);
+  if (running && !ranHere) setRanHere(true);
+
+  // A link to a dropped finding opens the list it is in, until the visitor opens or closes that list.
+  const [leftOutChosen, setLeftOutOpen] = useState<boolean | null>(null);
+  const leftOutOpen = leftOutChosen ?? (hashId !== null && isLeftOut(hashId) && !isVisible(hashId));
+
+  const [note, setNote] = useState<{ text: string } | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const shortcutsEnabled = useShortcutsEnabled();
+  const { style: widthStyle } = useSheetWidth();
+
+  const sheetRef = useRef<HTMLElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const paneRef = useRef<HTMLElement>(null);
+
+  /* ---- Selection ---- */
+
+  const [reveal, setReveal] = useState<Reveal | null>(null);
+  /** The last address this component has dealt with: its own changes, and those of Back and links once handled. */
+  const handledHash = useRef<string | null>(null);
+
+  const select = useCallback((id: string, history: 'push' | 'replace', how: Omit<Reveal, 'id'>) => {
+    handledHash.current = id;
+    setHashFinding(id, history);
+    setTab('source');
+    setReveal({ id, ...how });
+  }, []);
+
+  const openRow = useCallback(
+    (id: string, byKeyboard: boolean) => select(id, 'push', { source: true, focus: byKeyboard ? 'note' : null }),
+    [select],
+  );
+  const selectInSource = useCallback((id: string) => select(id, 'push', { source: false, focus: null }), [select]);
+
+  /** Moves along the list, from the row that has focus if there is one. */
+  const step = (by: 1 | -1, focus: Reveal['focus']) => {
+    const from = rowId(listRef.current, document.activeElement) ?? selectedId;
+    const index = visible.findIndex((view) => view.finding.id === from);
+    const next = visible[index === -1 ? 0 : index + by];
+    if (next !== undefined) select(next.finding.id, 'replace', { source: true, focus });
+    return next;
+  };
+
+  const stepByKey = (by: 1 | -1) => step(by, paneRef.current?.contains(document.activeElement) ? 'note' : 'row');
+
+  /** From the bar, where focus stays on the button: say where it went. */
+  const stepByBar = (by: 1 | -1) => {
+    const next = step(by, null);
+    if (next === undefined) return;
+    const { finding } = next;
+    const place = finding.file === null ? null : formatShortLocation(finding.file, finding.line);
+    const position = `${visible.indexOf(next) + 1} of ${visible.length}`;
+    setNote({ text: [position, SEVERITY_LABELS[finding.severity], place].filter(Boolean).join(', ') });
+  };
+
+  /** Shows a finding named elsewhere (Activity, "Merged into f1"), wherever it is now. */
+  const openFinding = (id: string) => {
+    if (!isVisible(id)) {
+      if (isLeftOut(id)) {
+        setLeftOutOpen(true);
+        setReveal({ id, source: false, focus: 'row' });
+        return;
+      }
+      if (!model.kept.some((view) => view.finding.id === id)) return;
+      setFilters(NO_FILTERS);
+    }
+    select(id, 'push', { source: true, focus: 'note' });
+  };
+
+  useEffect(() => {
+    if (reveal === null) return;
+    const { id, source: scrollSource, focus } = reveal;
+    const row = findRow(listRef.current, id) ?? findLeftOutRow(sheetRef.current, id);
+    if (row !== null) scrollSheetTo(sheetRef.current, row);
+    if (scrollSource) scrollSourceTo(paneRef.current, id);
+    if (focus === 'note' && focusNote(paneRef.current, id)) return;
+    if (focus !== null && row !== null) focusRow(row, { show: !scrollSource });
+  }, [reveal]);
+
+  // The address changed without us: the page opened with a hash, or the visitor went Back.
+  useEffect(() => {
+    if (hashId === handledHash.current) return;
+    handledHash.current = hashId;
+    if (hashId === null || selectedId === null) return;
+    const target = model.leftOut.find((view) => view.finding.id === hashId)?.mergedInto;
+    if (selectedId !== hashId && selectedId !== target) {
+      // A dropped finding is in "Left out", and the browser has gone there. It moves the window too, for nothing.
+      if (isWide()) requestAnimationFrame(() => window.scrollTo(0, 0));
+      return;
+    }
+    const row = findRow(listRef.current, selectedId);
+    if (row !== null) scrollSheetTo(sheetRef.current, row);
+    // After the browser has restored the scroll position it kept for this entry.
+    requestAnimationFrame(() => scrollSourceTo(paneRef.current, selectedId));
+  }, [hashId, selectedId, model.leftOut]);
+
+  // Findings of a new run get the same ids: a selection from before must not pick one of them as it lands.
+  useEffect(() => {
+    if (running) clearHashFinding();
+  }, [running]);
+
+  // The first finding of a run opens in the pane, once, for a visitor who is still at the top. Nothing moves after that.
+  const followed = useRef(false);
+  useEffect(() => {
+    if (!ranHere || selectedId === null || followed.current) return;
+    followed.current = true;
+    if (isWide() && window.scrollY === 0) scrollSourceTo(paneRef.current, selectedId);
+  }, [ranHere, selectedId]);
+
+  /* ---- Filters ---- */
+
+  const applyFilters = (next: FindingFilters) => {
+    const shown = filterFindings(model, next);
+    setFilters(next);
+    setNote({ text: hasFilters(next) ? `${pluralise(shown.length, 'finding')} shown` : 'All findings shown' });
+    if (shown.length === 0 || shown.some((view) => view.finding.id === selectedId)) return;
+    // On small screens the source is below the list, and the visitor is at the list.
+    select(shown[0].finding.id, 'replace', { source: isWide(), focus: null });
+  };
+  const toggleFilter = (name: FilterName, value: string) => {
+    const values = new Set<string>(filters[name]);
+    if (!values.delete(value)) values.add(value);
+    applyFilters({ ...filters, [name]: values });
+  };
+  const clearFilters = () => {
+    applyFilters(NO_FILTERS);
+    // The button that did this goes with the filters: the list takes its focus.
+    const stays = model.kept.some((view) => view.finding.id === selectedId);
+    const back = stays ? selectedId : model.kept[0]?.finding.id;
+    if (back != null) setReveal({ id: back, source: !stays && isWide(), focus: 'row' });
+  };
+
+  /* ---- Pane ---- */
+
+  const tabScroll = useRef<Partial<Record<PaneTab, number>>>({});
+  const focusTab = useRef(false);
+  const shownTab = useRef(tab);
+  const changeTab = (next: PaneTab) => {
+    tabScroll.current[tab] = window.scrollY;
+    setTab(next);
+  };
+  useLayoutEffect(() => {
+    if (shownTab.current === tab) return;
+    shownTab.current = tab;
+    const pane = paneRef.current;
+    if (pane === null) return;
+    // Each tab keeps its place; a new one starts at the top of the pane when that is out of view.
+    const paneTop = pane.getBoundingClientRect().top + window.scrollY - headerHeight(pane);
+    const place = tabScroll.current[tab] ?? Math.min(window.scrollY, paneTop);
+    if (Math.abs(place - window.scrollY) >= 1) window.scrollTo(0, place);
+    if (focusTab.current) {
+      pane.querySelector<HTMLElement>('[role="tab"][data-state="active"]')?.focus({ preventScroll: true });
+    }
+    focusTab.current = false;
+  }, [tab]);
+
+  const toggleActivity = () => {
+    if (model.timeline === null) return;
+    // What has focus in the pane is about to go: its tab takes over.
+    focusTab.current = paneRef.current?.contains(document.activeElement) === true;
+    changeTab(tab === 'activity' ? 'source' : 'activity');
+  };
+
+  const copySelected = async () => {
+    const finding = visible.find((view) => view.finding.id === selectedId)?.finding;
+    if (finding === undefined) return;
+    const { fixedCode } = finding;
+    if (await copyToClipboard(fixedCode || findingMarkdown(finding))) {
+      toast.success(fixedCode ? 'Code copied' : 'Finding copied');
+    } else {
+      toast.error('Your browser blocked copying. Select the text and copy it by hand.');
+    }
+  };
+
+  useShortcuts(shortcutsEnabled, {
+    j: () => void stepByKey(1),
+    k: () => void stepByKey(-1),
+    c: () => void copySelected(),
+    a: toggleActivity,
+    '?': () => setShortcutsOpen(true),
+  });
+
+  /* ---- Focus ---- */
+
+  // A control that disappears while it has focus (Stop when the review ends, Replay when it starts) leaves the keyboard
+  // nowhere. The title takes over. Nothing moves for a visitor whose focus was elsewhere.
+  const focusInSheet = useRef(false);
+  useEffect(() => {
+    if (!focusInSheet.current || document.activeElement !== document.body) return;
+    sheetRef.current?.querySelector('h1')?.focus({ preventScroll: true });
+  }, [model.phase]);
+
+  /* ---- Actions that start over ---- */
+
+  const startOver = (action: (() => void) | undefined) =>
+    action &&
+    (() => {
+      clearHashFinding();
+      setFilters(NO_FILTERS);
+      setTab('source');
+      setLeftOutOpen(null);
+      followed.current = false;
+      if (window.scrollY > 0) window.scrollTo(0, 0);
+      action();
+    });
+  const sheetActions: ReviewWorkspaceProps['actions'] = {
+    ...actions,
+    newReview: { ...actions.newReview, onClick: startOver(actions.newReview.onClick) },
+    onReplay: startOver(actions.onReplay),
+    onRunAgain: startOver(actions.onRunAgain),
+    onEditCode: startOver(actions.onEditCode),
+  };
+
+  const finished = model.phase === 'done' || model.phase === 'stopped_early';
+  const partial = !running && !finished;
+  const anyFinding = model.kept.length + model.leftOut.length > 0;
+
   return (
-    <div data-phase={model.phase} className="grid lg:grid-cols-[var(--sheet-w)_minmax(0,1fr)]">
-      <aside aria-label="Review summary" className="space-y-3 p-5">
-        {newReview.href !== undefined ? (
-          <Button asChild variant="quiet" size="sm">
-            <a href={newReview.href}>{newReview.label}</a>
-          </Button>
+    <div
+      data-phase={model.phase}
+      style={widthStyle}
+      className="lg:grid lg:grid-cols-[var(--sheet-w)_0_minmax(0,1fr)] lg:items-start"
+    >
+      <aside
+        ref={sheetRef}
+        id={SHEET_ID}
+        aria-label="Review summary"
+        onFocus={() => {
+          focusInSheet.current = true;
+        }}
+        onBlur={() => {
+          focusInSheet.current = false;
+        }}
+        className={cn(
+          '@container/sheet flex min-w-0 flex-col',
+          'lg:scrollbar-thin lg:sticky lg:top-(--header-h) lg:h-[calc(100dvh-var(--header-h))] lg:overflow-x-hidden lg:overflow-y-auto',
+          // Its edge is a shadow inside it, not a border, so the selected row can cover it.
+          'lg:shadow-[inset_-1px_0_0_var(--border)]',
+          // The page keeps room for its sticky bars when it scrolls to what gets focus. The sheet is beside those bars, so
+          // it takes that room back, or Tab would move the source. Its own room is the tool row's height.
+          `lg:scroll-pt-[calc(var(--bars)+var(--panebar-h))] lg:**:-scroll-mt-(--bars) ${BARS}`,
+        )}
+      >
+        <SheetTools running={running} offerRunAgain={finished} shareId={shareId} actions={sheetActions} />
+        <ReviewIdentity
+          model={model}
+          title={title}
+          target={target}
+          source={source}
+          playback={playback}
+          saved={saved}
+        />
+        {model.live !== null && (
+          <RunStatusBlock
+            live={model.live}
+            reported={model.tally.reported}
+            playback={playback}
+            replaySpeed={replaySpeed}
+            startedAt={playback === 'live' ? startedAt : null}
+          />
+        )}
+        <EndNote model={model} onRunAgain={sheetActions.onRunAgain} />
+
+        <h2 className={partial && anyFinding ? 'px-4 pt-3.5 text-sm font-semibold md:px-5' : 'sr-only'}>
+          {partial && anyFinding ? 'Found before it stopped' : 'Findings'}
+        </h2>
+        {(anyFinding || finished) && (
+          <Readout
+            counts={model.counts}
+            options={options.severity}
+            selected={filters.severity}
+            score={model.score}
+            onToggle={(severity: Severity) => toggleFilter('severity', severity)}
+          />
+        )}
+        {anyFinding && (
+          <FilterBar
+            options={options}
+            filters={filters}
+            shown={visible.length}
+            arriving={model.live?.stage === 'starting' || model.live?.stage === 'reviewing'}
+            onToggle={toggleFilter}
+            onClear={clearFilters}
+          />
+        )}
+        {visible.length > 0 ? (
+          <FindingsList
+            ref={listRef}
+            findings={visible}
+            selectedId={selectedId}
+            landing={running}
+            onOpen={openRow}
+            onStep={(by) => void step(by, 'row')}
+          />
         ) : (
-          <Button type="button" variant="quiet" size="sm" onClick={newReview.onClick}>
-            {newReview.label}
-          </Button>
+          <EmptyList model={model} filtered={filtered} spaced={!anyFinding} onClear={clearFilters} />
         )}
-        {actions.onStop && model.phase === 'running' && (
-          <Button type="button" variant="outline" size="sm" onClick={actions.onStop}>
-            Stop
-          </Button>
-        )}
-        {actions.onSkip && model.phase === 'running' && (
-          <Button type="button" variant="outline" size="sm" onClick={actions.onSkip}>
-            Skip to results
-          </Button>
-        )}
-        {actions.onReplay && model.phase !== 'running' && (
-          <Button type="button" variant="quiet" size="sm" onClick={actions.onReplay}>
-            Replay
-          </Button>
-        )}
-        <h1 tabIndex={-1} className="text-lg font-semibold">
-          {title}
-        </h1>
-        {model.simulated && <SimulatedNote kind={playback === 'live' ? 'live' : 'recorded'} />}
-        {model.live && <p>{model.live.label}</p>}
-        {model.summary && <p>{model.summary}</p>}
-        {model.failure && <p role="alert">{model.failure.message}</p>}
-        <ul aria-label="Findings">
-          {model.kept.map(({ finding }) => (
-            <li key={finding.id} data-finding-id={finding.id}>
-              <a href={`#${finding.id}`}>{finding.issue}</a>
-            </li>
-          ))}
-        </ul>
+        <div className="shrink-0 px-2 pt-2 pb-5 empty:hidden md:px-3">
+          <LeftOutList
+            leftOut={model.leftOut}
+            tally={model.tally}
+            open={leftOutOpen}
+            listed={isVisible}
+            onOpenChange={setLeftOutOpen}
+            onOpenFinding={openFinding}
+          />
+          <RunDetails model={model} saved={saved} />
+        </div>
+        <div className="mt-auto shrink-0 px-4 pt-4 pb-3.5 md:px-5">
+          <p className="mb-1.5 text-xs text-muted-foreground">
+            <Button type="button" variant="link" className="touch-target" onClick={() => setShortcutsOpen(true)}>
+              Keyboard shortcuts
+            </Button>
+          </p>
+          <FooterNote />
+        </div>
       </aside>
-      <SourcePane source={source} findings={model.kept} openedFiles={model.openedFiles} running={model.live !== null} />
+
+      <Splitter controls={SHEET_ID} />
+
+      <section
+        ref={paneRef}
+        aria-label="Source"
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || event.defaultPrevented) return;
+          const id = (event.target as Element).closest('[data-finding-id]')?.getAttribute('data-finding-id');
+          const row = id == null ? null : findRow(listRef.current, id);
+          if (row === null) return;
+          event.preventDefault();
+          scrollSheetTo(sheetRef.current, row);
+          focusRow(row, { show: true });
+        }}
+        className="min-w-0 bg-surface-code max-lg:border-t max-lg:border-border lg:min-h-[calc(100dvh-var(--header-h))]"
+      >
+        <Tabs value={tab} onValueChange={(value) => changeTab(value as PaneTab)}>
+          <PaneTabs
+            tabs={tabs}
+            active={tab}
+            source={source}
+            findings={visible}
+            openedFiles={openedFiles}
+            running={running}
+            wrap={wrap}
+            onWrapChange={setWrap}
+          />
+          {/* The source stays mounted, so what was unfolded is still open when Activity is closed. */}
+          <TabsContent value="source" forceMount hidden={tab !== 'source'}>
+            <h2 className="sr-only">{tabs[0].label}</h2>
+            <SourcePane
+              source={source}
+              findings={visible}
+              filtered={filtered}
+              openedFiles={openedFiles}
+              selectedId={selectedId}
+              onSelect={selectInSource}
+              running={running}
+              wrap={wrap}
+              order={ranHere ? 'path' : 'severity'}
+            />
+          </TabsContent>
+          {source.kind === 'snippet' && source.improvedCode && (
+            <TabsContent value="improved">
+              <h2 className="sr-only">Improved version</h2>
+              <ImprovedCode
+                original={source.code}
+                improved={source.improvedCode}
+                language={source.language}
+                wrap={wrap}
+              />
+            </TabsContent>
+          )}
+          {model.timeline !== null && (
+            <TabsContent value="activity">
+              <h2 className="sr-only">Activity</h2>
+              <ActivityView timeline={model.timeline} running={running} onOpenFinding={openFinding} />
+            </TabsContent>
+          )}
+        </Tabs>
+      </section>
+
+      {visible.length > 0 && (
+        <FindingBar
+          position={visible.findIndex((view) => view.finding.id === selectedId) + 1}
+          count={visible.length}
+          onStep={stepByBar}
+          onList={() => {
+            const row = selectedId === null ? null : findRow(listRef.current, selectedId);
+            if (row === null) return;
+            row.scrollIntoView({ block: 'center' });
+            focusRow(row, { show: false });
+          }}
+        />
+      )}
+      <Announcer model={model} playback={playback} note={note} />
+      <ShortcutsDialog
+        open={shortcutsOpen}
+        enabled={shortcutsEnabled}
+        hasActivity={model.timeline !== null}
+        onOpenChange={setShortcutsOpen}
+      />
     </div>
   );
+}
+
+/** What stands in place of the list when it has no rows. */
+function EmptyList({
+  model,
+  filtered,
+  spaced,
+  onClear,
+}: {
+  model: ReviewModel;
+  filtered: boolean;
+  /** Nothing but the readout is above it. */
+  spaced: boolean;
+  onClear: () => void;
+}) {
+  const boxClasses = cn('shrink-0 border-y border-border px-4 py-3.5 md:px-5', spaced && 'mt-3.5');
+  if (filtered) {
+    return (
+      <div className={boxClasses}>
+        <p>No findings match these filters.</p>
+        <Button type="button" variant="outline" size="sm" className="mt-2.5" onClick={onClear}>
+          Clear filters
+        </Button>
+      </div>
+    );
+  }
+  const noteClasses = 'shrink-0 px-4 pt-3.5 text-sm text-muted-foreground md:px-5';
+  switch (model.phase) {
+    case 'running':
+      return (
+        <p className={noteClasses}>
+          {model.timeline === null
+            ? 'Findings appear here when the review is done.'
+            : 'Findings appear here as they are reported.'}
+        </p>
+      );
+    case 'done':
+    case 'stopped_early':
+      return <p className={boxClasses}>No issues found.</p>;
+    default:
+      return <p className={noteClasses}>No findings were reported before it stopped.</p>;
+  }
+}
+
+/* ---- Lists that keep their identity ------------------------------------------------------------------------------- */
+
+/** The previous array while its items are the same, so a run's many events do not render rows they do not change. */
+function useStableList<T>(next: readonly T[], same: (a: T, b: T) => boolean): readonly T[] {
+  const [kept, setKept] = useState(next);
+  if (kept === next) return kept;
+  if (kept.length === next.length && kept.every((item, index) => same(item, next[index]))) return kept;
+  setKept(next);
+  return next;
+}
+
+const sameItem = (a: FindingView, b: FindingView) => a === b;
+const sameOpenedFile = (a: OpenedFile, b: OpenedFile) =>
+  a.path === b.path && a.startLine === b.startLine && a.endLine === b.endLine;
+
+/* ---- Rows, notes and scrolling ------------------------------------------------------------------------------------ */
+
+/** The sheet and the source stand side by side. Read when something happens; the layout itself is CSS. */
+function isWide(): boolean {
+  return window.matchMedia?.(DESKTOP_QUERY).matches ?? false;
+}
+
+// Ids come from the event stream, so they are compared with the attribute's value and never put into a selector.
+function byFindingId(root: HTMLElement | null, attribute: string, id: string): HTMLElement | null {
+  const elements = root?.querySelectorAll<HTMLElement>(`[${attribute}]`) ?? [];
+  return [...elements].find((element) => element.getAttribute(attribute)?.split(' ').includes(id)) ?? null;
+}
+
+const findRow = (list: HTMLElement | null, id: string) => byFindingId(list, 'data-finding-id', id);
+const findLeftOutRow = (sheet: HTMLElement | null, id: string) => byFindingId(sheet, 'data-dropped-finding-id', id);
+
+/** The finding of the row that holds `element`. */
+function rowId(list: HTMLElement | null, element: Element | null): string | null {
+  if (element === null || !list?.contains(element)) return null;
+  return element.closest('[data-finding-id]')?.getAttribute('data-finding-id') ?? null;
+}
+
+/**
+ * Scrolls the sheet, and only the sheet, as little as needed to show a row. On small screens the sheet does not scroll,
+ * so nothing happens and the visitor stays where they are.
+ */
+function scrollSheetTo(sheet: HTMLElement | null, row: HTMLElement): void {
+  if (sheet === null || sheet.scrollHeight <= sheet.clientHeight) return;
+  const view = sheet.getBoundingClientRect();
+  const box = row.getBoundingClientRect();
+  const top = view.top + (sheet.firstElementChild?.getBoundingClientRect().height ?? 0);
+  if (box.top < top) sheet.scrollTop -= top - box.top;
+  else if (box.bottom > view.bottom) sheet.scrollTop += box.bottom - view.bottom;
+}
+
+/**
+ * Focuses a row. `show` brings it into view where the list scrolls with the window; beside the source it always is in
+ * view by now, and the browser's own scrolling would move more than needed.
+ */
+function focusRow(row: HTMLElement, { show }: { show: boolean }): void {
+  (row.querySelector('a') ?? row).focus({ preventScroll: true });
+  if (show && !isWide()) row.scrollIntoView?.({ block: 'nearest' });
+}
+
+/** Brings the first line of a finding's range to the top of the pane, at once. Its scroll margin leaves the context. */
+function scrollSourceTo(pane: HTMLElement | null, id: string): void {
+  const first = byFindingId(pane, 'data-finding-start', id) ?? findNote(pane, id);
+  first?.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+}
+
+function findNote(pane: HTMLElement | null, id: string): HTMLElement | null {
+  const element = document.getElementById(id);
+  return element !== null && pane?.contains(element) ? element : null;
+}
+
+/** Moves focus to the heading of an open note; false when there is none to take it. */
+function focusNote(pane: HTMLElement | null, id: string): boolean {
+  const heading = findNote(pane, id)?.querySelector<HTMLElement>('[data-finding-heading]');
+  heading?.focus({ preventScroll: true });
+  return heading != null;
+}
+
+/** The space the page header takes at the top of the window: the pane bar sticks right below it. */
+function headerHeight(pane: HTMLElement): number {
+  return Number.parseFloat(getComputedStyle(pane).getPropertyValue('--header-h')) || 0;
 }

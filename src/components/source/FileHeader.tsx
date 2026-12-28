@@ -1,0 +1,84 @@
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import type { ReactNode } from 'react';
+
+import { IN_STICKY_BAR } from '@/components/source/layout-classes';
+import { cn } from '@/lib/utils';
+
+/** Below the header and the bar above the pane. A page whose bar has another height says so in `--source-bar-h`. */
+export const STICKY_TOP = 'top-[calc(var(--header-h)+var(--source-bar-h,var(--panebar-h)))]';
+
+/**
+ * The bar of one file. It stays in view while its lines scroll by, and the whole bar opens and closes the file. Without
+ * `onToggle` there is nothing to open.
+ */
+export default function FileHeader({
+  path,
+  open = false,
+  onToggle,
+  meta,
+  link,
+  note,
+}: {
+  path: string;
+  open?: boolean;
+  onToggle?: () => void;
+  /** What changed: "New file, 40 lines". */
+  meta?: ReactNode;
+  link?: ReactNode;
+  /** Right-aligned: "2 findings". */
+  note?: ReactNode;
+}) {
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <div
+      className={cn(
+        'sticky z-5 flex h-9 items-center gap-3.5 border-b border-border bg-surface-code pr-5 font-sans text-sm text-muted-foreground max-md:h-11 pointer-coarse:h-11',
+        '@max-[600px]/pane:gap-2.5 @max-[600px]/pane:pr-3',
+        STICKY_TOP,
+      )}
+    >
+      <h3 className="flex h-full min-w-0 text-code">
+        {onToggle === undefined ? (
+          <span className="flex min-w-0 items-center pl-(--gutter-mark)">
+            <FilePath path={path} />
+          </span>
+        ) : (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={onToggle}
+            className={cn('flex min-w-0 items-center outline-offset-[-2px] after:absolute after:inset-0', IN_STICKY_BAR)}
+          >
+            <span className="flex w-(--gutter-mark) shrink-0 justify-center">
+              <Chevron aria-hidden className="size-4 max-md:size-3.5" />
+            </span>
+            <FilePath path={path} />
+          </button>
+        )}
+      </h3>
+      {meta !== undefined && <span className="shrink-0 whitespace-nowrap @max-[480px]/pane:sr-only">{meta}</span>}
+      {link}
+      {note !== undefined && <span className="ml-auto shrink-0 whitespace-nowrap">{note}</span>}
+    </div>
+  );
+}
+
+/** A path that gives way from the left, so the file name goes last. The full path is in the title and in the name. */
+function FilePath({ path }: { path: string }) {
+  const nameStart = path.lastIndexOf('/') + 1;
+  const directory = path.slice(0, nameStart);
+  return (
+    <span title={path} className="relative flex min-w-0 font-mono font-medium text-foreground">
+      <span className="sr-only">{path}</span>
+      {directory !== '' && (
+        // Right to left only decides which end is cut; `bdi` keeps the text itself in order.
+        <span aria-hidden dir="rtl" className="shrink-[9999] truncate">
+          <bdi dir="ltr">{directory}</bdi>
+        </span>
+      )}
+      <span aria-hidden className="truncate">
+        {path.slice(nameStart)}
+      </span>
+    </span>
+  );
+}
