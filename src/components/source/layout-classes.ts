@@ -11,9 +11,3 @@ export const CODE_INSET = 'pl-[calc(var(--gutter)+2px)] pr-6 @max-[600px]/pane:p
 
 /** Interface text between lines of code: the code around it resets the word spacing of the page and keeps its spaces. */
 export const PROSE_IN_CODE = 'font-sans [word-spacing:0.045em] whitespace-normal';
-
-/**
- * For controls inside a bar that is stuck under the header. The page's `scroll-padding-top` (globals.css) covers those
- * bars, so without this a Tab to a control that is in plain view would scroll the page by the height of the bars.
- */
-export const IN_STICKY_BAR = '-scroll-mt-[calc(var(--header-h)+var(--panebar-h)+44px)]';

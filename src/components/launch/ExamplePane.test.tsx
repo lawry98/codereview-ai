@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ExamplePane, { ExampleDetails, type ExampleViewProps } from '@/components/launch/ExamplePane';
-import { makeExample } from '@/components/launch/example-fixture';
+import { makeExample } from '@/test/example-fixture';
 import { DEMO_EXAMPLES_MESSAGES } from '@/components/launch/use-demo-examples';
 import type { UseDemoSource } from '@/components/source/use-demo-source';
 

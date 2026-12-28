@@ -50,7 +50,7 @@ export default function ExamplePane({ example, source, actions }: ExampleViewPro
         </div>
         <ExampleActions {...actions} example={example} className="max-w-96" />
       </div>
-      <div className="sticky top-(--header-h) z-(--z-sticky) flex h-(--panebar-h) items-center border-y border-border bg-surface-code pr-6 pl-(--gutter) text-sm">
+      <div className="stays-in-view sticky top-(--header-h) z-(--z-sticky) flex h-(--panebar-h) items-center border-y border-border bg-surface-code pr-6 pl-(--gutter) text-sm">
         <PlantedBugs example={example} revealed={revealed} onToggle={() => setRevealed(!revealed)} />
       </div>
       {revealed && <AnswerKey bugs={example.bugs} sourceBelow={body !== null} />}
@@ -115,7 +115,7 @@ function PlantedBugs({
     <p className="text-muted-foreground">
       {count === 1 ? '1 bug is' : `${count} bugs are`} planted in this change.{' '}
       {!revealed && `Can you find ${count === 1 ? 'it' : 'them'}? `}
-      <Button type="button" variant="link" aria-expanded={revealed} onClick={onToggle} className="touch-target">
+      <Button type="button" variant="link" size="sm" aria-expanded={revealed} onClick={onToggle}>
         {revealed ? 'Hide planted bugs' : 'Reveal planted bugs'}
       </Button>
     </p>

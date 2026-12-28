@@ -50,9 +50,16 @@ export const METHODOLOGY_PARTS = [
   { id: 'nothing-made-up', label: 'Nothing is made up' },
 ] as const;
 
-/** A price row's source without the project's own ticket numbers, which mean nothing to a visitor. */
+/**
+ * A price row's source for a visitor. The table in core also speaks to whoever runs the evals: which file the price was
+ * read from, what to do before a run, and the project's own ticket numbers. What stays is where the price is from and
+ * whether it was checked.
+ */
 export function publicSource(source: string): string {
-  return source.replace(/ ?\((?:P\d+-[A-Z]\d+)\)/g, '');
+  return source
+    .replace(/ ?\(P\d+-[A-Z]\d+\)/g, '')
+    .replace(/, not verified in this environment(?:: confirm before a live run)?/, ', not checked against the current price list')
+    .replace(/ \([^()]*\bcached (\d{4}-\d{2}-\d{2})\)/, ', as of $1');
 }
 
 export default function EvalMethodology() {

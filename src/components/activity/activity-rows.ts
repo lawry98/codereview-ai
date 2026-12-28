@@ -463,7 +463,7 @@ export function resultText(name: string, input: unknown, result: ToolResultEvent
 /** A verdict's reason as a sentence, without the words its label already says. */
 export function verdictReason(event: VerdictEvent): string {
   const { reason } = event;
-  return reason.startsWith(NOT_VERIFIED_PREFIX) ? capitalise(reason.slice(NOT_VERIFIED_PREFIX.length)) : reason;
+  return capitalise(reason.startsWith(NOT_VERIFIED_PREFIX) ? reason.slice(NOT_VERIFIED_PREFIX.length) : reason);
 }
 
 /** What one test run of a proof gave, from its exit code and never from `passed`, as `sandboxProofStatus` reads it. */

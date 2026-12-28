@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
 
-import { visitorFailure } from '@/components/launch/visitor-errors';
+import { visitorFailure } from '@/lib/visitor-errors';
 import { Button } from '@/components/ui/button';
 import { RunningDot } from '@/components/ui/running-dot';
 import { formatNumber, pluralise } from '@/lib/format';

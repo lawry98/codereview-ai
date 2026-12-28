@@ -50,7 +50,7 @@ function TargetLine({ title, target, source }: { title: string; target: ReviewTa
       {/* The title already is the label for a GitHub review: say it once. */}
       {label !== title && <code className="font-mono text-[0.96em] [overflow-wrap:anywhere]">{label}</code>}
       {target.kind !== 'demo' && (
-        <Button asChild variant="link">
+        <Button asChild variant="link" size="sm">
           <a href={targetUrl(target)} target="_blank" rel="noopener noreferrer">
             {target.kind === 'github_pr' ? 'Open pull request' : 'Open repository'}
             <ExternalLink aria-hidden />

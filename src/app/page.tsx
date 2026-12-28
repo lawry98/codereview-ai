@@ -13,7 +13,7 @@ import {
   type ReviewSubject,
   type ShownReview,
 } from '@/components/launch/use-review-session';
-import { visitorFailure } from '@/components/launch/visitor-errors';
+import { visitorFailure } from '@/lib/visitor-errors';
 import { useDemoSource, type UseDemoSource } from '@/components/source/use-demo-source';
 import ReviewWorkspace, { type WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
 import type { DemoExampleSummary } from '@/core/demo/schema';

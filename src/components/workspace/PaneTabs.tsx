@@ -10,9 +10,6 @@ import { pluralise } from '@/lib/format';
 import type { FindingView, OpenedFile } from '@/lib/review-model';
 import { cn } from '@/lib/utils';
 
-/** `--bars`: `scroll-padding-top` of the page (globals.css), the height of the header, this bar and a file header. */
-export const BARS = '[--bars:calc(var(--header-h)+var(--panebar-h)+44px)]';
-
 export type PaneTab = 'source' | 'improved' | 'activity';
 
 /** The tabs a source has, in order. A snippet has no run events, so no Activity. */
@@ -88,9 +85,7 @@ export default function PaneTabs({
   return (
     <div
       className={cn(
-        'sticky top-(--header-h) z-(--z-sticky) flex h-(--panebar-h) items-center justify-between gap-4 border-b border-border bg-surface-code',
-        // Always in view, so focus in it must not scroll the page.
-        `**:-scroll-mt-(--bars) ${BARS}`,
+        'stays-in-view sticky top-(--header-h) z-(--z-sticky) flex h-(--panebar-h) items-center justify-between gap-4 border-b border-border bg-surface-code',
         // Text ends where the counts in the file headers end; the wrap button brings its own space.
         hasCode ? 'pr-3' : 'pr-3 md:pr-5',
       )}

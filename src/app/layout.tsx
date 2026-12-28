@@ -44,7 +44,7 @@ export default function RootLayout({
         <ThemeProvider>
           <a
             href="#main"
-            className="absolute top-1.5 left-2 z-(--z-toast) -translate-y-16 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground focus:translate-y-0"
+            className="fixed top-1.5 left-2 z-(--z-toast) -translate-y-16 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground focus:translate-y-0"
           >
             Skip to content
           </a>
@@ -53,7 +53,7 @@ export default function RootLayout({
           <main id="main" tabIndex={-1} className="min-w-0 flex-1 outline-none">
             {children}
           </main>
-          <Toaster position="top-right" />
+          <Toaster position="bottom-right" />
         </ThemeProvider>
       </body>
     </html>

@@ -4,16 +4,6 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Disclosure } from '@/components/ui/disclosure';
@@ -126,7 +116,7 @@ describe('DropdownMenu', () => {
   });
 });
 
-describe('Dialog and AlertDialog', () => {
+describe('Dialog', () => {
   it('names the dialog, moves focus in, and gives it back on Esc', async () => {
     render(
       <Dialog>
@@ -149,32 +139,6 @@ describe('Dialog and AlertDialog', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(trigger).toHaveFocus();
-  });
-
-  it('asks before acting, with focus on the safe answer', async () => {
-    const onStop = vi.fn();
-    render(
-      <AlertDialog>
-        <AlertDialogTrigger asChild>
-          <Button variant="outline">Stop</Button>
-        </AlertDialogTrigger>
-        <AlertDialogContent>
-          <AlertDialogTitle>Stop this review?</AlertDialogTitle>
-          <AlertDialogDescription>There will be no final result.</AlertDialogDescription>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep going</AlertDialogCancel>
-            <AlertDialogAction onClick={onStop}>Stop review</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>,
-    );
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Stop' }));
-    const dialog = await screen.findByRole('alertdialog', { name: 'Stop this review?' });
-    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Keep going' })).toHaveFocus());
-    await user.click(within(dialog).getByRole('button', { name: 'Stop review' }));
-    expect(onStop).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
   });
 });
 

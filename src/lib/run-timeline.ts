@@ -1,7 +1,7 @@
 /**
  * The pure fold from a run's `RunEvent[]` to a timeline: steps, specialist lanes, tool calls with their results,
- * findings, verdicts and sandbox proofs. No React and no styling. `lib/review-model.ts` (the workspace's view model),
- * the Activity view and the old `RunTimeline` component all read this one structure.
+ * findings, verdicts and sandbox proofs. No React and no styling. The Activity view and the workspace's view model
+ * (`lib/review-model.ts`) both read this one structure.
  *
  * Events are untrusted data (they quote repository code and model output): unexpected shapes degrade to generic rows
  * instead of throwing, and every string must be rendered as plain text. Client-safe: SDK-free core imports only.

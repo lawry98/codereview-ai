@@ -101,7 +101,7 @@ export default function SnippetForm({
     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
       <CharacterCount count={code.length} />
       {(code === '' || isSample) && (
-        <Button type="button" variant="link" onClick={toggleSample} className="touch-target">
+        <Button type="button" variant="link" size="sm" onClick={toggleSample}>
           {isSample ? 'Clear the sample' : 'Try a sample'}
         </Button>
       )}

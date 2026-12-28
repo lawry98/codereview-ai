@@ -1,8 +1,9 @@
 # Web app and HTTP API
 
 The web app is the main surface of CodeReview AI: a Next.js app that reviews a bundled demo pull request, a GitHub pull
-request or repository URL, or a pasted snippet, and streams each agent run onto a live timeline. This guide covers using
-it, the multi-agent mode, sandbox proofs and the HTTP API behind it. The CLI, the MCP server and the GitHub App run on
+request or repository URL, or a pasted snippet, and shows each agent run while it happens. This guide covers using it,
+the multi-agent mode, sandbox proofs and the HTTP API behind it; how the interface is built is in
+[DESIGN_SYSTEM.md](DESIGN_SYSTEM.md). The CLI, the MCP server and the GitHub App run on
 the same engine and have their own guides: [CLI.md](CLI.md), [MCP.md](MCP.md), [GITHUB_APP.md](GITHUB_APP.md). Hosting
 is in [DEPLOYMENT.md](DEPLOYMENT.md).
 
@@ -11,6 +12,7 @@ is in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 - [Run locally](#run-locally)
 - [Try the demo](#try-the-demo) (free-run credits, bring your own key, share links)
+- [Reading a review](#reading-a-review)
 - [Review a GitHub PR](#review-a-github-pr)
 - [Paste code](#paste-code)
 - [Multi-agent review and verification](#multi-agent-review-and-verification)
@@ -42,19 +44,21 @@ in simulated (Mock) mode. The full list is in [DEPLOYMENT.md](DEPLOYMENT.md#envi
 
 ## Try the demo
 
-The home page opens on **Try an example**: a gallery of the bundled demo pull requests (six small changes with planted
-bugs, in TypeScript, Python, Go, JavaScript, React and Java; their format is in
-[demo/README.md](../demo/README.md)).
+The start page lists **Example pull requests with planted bugs** below the form: six small bundled changes in
+TypeScript, Python, Go, JavaScript, React and Java (their format is in [demo/README.md](../demo/README.md)). Selecting
+one shows its diff beside the list and starts nothing. On a phone the example opens in its own row, with **Read the
+diff**.
 
-- **Watch recorded run** replays the example's bundled recording step by step: no key and no credits. Recordings made
-  with the deterministic Mock provider (all six bundled ones today) are labelled **Simulated** on the card, the timeline
-  and the share page; they are never presented as real AI results. The bundled recordings are simulated Mock
-  **multi-agent** runs (a **Multi-agent** badge on the card): they show the four specialist lanes, merge and verifier
-  verdicts, and no sandbox proofs. How recordings are made: [demo/README.md](../demo/README.md#recordings).
+- **Watch the recorded review** replays the example's bundled recording step by step: no key and no credits. Recordings
+  made with the deterministic Mock provider (all six bundled ones today) are labelled **Simulated** beside the button,
+  during the replay and on the share page; they are never presented as real AI results. The bundled recordings are
+  simulated Mock **multi-agent** runs: they show the four specialists, the merge and the verifier's verdicts, and no
+  sandbox proofs. How recordings are made: [demo/README.md](../demo/README.md#recordings).
 - **Run live** reviews the example's pull request now, exactly like a GitHub PR (`POST /api/review` with
   `{ "demo": "<slug>" }`). Without an AI key on the server the live run is simulated too. Turn on the **Multi-agent
   review** switch first to run it in [multi-agent mode](#multi-agent-review-and-verification).
-- **Reveal planted bugs** shows the example's answer key, to compare against what the reviewer found.
+- **Reveal planted bugs** shows the example's answer key and brackets the lines in the diff, to compare against what
+  the reviewer found.
 
 **Free-run credits.** Live runs on the server's AI key (examples, GitHub URLs and snippets alike) draw on one daily
 budget: `RATE_LIMIT_PER_DAY` runs per visitor (default 3, tracked by a signed `cr_vid` cookie), three times that per IP
@@ -70,8 +74,10 @@ review requests, used for that request alone, and never stored, logged, written 
 links (streams and stored runs are redacted of it). Forget it with **Forget key** or by closing the tab.
 
 **Share links.** Every streamed run that is not cancelled is saved (sanitized of keys and tokens) and gets a link,
-`/r/<id>`, with a random 128-bit id. The share page shows the summary and replays the run step by step at `?speed=`
-(0.5 to 8). Links expire after `SHARE_TTL_DAYS` (default 30; at most 24 hours without Upstash), and bundled recordings
+`/r/<id>`, with a random 128-bit id (**Copy link**). The share page opens on the finished review, readable without
+JavaScript; **Replay** plays it step by step, and `?speed=` (0.5 to 8) starts the replay on load at that speed. An
+unknown or expired id answers `404` with a page that says so (that page's text needs JavaScript, a limit of Next.js for
+pages rendered on request). Links expire after `SHARE_TTL_DAYS` (default 30; at most 24 hours without Upstash), and bundled recordings
 are always at `/r/demo-<slug>`. **Anyone with a link can view that run, including runs of private repositories**: share
 pages are never indexed (`X-Robots-Tag: noindex`), but treat a link as public. Snippet reviews (`/api/analyze`) are not
 saved.
@@ -79,12 +85,32 @@ saved.
 What production needs for credits and share links (Upstash, `DEMO_SIGNING_SECRET`):
 [DEPLOYMENT.md](DEPLOYMENT.md#demo-credits-byok-and-share-links).
 
+## Reading a review
+
+A running, finished or shared review has the same page. On the left are the title, what the review is doing now, the
+summary, the counts per severity, the score and the findings, worst first. On the right is the source, where each
+finding is a bracket around its lines with a note below them: the problem, the suggested fix, the sandbox proof if there
+is one, and what the verifier said. Selecting a finding in one place shows it in the other, and its id is in the address
+(`#f4`), so a finding can be linked and Back works. Below 1024 pixels the two stand in one column, with a bar at the
+bottom that walks the findings.
+
+- **Demo examples and snippets** show the code. **GitHub reviews** do not: no source reaches the browser, so findings are
+  listed by file and each location opens the lines on GitHub.
+- **Filters:** the severity counts, **Category**, **File** and **Status** narrow the list and the notes. Merged and
+  dropped findings are under **Left out**; provider, model, duration, tokens, steps and counts are under **Run details**.
+- **Activity** has every step, tool call and result of the run, by specialist in multi-agent runs. Opening a row shows
+  the raw tool name, the whole input and the whole result.
+- **Keyboard:** `j` and `k` move through the findings, `Enter` opens one, `Esc` goes back to the list, `c` copies the
+  suggested code, `a` switches to Activity and `?` lists the shortcuts, with a switch to turn the single keys off.
+- **Theme:** system, light or dark, from the button in the header. The theme, the width of the left side and the shortcut
+  switch are the only things the app keeps in Web Storage.
+
 ## Review a GitHub PR
 
-Switch to **GitHub PR or repo** mode. Paste a pull request or repository URL and press **Review**, or click the
-**Example PR** / **Example repo** chip to start a run on this repository in one click, then watch the review agent work:
-each step, tool call, tool result and finding streams onto a live timeline, followed by the summary and score.
-**Cancel** stops a run and keeps what it found so far. Snippet reviews are still there: switch to **Paste code**.
+Paste a pull request or repository URL on the start page and press **Review**, or press **a pull request** or
+**a repository** below the field to review this repository in one click. Findings, tool calls and results appear as they
+happen, followed by the summary and score. **Stop** ends a run and keeps what it found so far; **New review** goes back
+to the start page while the run goes on. For a snippet, switch to **Paste code**.
 
 - **Input:** `https://github.com/owner/repo/pull/123` (also `/files` and `/commits`), `https://github.com/owner/repo`,
   `https://github.com/owner/repo/tree/<branch>`, or the shorthands `owner/repo` and `owner/repo#123`. Only `github.com`
@@ -125,12 +151,13 @@ in [DEPLOYMENT.md](DEPLOYMENT.md#github-pr-reviews-apireview).
 
 **Paste code** mode reviews a snippet: paste code, pick a language and press **Review**.
 
-- **Structured reviews:** feedback is grouped into five categories (Bugs, Security, Performance, Best Practices,
-  Refactoring), each item tagged `critical`, `warning`, or `info` with a line reference.
+- **Structured reviews:** each finding has a category (bug, security, performance, best practice, refactoring), a
+  severity (`critical`, `warning` or `info`) and a line, and stands under that line of your code.
 - **Overall score:** a 1–10 quality rating with a one-line summary.
-- **Suggested fixes:** per-issue code snippets, plus a fully improved version of the code when changes are significant.
+- **Suggested fixes:** code per finding, plus an **Improved version** of the whole snippet, shown as a diff against yours,
+  when changes are significant.
 - **Syntax-highlighted editor:** for 12 languages, with a live line and character count.
-- **One-click copy:** for any suggestion or the improved code.
+- **One-click copy:** for any finding, its suggested code or the improved version.
 
 **Supported languages:** JavaScript, TypeScript, Python, Java, C++, Go, Rust, C#, PHP, Ruby, Swift, Kotlin
 
@@ -144,8 +171,8 @@ How a snippet review works:
 4. The result is validated against a Zod schema (`src/core/review/schema.ts`, one repair retry on failure) and returned
    to the UI.
 
-With no API key the app runs on a deterministic **Mock** provider; its results are marked `simulated: true` and badged
-"Simulated" in the UI. API keys never reach the browser: all provider calls happen server-side. Snippet reviews are not
+With no API key the app runs on a deterministic **Mock** provider; its results are marked `simulated: true` and
+labelled "Simulated" in the UI. API keys never reach the browser: all provider calls happen server-side. Snippet reviews are not
 saved and get no share link.
 
 ## Multi-agent review and verification
@@ -155,18 +182,19 @@ Multi-agent mode is **opt-in**; the default stays the single agent described abo
 
 - **Specialists.** Four specialists run in parallel, each the same agent loop with the same read-only tools and a fixed
   focus: **Security** (`security`), **Correctness** (`bug`), **Performance** (`performance`) and **Maintainability**
-  (`best_practice`, `refactoring`). They share one file-read budget and one findings cap. On the timeline each
-  specialist gets its own lane, and each finding card names the specialist that reported it.
+  (`best_practice`, `refactoring`). They share one file-read budget and one findings cap. While they work, the
+  page says what each of them is doing; **Activity** groups the steps by specialist, and each finding names the one that
+  reported it.
 - **Merge.** When all specialists have finished, one deterministic rule removes duplicates: findings are walked by
   severity (critical, warning, info), then id, and a finding is a duplicate of an already kept one when it is in the
   same file, its lines overlap the kept finding's lines widened by 1 line on each side, and the categories are
-  compatible. Each duplicate gets a `verdict` event ("Duplicate of fN ..."), a **Merged into fN** badge and a place
-  under **Dropped findings**.
+  compatible. Each duplicate gets a `verdict` event ("Duplicate of fN ..."), the state **Merged into fN** and a place
+  under **Left out**.
 - **Verifier.** Every merged finding is then re-checked by one structured model call (no tools) that sees the finding, a
   numbered excerpt of the cited lines with 20 lines of context on each side (at most 8,000 characters) and, for a pull
-  request, the matching diff hunk, all fenced as untrusted data. It answers `kept` or `dropped` with a reason (badges
-  **Verified** and **Dropped by verifier**); dropped findings leave the result and are listed apart with the verifier's
-  reason. The verifier fails open: if it gives no usable answer (time or tokens used up, invalid output, provider
+  request, the matching diff hunk, all fenced as untrusted data. It answers `kept` or `dropped` with a reason (shown as
+  **Verified** and **Dropped by verifier**); dropped findings leave the result and are listed under **Left out** with the
+  verifier's reason. The verifier fails open: if it gives no usable answer (time or tokens used up, invalid output, provider
   error), the finding is kept and marked **Not verified**. Every reported finding ends with exactly one verdict.
 - **Sandbox proofs.** When the server has a sandbox, a few kept findings may then get a test run in it (see
   [Sandbox proofs](#sandbox-proofs)).
@@ -180,9 +208,8 @@ Multi-agent mode is **opt-in**; the default stays the single agent described abo
 
 **How to turn it on.**
 
-- **Home page:** the **Multi-agent review** switch (in **Try an example** and **GitHub PR or repo**; off by default,
-  never saved) applies to the next live run, from a URL, an example chip or a gallery **Run live**. Replays are
-  unaffected.
+- **Start page:** the **Multi-agent review** switch (off by default, never saved, not shown for pasted code) applies to
+  the next live run, from a URL or an example's **Run live**. Replays are unaffected.
 - **API:** add `"mode": "multi-agent"` to the `POST /api/review` body (`"single-agent"` or no `mode` gives the single
   agent):
 
@@ -214,10 +241,10 @@ In a multi-agent run on a server that has a sandbox, the reviewer can try to pro
   or writes a new test file plus optional find/replace edits that fix the bug. The test runs in a fresh sandbox holding
   the finding's file, the pull request's changed files and the root manifests: `node --test` for JavaScript,
   `node --experimental-strip-types --test` for TypeScript, `python -m unittest -v` for Python. If the test fails, the
-  edits are applied and the test runs again. The timeline shows a proof card per tested finding with the test, both
-  outputs (truncated and redacted, shown as plain text) and a status: **Proven** (the test failed before the fix and
-  passed after it), **Reproduced, fix not verified**, **Fix failed**, **Not reproduced** or **Inconclusive** (killed,
-  timed out or a sandbox error). A declined or skipped proof shows no card, and a proof never fails the review.
+  edits are applied and the test runs again. The note of a tested finding shows the proof: the test, both outputs
+  (truncated and redacted, shown as plain text) and a status: **Proven** (the test failed before the fix and passed after
+  it), **Reproduced** (the fix could not be checked), **Fix failed**, **Not reproduced** or **Inconclusive** (killed,
+  timed out or a sandbox error). A declined or skipped proof shows nothing, and a proof never fails the review.
 - **Limits.** Tests may use only the standard library and the built-in test runners (nothing is installed, and there is
   no network). Each sandbox gets 1 CPU, 512 MB of memory, 128 processes, 30 seconds per command, 180 seconds in total,
   64 KiB of output and a workspace of at most 60 files and 1 MB (Vercel Sandbox cannot set the memory, process or disk
@@ -229,7 +256,7 @@ In a multi-agent run on a server that has a sandbox, the reviewer can try to pro
   Details per provider are in [DEPLOYMENT.md](DEPLOYMENT.md#sandbox-proofs).
 - **Where proofs run.** In the web app, only in multi-agent `/api/review` runs (the MCP server and the CLI can use a
   sandbox for multi-agent reviews too; the GitHub App never does). Evals and demo recordings never use a sandbox
-  (`done.sandbox` is `"off"`), and the Mock prover always declines, so a simulated run never shows a proof card or test
+  (`done.sandbox` is `"off"`), and the Mock prover always declines, so a simulated run never shows a proof or test
   output.
 
 **Providers.** `SANDBOX_PROVIDER` picks the sandbox; when none is available the feature turns itself off and runs carry
@@ -353,8 +380,10 @@ whether multi-agent runs get a sandbox (`sandbox: { available, kind }`), whether
 
 ### Other routes
 
-`GET /api/demo/examples` (the gallery's example list from the bundled catalog, including the planted-bug list
-**Reveal planted bugs** shows, but never file contents or diffs), `POST /api/github/webhook` (the GitHub App:
+`GET /api/demo/examples` (the start page's list from the bundled catalog, including the planted-bug list
+**Reveal planted bugs** shows, but never file contents or diffs), `GET /api/demo/examples/<slug>` (the files of one
+example, with their full text and patches, but never its answer key; `404` for an unknown slug),
+`POST /api/github/webhook` (the GitHub App:
 [GITHUB_APP.md](GITHUB_APP.md)) and `POST /api/mcp` (the remote MCP server:
 [MCP.md](MCP.md#remote-httpsdeploymentapimcp)).
 
@@ -364,11 +393,11 @@ whether multi-agent runs get a sandbox (`sandbox: { available, kind }`), whether
 | ---------- | ----------------------------------------------------------------- |
 | Framework  | [Next.js 16](https://nextjs.org/) (App Router), React 19          |
 | Language   | TypeScript                                                        |
-| Styling    | Tailwind CSS v4, [shadcn/ui](https://ui.shadcn.com/) (Radix UI)   |
+| Styling    | Tailwind CSS v4 on the project's own tokens, [Radix UI](https://www.radix-ui.com/) primitives ([DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)) |
 | AI         | [Anthropic Claude API](https://docs.anthropic.com/) (`@anthropic-ai/sdk`) |
 | GitHub     | GitHub REST API (`@octokit/rest`)                                 |
 | Sandbox    | Docker CLI (self-hosted) or [Vercel Sandbox](https://vercel.com/docs/vercel-sandbox) (`@vercel/sandbox`), both optional |
-| Editor     | `react-simple-code-editor` + `prism-react-renderer`               |
+| Code       | `prism-react-renderer` (highlighting), `diff` (word changes), `react-simple-code-editor` (editor) |
 | Deployment | Vercel (or any Docker host)                                       |
 
 ## Project structure
@@ -378,24 +407,26 @@ src/
 ├── app/
 │   ├── api/analyze/route.ts   # Snippet review endpoint (validation, demo credits, BYOK, calls src/core)
 │   ├── api/review/route.ts    # GitHub PR/repo review: streams the agent run over SSE
+│   ├── api/demo/examples/     # The example list, and the files of one example (never its answer key)
 │   ├── api/health/route.ts    # Health check (modes, demo catalog, credit caps, share TTL; no secrets)
 │   ├── api/runs/[id]/route.ts # A saved or bundled run as JSON, for replays and share links
 │   ├── api/github/webhook/route.ts # GitHub App webhook: verify, acknowledge, review after the response
 │   ├── api/mcp/route.ts       # Remote MCP endpoint (Streamable HTTP, stateless)
-│   ├── layout.tsx             # Root layout, metadata, navbar/footer
-│   ├── page.tsx               # Home page: Try an example (default), GitHub URL and Paste code modes
-│   ├── r/[id]/page.tsx        # Share page: summary and replay of one run
+│   ├── layout.tsx             # Root layout: metadata, fonts, theme, header, toasts
+│   ├── page.tsx               # Start page; becomes the review workspace in place when a run starts
+│   ├── r/[id]/page.tsx        # Share page: the workspace on a saved run, server-rendered, with replay
 │   ├── evals/page.tsx         # Eval results, benchmark and methodology (static, from the published index)
-│   └── globals.css            # Theme tokens and editor styles
+│   └── globals.css            # Design tokens for both themes, base styles, shared utilities
 ├── components/
-│   ├── ui/                    # shadcn/ui primitives
-│   ├── CodeEditor.tsx         # Syntax-highlighted editor
-│   ├── AnalysisResults.tsx    # Score, categories, improved code
-│   ├── CategoryCard.tsx       # Collapsible feedback category
-│   ├── ReviewTargetForm.tsx   # GitHub URL input, validation, example chips
-│   ├── RunTimeline.tsx        # Live timeline of an agent run's events (specialist lanes, verdicts in multi-agent runs)
-│   ├── SandboxProof.tsx       # Sandbox proof card: test, outputs and proof status
-│   └── …
+│   ├── ui/                    # Primitives (Radix UI): button, input, menu, tabs, dialog, disclosure, ...
+│   ├── shell/                 # Header, theme menu, footer line
+│   ├── review/                # Shared atoms: severity mark and label, finding state, code block, Simulated note
+│   ├── launch/                # Start page: URL form, run options, example list and pane, snippet editor
+│   ├── workspace/             # A review: sheet, readout, filters, findings list, tabs, selection, shortcuts
+│   ├── source/                # The code with its findings: files, diff rows, notes, GitHub report, sandbox proof
+│   ├── activity/              # Every step and tool call of a run, by specialist
+│   ├── evals/, not-found/     # The evals page and the two not-found pages
+│   └── ByokPanel.tsx, CreditsNotice.tsx, LanguageSelector.tsx, RunReplay.tsx, ThemeProvider.tsx
 ├── core/                      # Framework-agnostic review engine (no Next.js imports)
 │   ├── agent/                 # Review agent: tools, loop with hard limits, reviewTarget(); multi-agent specialists, merge, verifier
 │   ├── sandbox/               # Sandbox proofs: Docker and Vercel Sandbox adapters, detection, prover flow, sandbox:check
@@ -412,6 +443,7 @@ src/
 │   └── index.ts               # Public API
 ├── mcp/                       # MCP server (review_pr, review_repo, get_run) and the stdio bin
 ├── cli/                       # The codereview command line
-├── lib/                       # UI helpers, SSE encoding/parsing (sse.ts), useReviewRun hook, category labels
+├── hooks/                     # Small shared hooks: media query, elapsed time, copy
+├── lib/                       # View model of a run (review-model.ts, run-timeline.ts), diff rows, GitHub links, text formats, SSE (sse.ts), useReviewRun
 └── types/index.ts             # UI types and constants (derived from core)
 ```

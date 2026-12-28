@@ -80,7 +80,7 @@ export default function Splitter({
       onPointerUp={finish}
       onLostPointerCapture={finish}
       className={cn(
-        'sticky top-(--header-h) z-(--z-sticky) -ml-[5px] h-[calc(100dvh-var(--header-h))] w-[9px] cursor-col-resize touch-none outline-none select-none max-lg:hidden',
+        'stays-in-view sticky top-(--header-h) z-(--z-sticky) -ml-[5px] h-[calc(100dvh-var(--header-h))] w-[9px] cursor-col-resize touch-none outline-none select-none max-lg:hidden',
         'after:pointer-events-none after:absolute after:inset-y-0 after:left-[3px] after:w-0.5',
         'after:transition-colors after:duration-(--dur-1) hover:after:bg-border-strong focus-visible:after:bg-ring active:after:bg-ring',
       )}

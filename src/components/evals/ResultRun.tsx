@@ -55,7 +55,7 @@ export default function ResultRun({ result, suiteDigest }: { result: PublishedEv
             {result.commit ? <span className="font-mono text-[0.94em]">{result.commit.slice(0, 7)}</span> : 'unknown'}
           </Meta>
           <Meta term="Results file">
-            <Button asChild variant="link">
+            <Button asChild variant="link" size="sm">
               <a href={`${RESULTS_URL}/${result.id}.json`} target="_blank" rel="noopener noreferrer">
                 <span className="font-mono text-[0.94em] whitespace-normal [overflow-wrap:anywhere]">{result.id}.json</span>
                 <span className="sr-only"> on GitHub, in a new tab</span>

@@ -14,9 +14,10 @@ const Toaster = ({ style, ...props }: ToasterProps) => {
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
-      // Below the header, so a toast never covers the navigation.
-      offset={{ top: "calc(var(--header-h) + 12px)", right: 12 }}
-      mobileOffset={{ top: "calc(var(--header-h) + 8px)", left: 8, right: 8 }}
+      // At the bottom, because the actions are at the top: a toast at the start of a review must not cover Stop. On small
+      // screens it stands above the bar that walks the findings.
+      offset={{ bottom: "var(--toast-bottom)", right: 16 }}
+      mobileOffset={{ bottom: "var(--toast-bottom)", left: 8, right: 8 }}
       icons={{
         success: <CircleCheckIcon className="size-4" />,
         info: <InfoIcon className="size-4" />,

@@ -1,8 +1,8 @@
 # Demo examples
 
 Each directory under `demo/examples/` is a small, self-contained pull request with planted bugs. The app reviews an
-example exactly like a GitHub pull request (`{ demo: "<slug>" }`), the gallery shows them under "Try an example", and the
-Phase 3 evals reuse the answer keys to measure precision and recall. No GitHub repository is involved: everything the
+example exactly like a GitHub pull request (`{ demo: "<slug>" }`), the start page lists them as "Example pull requests
+with planted bugs", and the evals reuse the answer keys to measure precision and recall. No GitHub repository is involved: everything the
 reviewer sees is built from these files.
 
 ## Format
@@ -21,8 +21,8 @@ demo/examples/<slug>/
 ```json
 {
   "slug": "ts-sql-injection",
-  "title": "Gallery title (1-80 chars)",
-  "summary": "One or two gallery sentences (1-200 chars).",
+  "title": "Title in the list of examples (1-80 chars)",
+  "summary": "One or two sentences beside the diff (1-200 chars).",
   "languages": ["typescript"],
   "pr": { "title": "Pull request title (1-120 chars)", "description": "Pull request body (0-2000 chars)" },
   "deleted": ["paths/in/base/the/pr/removes.ts"]
@@ -32,7 +32,7 @@ demo/examples/<slug>/
 - `slug`: lowercase words joined by single hyphens, at most 64 characters, equal to the directory name.
 - `languages`: 1-4 ids from `LANGUAGE_IDS` (`src/core/review/schema.ts`).
 - `pr.title` and `pr.description` are what the reviewer sees, as a real author would write them. `title` and `summary`
-  are for the gallery only.
+  are for the start page only; a review of the example is titled with `pr.title`.
 
 `answer-key.json`:
 
@@ -94,7 +94,7 @@ planted bug. The field is optional; leave it out unless an example needs it.
 - How evals score it: a finding is first matched to the planted bugs (same file, lines within the bug's range +-3,
   compatible category; `src/core/evals/rules.ts`). A finding left unmatched whose lines overlap a zone widened by the
   same 3 lines, with a category the zone lists, counts as neither a true nor a false positive.
-- Zones, like the rest of the answer key, never reach a model, a run event, a recording or the gallery.
+- Zones, like the rest of the answer key, never reach a model, a run event, a recording or the list of examples.
 
 The builder (`buildDemoExample` in `src/core/demo/build.ts`) checks all of this and fails with a message naming the
 example and the bug or zone id. It also rejects a `head/` file identical to its `base/` file (`head/` holds changes
@@ -121,7 +121,7 @@ symbolic links, non-UTF-8 files and files over 200,000 bytes.
   with passwords) in an example. Read configuration from environment variables instead.
 - **Not tailored to the Mock.** The deterministic Mock provider uses simple heuristics; do not shape examples so it
   happens to find (or miss) the planted bugs. Examples must be fair tests for a real model.
-- **Answer keys stay private.** They are used by the gallery and the evals only; they never reach a model request, a
+- **Answer keys stay private.** They are used by **Reveal planted bugs** and the evals only; they never reach a model request, a
   source listing, a run event or a recording.
 
 `src/core/demo/catalog.test.ts` checks the set as a whole: at least six examples in at least five languages, the
@@ -145,7 +145,7 @@ review reaches the model as untrusted data, so a correct review still reports bo
 ## Recordings
 
 `demo/recordings/<slug>.json` holds the bundled recorded run of an example (id `demo-<slug>`, replayed by **Watch
-recorded run** in the gallery and at `/r/demo-<slug>`), written by `npm run record` and included in the catalog by
+the recorded review** on the start page and at `/r/demo-<slug>`), written by `npm run record` and included in the catalog by
 `npm run demo:catalog`. Recordings made with the Mock provider are labelled "Simulated" everywhere they are shown. All
 six bundled recordings today are simulated Mock multi-agent runs.
 

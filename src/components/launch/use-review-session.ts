@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 
 import { useSnippetReview } from '@/components/launch/use-snippet-review';
-import { visitorRefusal } from '@/components/launch/visitor-errors';
+import { visitorRefusal } from '@/lib/visitor-errors';
 import type { Byok } from '@/core/byok';
 import type { DemoExampleSummary } from '@/core/demo/schema';
 import type { ReviewMode } from '@/core/events';

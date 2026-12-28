@@ -116,7 +116,7 @@ export function SectionHeader({
 }) {
   const Heading = level === 3 ? 'h3' : 'h4';
   return (
-    <div className="sticky top-[calc(var(--header-h)+var(--panebar-h))] z-5 flex min-h-9 items-center gap-x-4 border-b border-border bg-surface-code pr-5 text-sm max-md:min-h-11 max-md:flex-wrap max-md:pr-4">
+    <div className="stays-in-view sticky top-[calc(var(--header-h)+var(--panebar-h))] z-5 flex min-h-9 items-center gap-x-4 border-b border-border bg-surface-code pr-5 text-sm max-md:min-h-11 max-md:flex-wrap max-md:pr-4">
       <Heading className="flex min-w-0 md:min-w-36">
         {empty ? (
           <span className="flex h-9 items-center truncate pl-(--gutter-mark) font-semibold max-md:h-11">{title}</span>
@@ -156,7 +156,7 @@ export const TraceStrip = memo(function TraceStrip({ marks }: { marks: readonly 
         const space = newStep && 'ml-1';
         switch (mark.kind) {
           case 'call':
-            return <span key={index} className={cn('h-2.5 w-0.5 shrink-0 bg-border-strong', space)} />;
+            return <span key={index} className={cn('h-2.5 w-0.5 shrink-0 bg-border-strong forced-colors:bg-[CanvasText]', space)} />;
           case 'pending':
             return <span key={index} className={cn('h-2.5 w-0.5 shrink-0 bg-border', space)} />;
           case 'failed':

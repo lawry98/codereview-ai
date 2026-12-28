@@ -26,9 +26,13 @@ describe('CopyLink', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('shows the link, selected, when the browser refuses to copy, and gives focus back', async () => {
+  it.each([
+    ['refuses to copy', () => void vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'))],
+    // As on a page served over plain HTTP.
+    ['has no clipboard', () => void vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue(undefined as never)],
+  ])('shows the link, selected, when the browser %s, and gives focus back', async (_what, block) => {
     const user = userEvent.setup();
-    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
+    block();
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const success = vi.spyOn(toast, 'success').mockReturnValue('id');
     render(<CopyLink shareId="demo-ts-sql-injection" />);

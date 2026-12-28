@@ -51,7 +51,7 @@ export default function AnswerKey({
                 <span>
                   <code className="font-mono text-code [overflow-wrap:anywhere]">{bug.file}</code>,{' '}
                   {sourceBelow ? (
-                    <Button type="button" variant="link" onClick={() => showLines(bug.id)}>
+                    <Button type="button" variant="link" size="sm" onClick={() => showLines(bug.id)}>
                       {lines}
                     </Button>
                   ) : (

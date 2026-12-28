@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { visitorFailure, visitorRefusal } from '@/components/launch/visitor-errors';
+import { visitorFailure, visitorRefusal } from '@/lib/visitor-errors';
 import { SourceError } from '@/core/errors';
 
 describe('visitorFailure', () => {

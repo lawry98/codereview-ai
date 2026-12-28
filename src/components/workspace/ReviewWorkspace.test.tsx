@@ -94,7 +94,8 @@ describe('a finished review', () => {
     expect(leftOut).not.toHaveAttribute('open');
     expect(leftOut).toHaveTextContent('1 dropped, 1 merged');
     const merged = leftOut.querySelector('[data-dropped-finding-id="f3"]')!;
-    expect(merged).toHaveTextContent(/f3\s*Warning\s*src\/middleware\/auth\.js:24.*Merged into f1/);
+    expect(merged).toHaveTextContent(/f3\s*Warning\s*src\/middleware\/auth\.js:24\s*Bug.*Merged into f1/);
+    expect(merged).toHaveTextContent('Reported by the correctness specialist.');
     const dropped = leftOut.querySelector('[data-dropped-finding-id="f6"]')!;
     expect(dropped).toHaveTextContent('Dropped by verifier. src/app.js mounts requireApiKey in front of this router.');
     expect(dropped.querySelector('[data-verdict]')).toHaveAttribute('data-verdict', 'dropped');
@@ -124,6 +125,7 @@ describe('a finished review', () => {
   it('says when no sandbox was available, and leaves verification out of a single-agent run', () => {
     const { unmount } = show(finished(stampRun([...RICH_STAGES.review, done({ mode: 'multi-agent', sandbox: 'off' })])));
     expect(detail('Proofs')).toBe('Proofs did not run: no sandbox was available.');
+    expect(document.querySelector('[data-proof-status], [data-proof-phase]')).toBeNull();
     unmount();
     show(finished(singleRun()));
     expect(detail('Mode')).toBe('Single agent');
@@ -300,6 +302,12 @@ describe('how a review ends', () => {
     expect(rows()).toEqual(['f1', 'f4']);
     expect(detail('Ended')).toBe('Step limit reached');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('stopped by a limit with nothing found: does not claim that there is nothing', () => {
+    show(finished(stampRun([...RICH_STAGES.source, done({ findingCount: 0, stopReason: 'token_limit' })])));
+    expect(screen.getByText('No issues were reported before it stopped.')).toBeInTheDocument();
+    expect(screen.queryByText('No issues found.')).not.toBeInTheDocument();
   });
 
   it('failed: one alert with the reason and the code, one Run again, and what was found', async () => {

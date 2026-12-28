@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cn, getScoreBgColor, getScoreColor, getSeverityColor } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 describe("cn", () => {
   it("joins class names", () => {
@@ -34,30 +34,5 @@ describe("cn with this app's own theme names", () => {
 
   it("lets a shadow be removed again", () => {
     expect(cn("shadow-popover", "shadow-none")).toBe("shadow-none");
-  });
-});
-
-describe("score and severity colours", () => {
-  it("maps scores to colour bands at the 8 and 5 boundaries", () => {
-    expect(getScoreColor(8)).toBe("text-pass");
-    expect(getScoreColor(7)).toBe("text-warning");
-    expect(getScoreColor(5)).toBe("text-warning");
-    expect(getScoreColor(4)).toBe("text-critical");
-    expect(getScoreBgColor(9)).toContain("border-pass/40");
-    expect(getScoreBgColor(1)).toContain("bg-critical-surface");
-  });
-
-  it("maps each severity to its colour", () => {
-    expect(getSeverityColor("critical")).toContain("text-critical");
-    expect(getSeverityColor("warning")).toContain("text-warning");
-    expect(getSeverityColor("info")).toContain("text-info");
-  });
-
-  it("uses theme tokens only, so both themes keep their contrast", () => {
-    const classes = [
-      ...(["critical", "warning", "info"] as const).map(getSeverityColor),
-      ...[1, 5, 8].flatMap((score) => [getScoreColor(score), getScoreBgColor(score)]),
-    ].join(" ");
-    expect(classes).not.toMatch(/-\d{2,3}\b(?!\/)/);
   });
 });

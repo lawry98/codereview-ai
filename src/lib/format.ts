@@ -20,9 +20,26 @@ export function pluralise(count: number, noun: string, plural = `${noun}s`): str
   return `${numberFormat.format(count)} ${count === 1 ? noun : plural}`;
 }
 
-/** First letter in upper case, for text that starts a sentence after its label was removed. */
+/** A lower-case word on its own: not `src/config.js`, `config.js`, `parseId` or `db.query`. */
+const PLAIN_WORD = /^[a-z]+(?:['’-][a-z]+)*(?=[\s,;:)]|[.!?](?:\s|$)|$)/;
+
+/**
+ * First letter in upper case, for text that starts a sentence after its label was removed. The text can be a model's, so
+ * a path or a name from the code at its start stays as it is written.
+ */
 export function capitalise(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
+  return PLAIN_WORD.test(text) ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+}
+
+/** A model's text as one sentence between others: a capital where a word starts it, and an end. */
+export function asSentence(text: string): string {
+  const trimmed = text.trim();
+  return capitalise(/[.!?…)]$/.test(trimmed) ? trimmed : `${trimmed}.`);
+}
+
+/** Who reported a finding in a multi-agent run. */
+export function reportedBy(agentLabel: string): string {
+  return `Reported by the ${agentLabel.toLowerCase()} specialist.`;
 }
 
 /* ---- Locations ---------------------------------------------------------------------------------------------------- */
@@ -93,7 +110,7 @@ export const PROVIDER_NAMES: Readonly<Record<ProviderId, string>> = {
   mock: 'Mock provider',
 };
 
-/** `12,345 in · 678 out`, plus the cached tokens when there are any. */
+/** `12,345 in, 678 out`, plus the cached tokens when there are any. */
 export function formatUsage(usage: RunEventOf<'done'>['usage']): string {
   const parts = [
     `${numberFormat.format(usage.inputTokens)} in`,
@@ -101,7 +118,7 @@ export function formatUsage(usage: RunEventOf<'done'>['usage']): string {
   ];
   const cached = (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
   if (cached > 0) parts.push(`${numberFormat.format(cached)} cache`);
-  return parts.join(' · ');
+  return parts.join(', ');
 }
 
 /** The word for an overall score: 8 and up is Excellent, 5 and up Good. */

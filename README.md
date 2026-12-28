@@ -8,11 +8,12 @@
 An agentic code reviewer: tool-using AI agents read a pull request, report findings you can watch arrive live, and a
 verifier re-checks each one, all on one engine shared by a web app, a CLI, an MCP server and a GitHub App.
 
-![Simulated replay of a bundled Mock recording: four specialist lanes review a TypeScript pull request, then merge and verifier verdicts appear](docs/demo.gif)
+![Simulated replay of a bundled Mock recording: findings appear in a list and under the lines of code they are about while four specialists review a TypeScript pull request, then duplicates are merged and each finding is verified](docs/demo.gif)
 
 *Simulated replay of a bundled recording (`demo-ts-sql-injection`, Mock provider, no AI model was called): four
-specialists review the pull request in parallel, then the merge and verifier verdicts appear. Regenerate it with
-`npm run demo:gif`; the silent footage it comes from is in [`docs/video/`](docs/video/).*
+specialists review the pull request in parallel, their findings land in the diff, then duplicates are merged and each
+finding is verified. Regenerate it with `npm run demo:gif`; the silent footage it comes from is in
+[`docs/video/`](docs/video/).*
 
 ## Status
 
@@ -34,14 +35,17 @@ specialists review the pull request in parallel, then the merge and verifier ver
   with a severity, a file and line, a suggestion and a fix, plus a 1-10 score.
 - A tool-using agent reads the diff, lists, reads and searches files, and reports findings; it only reads, under hard
   per-run limits (turns, tool calls, tokens, time, file reads).
-- Streams every step, tool call and finding onto a live timeline (Server-Sent Events); **Cancel** keeps what was found.
+- Streams every step, tool call and finding to the review page as it happens (Server-Sent Events); **Stop** keeps what
+  was found.
+- Lists findings by severity and shows each one where it is: under its lines in the diff for a demo or a snippet, by
+  file with a link to the lines on GitHub for a pull request or repository.
 - **Multi-agent mode (opt-in):** Security, Correctness, Performance and Maintainability specialists review in
   parallel, duplicates are merged, and a verifier keeps or drops each finding with a reason.
 - **Sandbox proofs (when the server has a sandbox):** a model-written failing test and a fix run in Docker or Vercel
   Sandbox with no network and no secrets.
-- **Demo gallery:** six pull requests with planted bugs (TypeScript, Python, Go, JavaScript, React, Java), with answer
+- **Demo examples:** six pull requests with planted bugs (TypeScript, Python, Go, JavaScript, React, Java), with answer
   keys and bundled recordings you can replay with no key and no credits.
-- **Share links** (`/r/<id>`) replay any saved run step by step.
+- **Share links** (`/r/<id>`) open any saved run on its result and can replay it step by step.
 - **Free-run credits and bring-your-own-key** keep a public demo's spend capped.
 - **Four surfaces, one engine:** web app, `codereview` CLI, MCP server (stdio and remote) and a GitHub App that posts
   one review per pull request head commit.
@@ -69,7 +73,7 @@ flowchart TD
   end
   events[["Typed RunEvent stream"]]
   subgraph consumers["Consumers"]
-    timeline["Live timeline (SSE)"]
+    timeline["Review page (SSE)"]
     recordings["Recordings and replays"]
     share["Share links /r/:id"]
     evals["Evals and the /evals page"]
@@ -99,7 +103,7 @@ flowchart TD
 ```
 
 - **One engine.** Every surface validates its input and calls `reviewTarget` or `reviewSource` in `src/core`; none drives the agents itself.
-- **One event stream.** Every step emits typed `RunEvent`s (`src/core/events.ts`); the timeline, recordings, share links, evals and `RunReport` all read it.
+- **One event stream.** Every step emits typed `RunEvent`s (`src/core/events.ts`); the review page, recordings, share links, evals and `RunReport` all read it.
 - **Untrusted input is fenced.** Code, diffs, file names and PR text reach a model only inside untrusted-data fences.
 - **Agents are read-only;** PR code and model-written tests run only inside a sandbox.
 - **Only the GitHub App writes to GitHub:** one `COMMENT` review per pull request head commit, never an approval.
@@ -133,7 +137,7 @@ npm ci
 npm run dev                  # http://localhost:3000
 ```
 
-Open **Try an example** and press **Watch recorded run** on a card. Without a key everything is **Simulated**; put
+Pick one of the example pull requests and press **Watch the recorded review**. Without a key everything is **Simulated**; put
 `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in `.env.local` for real reviews. Guide and HTTP API: [docs/WEB_APP.md](docs/WEB_APP.md).
 
 ### CLI
@@ -216,6 +220,7 @@ in front of live scripts behind an HTTPS proxy. `GET /api/health` reports the ac
 | Doc | What is in it |
 | --- | --- |
 | [docs/WEB_APP.md](docs/WEB_APP.md) | Web app guide: demo, credits, BYOK, share links, PR reviews, multi-agent mode, sandbox proofs, HTTP API |
+| [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) | The interface: colours, type, components, code surfaces, motion, accessibility rules |
 | [docs/CLI.md](docs/CLI.md) | The `codereview` command line |
 | [docs/MCP.md](docs/MCP.md) | The MCP server, local and remote |
 | [docs/GITHUB_APP.md](docs/GITHUB_APP.md) | Registering, configuring and running the GitHub App |
@@ -232,7 +237,7 @@ in front of live scripts behind an HTTPS proxy. `GET /api/health` reports the ac
 src/core/     framework-agnostic engine: agent (tools, loop, multi-agent, merge, verifier, RunReport), llm, source,
               github (client, App), sandbox, review, store, runs (recordings, share links), demo, evals
 src/app/      Next.js pages (/, /r/[id], /evals) and API routes (analyze, review, runs, credits, demo, health, mcp, github)
-src/components/, src/lib/   UI: timeline, proof cards, gallery, BYOK, credits; SSE client and hooks
+src/components/, src/lib/   UI: start screen, review workspace, source pane, activity, evals; SSE client, view model, hooks
 src/cli/, src/mcp/          the codereview CLI and the MCP server (bundled into dist/ by tsup)
 demo/         examples/<slug>/ (planted bugs, answer keys) and recordings/
 evals/        cases/<id>/, results/ (live runs only)
@@ -248,7 +253,7 @@ Full file tree: [docs/WEB_APP.md](docs/WEB_APP.md#project-structure).
 - [ ] Saved review history
 - [x] Shareable review links
 - [x] Shared rate-limit store (Upstash Redis) for multi-instance deployments
-- [x] Streaming agent runs (live timeline over SSE)
+- [x] Streaming agent runs (live over SSE)
 - [x] Multi-agent review with a verifier (opt-in)
 - [x] Sandbox proofs on Docker or Vercel Sandbox (built and tested against fakes; not yet verified on real infrastructure)
 - [ ] Live evals of both review modes, then a decision on the default mode

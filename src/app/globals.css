@@ -37,13 +37,10 @@
   --color-destructive: var(--destructive);
   --color-critical: var(--critical);
   --color-critical-mark: var(--critical-mark);
-  --color-critical-surface: var(--critical-surface);
   --color-warning: var(--warning);
   --color-warning-mark: var(--warning-mark);
-  --color-warning-surface: var(--warning-surface);
   --color-info: var(--info);
   --color-info-mark: var(--info-mark);
-  --color-info-surface: var(--info-surface);
   --color-pass: var(--pass);
   --color-fail: var(--fail);
   --color-diff-add: var(--diff-add);
@@ -165,13 +162,10 @@
   /* Severity: text, mark (3:1), surface */
   --critical: #b21a1c;
   --critical-mark: #cc211e;
-  --critical-surface: #fee7e4;
   --warning: #80500a;
   --warning-mark: #b16d10;
-  --warning-surface: #f8edd5;
   --info: #445962;
   --info-mark: #59737e;
-  --info-surface: #e1ecef;
 
   /* Status: checks and runs, never severity */
   --pass: #12623e;
@@ -238,13 +232,10 @@
   /* Severity: text, mark (3:1), surface */
   --critical: #fc958d;
   --critical-mark: #fb6157;
-  --critical-surface: #4a2825;
   --warning: #f0c16e;
   --warning-mark: #edad44;
-  --warning-surface: #3f321c;
   --info: #aac2cc;
   --info-mark: #8fabb7;
-  --info-surface: #2a363b;
 
   /* Status: checks and runs, never severity */
   --pass: #8bdaa9;
@@ -330,6 +321,10 @@
   --control-h-sm: 28px;
   --dur-out: 100ms; /* menus and dialogs closing */
 
+  /* What can stand at the top of the window: the header, a pane bar and a file header. */
+  --bars: calc(var(--header-h) + var(--panebar-h) + 44px);
+  --toast-bottom: 16px;
+
   --primary-active: #072a1d; /* a filled button while it is pressed */
   --overlay: rgb(18 40 30 / 0.32); /* behind dialogs */
 }
@@ -342,6 +337,13 @@
 @media (max-width: 767px) {
   :root {
     --control-h-sm: 44px;
+  }
+}
+
+/* Below the two columns, a bar at the bottom of the window walks the findings. */
+@media (max-width: 1023px) {
+  :root {
+    --toast-bottom: calc(env(safe-area-inset-bottom) + 64px);
   }
 }
 
@@ -366,8 +368,15 @@
   }
 
   html {
-    /* Header, pane bar and file header stay in view: anchors and focus must land below them. */
-    scroll-padding-top: calc(var(--header-h) + var(--panebar-h) + 44px);
+    /* Anchors and focus must land clear of what sticks there. What sticks takes this back: `stays-in-view`. */
+    scroll-padding-top: var(--bars);
+  }
+
+  @media (max-width: 1023px) {
+    html {
+      /* The bar that walks the findings stands at the bottom of small screens. */
+      scroll-padding-bottom: 56px;
+    }
   }
 
   body {
@@ -408,6 +417,20 @@
     outline-offset: 2px;
   }
 
+  /* Forced colours drop every background, so what is selected gets an outline. Focus has a thicker one. */
+  @media (forced-colors: active) {
+    [aria-current="true"],
+    [aria-pressed="true"],
+    [role="tab"][aria-selected="true"] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+
+    :focus-visible {
+      outline: 3px solid CanvasText;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *,
     ::before,
@@ -435,8 +458,31 @@
   }
 }
 
+/*
+ * For a bar or a panel that sticks at the top of the window. The page's scroll padding makes room for exactly those, so
+ * without this a Tab to a control in one of them, in plain view, would scroll the page by half a screen. (4px: a control
+ * may be a fraction taller than its bar.)
+ */
+@utility stays-in-view {
+  &:where([tabindex]),
+  & :where(a, button, input, select, textarea, summary, [tabindex]) {
+    scroll-margin-top: calc(-1 * var(--bars) - 4px);
+  }
+}
+
 /* Scroll areas inside the page: a thin bar in the frame's own colours. */
 @utility scrollbar-thin {
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
+}
+
+/*
+ * The sheet's own scrolling, beside the source. Where scrollbars take room, the track has the colour of the code plane:
+ * it reads as the edge of the pane, so the selected row still runs into it without a gap.
+ */
+@utility sheet-scroll {
+  overflow: hidden auto;
+  scroll-padding-top: var(--bars);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) var(--surface-code);
 }

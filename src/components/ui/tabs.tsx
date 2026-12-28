@@ -27,7 +27,9 @@ const tabClasses = cn(
   "disabled:cursor-not-allowed disabled:opacity-50",
   "before:invisible before:h-0 before:overflow-hidden before:font-semibold before:content-[attr(data-label)]",
   "data-[state=active]:border-b-foreground data-[state=active]:font-semibold data-[state=active]:text-foreground",
-  "aria-pressed:border-b-foreground aria-pressed:font-semibold aria-pressed:text-foreground"
+  "aria-pressed:border-b-foreground aria-pressed:font-semibold aria-pressed:text-foreground",
+  // Forced colours draw transparent borders too.
+  "forced-colors:border-[Canvas]"
 )
 
 function TabsTrigger({ className, children, ...props }: React.ComponentProps<typeof TabsPrimitive.Trigger>) {

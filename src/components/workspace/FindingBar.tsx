@@ -23,9 +23,10 @@ export default function FindingBar({
   return (
     <nav
       aria-label="Findings"
-      className="sticky bottom-0 z-(--z-header) border-t border-border bg-background pb-[env(safe-area-inset-bottom)] lg:hidden"
+      // The page keeps clear of this bar when it scrolls to what gets focus; its own buttons are always in view.
+      className="sticky bottom-0 z-(--z-header) border-t border-border bg-background pb-[env(safe-area-inset-bottom)] **:-scroll-mb-15 lg:hidden"
     >
-      <div className="flex h-[calc(var(--control-h)+12px)] items-center gap-1 px-3 text-sm">
+      <div className="flex h-[calc(var(--control-h)+12px)] items-center gap-1 px-3 text-sm max-[330px]:px-1.5">
         {/* aria-disabled, not disabled: the button under the thumb keeps its focus at either end. */}
         <Button
           type="button"

@@ -158,7 +158,7 @@ export default function LaunchScreen({
       <section
         id={sheetId}
         aria-labelledby={titleId}
-        className="scrollbar-thin flex flex-col lg:sticky lg:top-(--header-h) lg:h-[calc(100dvh-var(--header-h))] lg:overflow-y-auto lg:shadow-[inset_-1px_0_0_var(--border)]"
+        className="flex flex-col lg:sheet-scroll lg:stays-in-view lg:sticky lg:top-(--header-h) lg:h-[calc(100dvh-var(--header-h))] lg:shadow-[inset_-1px_0_0_var(--border)]"
       >
         {back && <BackToReview {...back} />}
         <h1 id={titleId} className="px-5 pt-[22px] text-xl font-semibold tracking-[-0.01em] max-md:px-4">

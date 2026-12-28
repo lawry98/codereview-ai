@@ -16,7 +16,7 @@ import { useHydrated } from '@/components/source/use-hydrated';
 import { Button } from '@/components/ui/button';
 import { useCopy } from '@/hooks/use-copy';
 import { categoryLabel, SEVERITY_LABELS } from '@/lib/categories';
-import { capitalise } from '@/lib/format';
+import { asSentence, reportedBy } from '@/lib/format';
 import type { FindingView } from '@/lib/review-model';
 import { cn } from '@/lib/utils';
 
@@ -156,9 +156,9 @@ function Verifier({ view }: { view: FindingView }) {
           VERDICTS[verification]
         )}
         {reason !== null
-          ? ` ${sentence(reason)}`
+          ? ` ${asSentence(reason)}`
           : verification === 'not_verified' && ' The run ended before the verifier reached it.'}
-        {agentLabel !== null && ` Reported by the ${agentLabel.toLowerCase()} specialist.`}
+        {agentLabel !== null && ` ${reportedBy(agentLabel)}`}
       </p>
     </NoteRow>
   );
@@ -180,13 +180,6 @@ const VERDICT_HOOKS = {
   dropped: 'dropped',
   unchecked: undefined,
 } as const;
-
-/** A model's reason as a sentence between two others. Only a plain word gets a capital: `src/a.js` and `jwt` stay as they are. */
-function sentence(text: string): string {
-  const trimmed = text.trim();
-  const ended = /[.!?…)]$/.test(trimmed) ? trimmed : `${trimmed}.`;
-  return /^[a-z]+[\s,]/.test(ended) ? capitalise(ended) : ended;
-}
 
 function CopyFinding({ view }: { view: FindingView }) {
   const { copied, copy } = useCopy();

@@ -17,7 +17,7 @@ import FilterBar, { hasFilters, type FilterName } from '@/components/workspace/F
 import FindingBar from '@/components/workspace/FindingBar';
 import FindingsList from '@/components/workspace/FindingsList';
 import LeftOutList from '@/components/workspace/LeftOutList';
-import PaneTabs, { BARS, paneTabs, type PaneTab } from '@/components/workspace/PaneTabs';
+import PaneTabs, { paneTabs, type PaneTab } from '@/components/workspace/PaneTabs';
 import Readout from '@/components/workspace/Readout';
 import { EndNote, ReviewIdentity } from '@/components/workspace/ReviewSheet';
 import RunDetails from '@/components/workspace/RunDetails';
@@ -375,12 +375,11 @@ export default function ReviewWorkspace({
         }}
         className={cn(
           '@container/sheet flex min-w-0 flex-col',
-          'lg:scrollbar-thin lg:sticky lg:top-(--header-h) lg:h-[calc(100dvh-var(--header-h))] lg:overflow-x-hidden lg:overflow-y-auto',
+          'lg:sheet-scroll lg:stays-in-view lg:sticky lg:top-(--header-h) lg:h-[calc(100dvh-var(--header-h))]',
           // Its edge is a shadow inside it, not a border, so the selected row can cover it.
           'lg:shadow-[inset_-1px_0_0_var(--border)]',
-          // The page keeps room for its sticky bars when it scrolls to what gets focus. The sheet is beside those bars, so
-          // it takes that room back, or Tab would move the source. Its own room is the tool row's height.
-          `lg:scroll-pt-[calc(var(--bars)+var(--panebar-h))] lg:**:-scroll-mt-(--bars) ${BARS}`,
+          // Focus must not land under the tool row, which sticks inside the sheet.
+          'lg:scroll-pt-[calc(var(--bars)+var(--panebar-h))]',
         )}
       >
         <SheetTools running={running} offerRunAgain={finished} shareId={shareId} actions={sheetActions} />
@@ -450,7 +449,7 @@ export default function ReviewWorkspace({
         </div>
         <div className="mt-auto shrink-0 px-4 pt-4 pb-3.5 md:px-5">
           <p className="mb-1.5 text-xs text-muted-foreground">
-            <Button type="button" variant="link" className="touch-target" onClick={() => setShortcutsOpen(true)}>
+            <Button type="button" variant="link" size="sm" onClick={() => setShortcutsOpen(true)}>
               Keyboard shortcuts
             </Button>
           </p>
@@ -485,8 +484,11 @@ export default function ReviewWorkspace({
             wrap={wrap}
             onWrapChange={setWrap}
           />
-          {/* The source stays mounted, so what was unfolded is still open when Activity is closed. */}
-          <TabsContent value="source" forceMount hidden={tab !== 'source'}>
+          {/*
+            The source stays mounted, so what was unfolded is still open when Activity is closed. The panels are no tab
+            stops: they hold controls of their own, and the browser would scroll to the middle of a long one.
+          */}
+          <TabsContent value="source" forceMount hidden={tab !== 'source'} tabIndex={-1}>
             <h2 className="sr-only">{tabs[0].label}</h2>
             <SourcePane
               source={source}
@@ -501,7 +503,7 @@ export default function ReviewWorkspace({
             />
           </TabsContent>
           {source.kind === 'snippet' && source.improvedCode && (
-            <TabsContent value="improved">
+            <TabsContent value="improved" tabIndex={-1}>
               <h2 className="sr-only">Improved version</h2>
               <ImprovedCode
                 original={source.code}
@@ -512,7 +514,7 @@ export default function ReviewWorkspace({
             </TabsContent>
           )}
           {model.timeline !== null && (
-            <TabsContent value="activity">
+            <TabsContent value="activity" tabIndex={-1}>
               <h2 className="sr-only">Activity</h2>
               <ActivityView timeline={model.timeline} running={running} onOpenFinding={openFinding} />
             </TabsContent>
@@ -579,8 +581,10 @@ function EmptyList({
         </p>
       );
     case 'done':
-    case 'stopped_early':
       return <p className={boxClasses}>No issues found.</p>;
+    case 'stopped_early':
+      // It did not read everything, so it cannot say that there are none.
+      return <p className={boxClasses}>No issues were reported before it stopped.</p>;
     default:
       return <p className={noteClasses}>No findings were reported before it stopped.</p>;
   }

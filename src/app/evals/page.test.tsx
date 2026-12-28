@@ -259,8 +259,11 @@ describe('/evals page', () => {
       expect(cells).toHaveTextContent(row.asOf);
       expect(cells).toHaveTextContent(publicSource(row.source));
     }
-    // The project's own ticket numbers are not for visitors.
-    expect(prices.textContent).not.toMatch(/P\d+-[A-Z]\d+/);
+    // Notes to whoever runs the evals are not for visitors, but an unchecked price still says so.
+    expect(prices.textContent).not.toMatch(/P\d+-[A-Z]\d+|in this environment|confirm before|model table/);
+    expect(within(prices).getByText('gpt-5').closest('tr')).toHaveTextContent(
+      'OpenAI gpt-5 launch price (2025-08-07), not checked against the current price list; no cache-write premium',
+    );
     expect(within(prices).queryByText('*')).toBeNull();
 
     const multiAgent = within(methodology).getByTestId('multi-agent-methodology');

@@ -17,7 +17,7 @@ export function Meter({ value, of, className }: { value: number; of: number; cla
   if (of <= 0) return null;
   return (
     <span aria-hidden className={cn('flex h-1.5 min-w-0 gap-0.5', className)}>
-      {value > 0 && <span className="rounded-r-sm bg-foreground-soft" style={{ flex: `${value} 1 0` }} />}
+      {value > 0 && <span className="rounded-r-sm bg-foreground-soft forced-colors:bg-[CanvasText]" style={{ flex: `${value} 1 0` }} />}
       {of > value && <span className="bg-border" style={{ flex: `${of - value} 1 0` }} />}
     </span>
   );

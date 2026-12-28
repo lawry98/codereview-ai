@@ -35,7 +35,7 @@ function FindingRow({
     ) : null;
 
   return (
-    <li data-finding-id={finding.id} data-severity={finding.severity} className={cn('border-b border-border max-lg:scroll-mb-16', landing && 'animate-land')}>
+    <li data-finding-id={finding.id} data-severity={finding.severity} className={cn('border-b border-border', landing && 'animate-land')}>
       <a
         href={`#${finding.id}`}
         aria-current={selected ? 'true' : undefined}

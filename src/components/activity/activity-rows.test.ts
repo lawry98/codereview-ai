@@ -157,6 +157,14 @@ describe('words', () => {
     expect(callText('constructor', undefined, null, true)).toMatchObject({ action: 'Calling', target: 'constructor', rest: null });
   });
 
+  it('cuts a very long path or query in the row; opening the call shows all of it', () => {
+    const path = `src/${'deeply-nested-directory/'.repeat(20)}file.ts`;
+    const text = callText('read_file', { path, startLine: null, endLine: null }, null, true);
+    expect(text.target!.length).toBeLessThanOrEqual(160);
+    expect(text.target).toMatch(/^src\/deeply-nested-directory\/.*…$/);
+    expect(callText('search_code', { query: 'x'.repeat(500), path: null }, null, false).target!.length).toBeLessThanOrEqual(160);
+  });
+
   it('drops from a result only the words the row already says', () => {
     const input = { path: 'src/db.js' };
     expect(resultText('read_file', input, ok('Read src/db.js lines 1-80 of 120'))).toBe('Lines 1-80 of 120');

@@ -6,7 +6,7 @@ function RunningDot({ className, ...props }: React.ComponentProps<"span">) {
     <span
       aria-hidden
       data-slot="running-dot"
-      className={cn("inline-block size-2 shrink-0 animate-running rounded-full bg-primary", className)}
+      className={cn("inline-block size-2 shrink-0 animate-running rounded-full bg-primary forced-colors:bg-[CanvasText]", className)}
       {...props}
     />
   )

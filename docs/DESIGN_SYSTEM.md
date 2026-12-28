@@ -1,0 +1,193 @@
+# Design system
+
+How the web app looks and behaves, and which parts to use for new screens. The source of truth is the code:
+[`src/app/globals.css`](../src/app/globals.css) for tokens and base styles, [`src/components/`](../src/components/) for
+components. What the screens do for a visitor is in [WEB_APP.md](WEB_APP.md).
+
+- [The idea](#the-idea)
+- [Colour tokens](#colour-tokens)
+- [Type](#type)
+- [Space, shape and layout](#space-shape-and-layout)
+- [Severity, state and status](#severity-state-and-status)
+- [Components](#components)
+- [Code surfaces](#code-surfaces)
+- [Motion](#motion)
+- [Accessibility rules](#accessibility-rules)
+- [Words](#words)
+- [Do and do not](#do-and-do-not)
+
+## The idea
+
+**A review is a marked-up listing.** Code is the clear page, the app is the tinted margin, and a finding is a bracket
+around the exact lines with a note under them. Three rules follow.
+
+1. **Two planes.** The app speaks on the tinted frame (`background`). Code sits on the clear plane (`surface-code`), and
+   so do text fields. There are no cards. The selected row takes the code plane's colour and runs into the pane beside
+   it, so the selection visibly opens into the source.
+2. **The gutter is the spine.** One gutter (mark, number, sign) on every screen. It holds severity marks, line numbers,
+   diff signs and, in Activity, step numbers.
+3. **List by severity, source by location.** The sheet on the left says what matters, the pane on the right says where.
+   One selection moves both, and it is in the address (`#f4`).
+
+## Colour tokens
+
+Every token has a light and a dark value and is a Tailwind colour (`bg-surface-code`, `text-critical`). The theme follows
+the system until the visitor picks one; `next-themes` sets the class `dark` on `<html>`. Components never use raw
+colours or Tailwind's own palette.
+
+| Group | Tokens | Use |
+| --- | --- | --- |
+| Planes | `background`, `surface-code`, `popover` | The frame; code, fields and outputs; menus, dialogs and toasts |
+| Rows and controls | `surface-hover`, `surface-selected` | Hover; pressed, or switched on |
+| Text | `foreground`, `foreground-soft`, `muted-foreground` | Text; long prose; metadata and secondary text |
+| Lines | `border`, `border-strong` | Separators only; edges of controls |
+| Action | `primary` (`-hover`, `-active`, `-foreground`), `ring` | The one filled button of a view; focus |
+| Severity | `critical`, `warning`, `info`, each with `-mark` | The word; the mark and the bracket |
+| Checks and runs | `pass`, `fail` | A proven finding, a passed test; a failed run or tool call. `destructive` is for form errors |
+| Diff | `diff-add`, `diff-del`, each with `-gutter`, `-word`, `-mark` | Line, gutter, changed word, sign. Blue is added, sand is removed |
+| Code | `code-*`, `line-number` | Syntax colours and numbers |
+
+Text and code reach at least 4.5:1 on every plane they appear on, in both themes; marks, control edges and the focus
+ring reach at least 3:1. Check both themes when a value changes.
+
+## Type
+
+**Spline Sans** for the interface and **Spline Sans Mono** for code, loaded with `next/font` in
+[`layout.tsx`](../src/app/layout.tsx). Figures are tabular everywhere, so numbers in a column line up.
+
+| Class | Size and line, small screens | Use |
+| --- | --- | --- |
+| `text-xs` | 12/16 | Row metadata, captions, footer |
+| `text-sm` | 13/18, 14/20 | Controls, tabs, secondary text |
+| `text-base` | 14/21, 15/23 | Body, finding rows |
+| `text-md` | 15/23, 16/24 | The claim of an open note, the wordmark |
+| `text-lg` | 18/24 | Title of a review or a pane, section heads |
+| `text-xl` | 22/28 | Page title, figures of the readout |
+| `text-2xl` | 32/32 | Reserved for the largest figure of a page; nothing uses it today |
+| `text-code` | 13/20, 12.5/19 | Code, paths, commands, ids |
+
+Weights are 400, 500 and 600. Mono is only for things that are code: never for ordinary labels or numbers. Prose is at
+most 74 characters wide. A selected tab reserves its bold width (`tabClasses` with `data-label`), and a selected row does
+not change weight, so nothing moves.
+
+## Space, shape and layout
+
+- A 4px grid. The sheet has 20px at its sides, 16px on phones.
+- Radius: 4px for controls, code blocks and menus (`rounded-md`), 2px for focus and small parts (`rounded-sm`), 6px for
+  dialogs (`rounded-lg`), none for panes, rows and notes. Only what floats has a shadow (`shadow-popover`).
+- `--header-h` 44px, `--panebar-h` 40px, `--sheet-w` 400px (320 to 560, set by the `Splitter`), `--gutter` 82px, 62px on
+  phones. `--control-h` is 32px and `--control-h-sm` 28px; both are 44px on phones.
+- **1024px and up:** sheet and source side by side. The sheet sticks below the header and scrolls by itself; the source
+  scrolls with the window, so find in page and scroll restoration work. **Below 1024px:** one column, sheet then source,
+  with `FindingBar` at the bottom. Below 768px text and controls grow and the gutter shrinks. Nothing scrolls sideways
+  from 320px up, except code with wrapping off and wide tables, inside themselves.
+- What can hold code or a path is `min-w-0` or `minmax(0,1fr)`, or a long line widens the page.
+- **Anything that sticks at the top of the window needs `stays-in-view`.** The page's scroll padding keeps anchors and
+  focus below those bars (`--bars`); without the utility, a Tab into the bar itself scrolls the page by half a screen.
+- `sheet-scroll` is for the sheet: where scrollbars take room, its track has the colour of the code plane, so the
+  selected row still reaches the pane.
+
+## Severity, state and status
+
+Severity owns colour, in one mark and one word. No tinted rows and no filled badges.
+
+| Severity | Mark | Token |
+| --- | --- | --- |
+| Critical | Filled diamond | `critical`, `critical-mark` |
+| Warning | Filled triangle | `warning`, `warning-mark` |
+| Info | Open ring | `info`, `info-mark` (slate, not blue: blue is an added line) |
+
+- `SeverityMark` differs by shape as well as colour and is hidden from screen readers, so the word is always there too:
+  `SeverityLabel`, or `sr-only` text in a row.
+- **State** (`FindingState`) is one word group per finding: how it left the result ("Merged into f2", "Dropped by
+  verifier"), else its proof ("Proven", "Reproduced", "Fix failed", "Not reproduced", "Inconclusive"), else its verdict
+  ("Verified", "Not verified", "Not checked yet"). Only "Proven" has a colour, `pass`.
+- A test that failed **before** the fix is good evidence: ink with a cross, not red. `fail` means that a run or a tool
+  call failed.
+- **Category** is plain muted text. **Score** is a figure without a colour; its word is in Run details.
+- **Simulated** is one sentence (`SimulatedNote`), once per page, from the first event of a run on. It is not amber,
+  because amber is a warning finding.
+
+## Components
+
+| Folder | What is in it |
+| --- | --- |
+| `ui/` | Primitives on Radix UI: `Button`, `Input` (and `fieldClasses` for a native select), `Select`, `Switch`, `Tabs`, `DropdownMenu`, `Dialog`, `Tooltip`, `Disclosure`, `Skeleton`, `Toaster`, `RunningDot` |
+| `shell/` | `Header`, `ThemeMenu`, `FooterNote` (each page places it once) |
+| `review/` | Atoms: `SeverityMark`, `SeverityLabel`, `FindingState`, `SimulatedNote`, `CodeBlock`, `Kbd` |
+| `launch/` | The start page |
+| `workspace/` | `ReviewWorkspace` and its parts. It takes a `ReviewModel` and a `WorkspaceSource`, so live runs, replays, saved runs and snippets are the same screen |
+| `source/` | `SourcePane`: code with findings, or the report by file when there is no code |
+| `activity/` | `ActivityView`: every step and tool call |
+
+**Button.** One `primary` per view, for the action the view is for. `outline` for other actions, `quiet` in bars and rows,
+`icon` with an `aria-label`. `link` reads as text: with `size="sm"` when it stands by itself (it then has a 44px touch
+area), without a size inside a sentence. `loading` keeps the focus and ignores clicks; change the label too.
+
+**Disclosure** (a native `details`) for what most readers skip: it works with find in page and without JavaScript.
+**Dialog** for what stands apart from the page: the list of shortcuts, a link to copy by hand. **Tooltip** never holds the only copy of something. **Toast** only for things
+done elsewhere on the screen ("Link copied"); an error stands beside the control that caused it, in the same words once.
+Toasts are at the bottom, because Stop and New review are at the top.
+
+**Text** comes from [`lib/format.ts`](../src/lib/format.ts) (locations, durations, dates, plurals) and
+[`lib/categories.ts`](../src/lib/categories.ts), so a value looks the same everywhere. State that a run implies comes from
+[`lib/review-model.ts`](../src/lib/review-model.ts), not from events read in a component.
+
+## Code surfaces
+
+- A row is mark, number, sign and code. Numbers and signs cannot be selected, so a copy holds only the code; screen
+  readers hear "Added" and "Removed".
+- **The gutter carries the diff**, the line has only a trace of the colour, and changed words are highlighted. A wholly
+  new file has no tint: its header says "New file, 40 lines".
+- Changes and findings are shown with 3 lines around them; the rest folds into "42 unchanged lines". Findings may point
+  outside the diff, so rows are built from the whole file ([`lib/source-rows.ts`](../src/lib/source-rows.ts)).
+- A **bracket** runs from the first to the last line in the severity's mark colour, with a foot at the end; one line has
+  the mark only. The selected finding is an open note under its last line, the others are one line each.
+- Lines wrap by default and continue two characters past their own indentation. With wrapping off the file scrolls
+  sideways under a fixed gutter, and notes keep the width of the pane.
+- Without code (GitHub reviews) the brackets stand around the notes, and each location links to the lines on GitHub. A
+  suggested fix is never drawn as a diff there: it has no original beside it.
+- Highlighting loads after the text and changes no metrics. Text from a run, a file or a model is only ever a React text
+  node, and one line is cut after 2,000 characters.
+
+## Motion
+
+| What | Token | Time |
+| --- | --- | --- |
+| Hover, press | `--dur-1` | 90ms |
+| Opening a menu, a note or a disclosure | `--dur-2` | 160ms, closing 100ms (`--dur-out`) |
+| A finding landing in the list, once | `--dur-3` | 240ms |
+| `RunningDot`, the only loop | | 1.6s |
+
+Selection, scrolling, tabs and the theme change at once. No entrances on load and no shimmer. With reduced motion every
+duration is zero and the dot is still.
+
+## Accessibility rules
+
+- **Keyboard.** Everything works without a mouse. Focus is a 2px outline in `ring`, inside the edge on full-width rows. A
+  control that disappears while it has focus hands it on. Single-key shortcuts can be turned off.
+- **Screen readers.** One polite live region per review (`Announcer`): phases, findings at most every 3 seconds, the end.
+  One `role="alert"` for a failure. Lists, regions and tables have names.
+- **Never colour alone.** Shape and word for severity, sign and word for a diff, text for a state.
+- **Forced colours.** Backgrounds disappear there, so selection and "on" are outlines (`globals.css`), and marks drawn with
+  a background need a `forced-colors:` system colour.
+- **Touch.** 44px for every control on phones; `touch-target` widens the hit area of small ones on any touch screen.
+- **Without JavaScript** a shared review shows its result, list and notes, and links to findings work.
+
+## Words
+
+Sentence case, plain verbs, no exclamation marks. A control says what happens ("Copy link"), and keeps its name through
+the flow. Errors say what happened and what to do next. Never tell a visitor to change the server:
+[`lib/visitor-errors.ts`](../src/lib/visitor-errors.ts) rewrites those messages. Commas, not middle dots, between facts.
+
+## Do and do not
+
+| Do | Do not |
+| --- | --- |
+| Separate with a line, or with a change of plane | Put things in cards, or use a line and a tint for the same edge |
+| Say a severity with its mark and its word | Tint a row, or use severity colours for anything else |
+| Use tokens and check both themes | Use a raw colour or a palette class such as `red-500` |
+| Say what is known: "Not verified", "Stopped early" | Show progress, cost or certainty that nobody measured |
+| Ask `ReviewModel` | Read run events in a component |
+| Add `stays-in-view` to a new sticky bar | Animate a height, or scroll smoothly |
+| Name a test's target by role, name or `data-` hook | Query colour or layout classes |

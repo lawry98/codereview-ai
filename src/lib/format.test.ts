@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  asSentence,
   capitalise,
   fileName,
   formatDate,
@@ -13,6 +14,7 @@ import {
   formatShortLocation,
   formatUsage,
   pluralise,
+  reportedBy,
   scoreBand,
   stopReasonNote,
 } from '@/lib/format';
@@ -28,7 +30,22 @@ describe('counts and words', () => {
 
   it('starts a sentence', () => {
     expect(capitalise("the run's time limit was reached.")).toBe("The run's time limit was reached.");
+    expect(capitalise('empty file')).toBe('Empty file');
+    expect(capitalise('no.')).toBe('No.');
     expect(capitalise('')).toBe('');
+  });
+
+  it('leaves a path or a name from the code at the start of a sentence as it is written', () => {
+    for (const text of ['src/config.js reads it.', 'config.js reads it.', 'db.query is safe here.', 'parseId throws.', '`id` is a number.', 'f1 says the same.']) {
+      expect(capitalise(text)).toBe(text);
+    }
+  });
+
+  it('makes a sentence of a reason, whatever it starts and ends with', () => {
+    expect(asSentence(' the time ran out ')).toBe('The time ran out.');
+    expect(asSentence('Duplicate of f1 (same file)')).toBe('Duplicate of f1 (same file)');
+    expect(asSentence('src/app.js mounts it')).toBe('src/app.js mounts it.');
+    expect(reportedBy('Security')).toBe('Reported by the security specialist.');
   });
 });
 
@@ -55,7 +72,9 @@ describe('time', () => {
   it('writes durations and a running clock', () => {
     expect(formatDuration(850)).toBe('850 ms');
     expect(formatDuration(2_300)).toBe('2.3 s');
+    expect(formatDuration(61_000)).toBe('1m 1s');
     expect(formatDuration(74_300)).toBe('1m 14s');
+    expect(formatDuration(-1)).toBe('n/a');
     expect(formatDuration(Number.NaN)).toBe('n/a');
     expect(formatElapsed(0)).toBe('0:00');
     expect(formatElapsed(42.9)).toBe('0:42');
@@ -74,8 +93,8 @@ describe('time', () => {
 
 describe('runs', () => {
   it('writes token usage, with cached tokens only when there are any', () => {
-    expect(formatUsage({ inputTokens: 12_345, outputTokens: 678 })).toBe('12,345 in · 678 out');
-    expect(formatUsage({ inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4 })).toBe('1 in · 2 out · 7 cache');
+    expect(formatUsage({ inputTokens: 12_345, outputTokens: 678 })).toBe('12,345 in, 678 out');
+    expect(formatUsage({ inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4 })).toBe('1 in, 2 out, 7 cache');
   });
 
   it('names score bands at 8 and 5', () => {

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo } from 'react';
 
-import { visitorFailure } from '@/components/launch/visitor-errors';
+import { visitorFailure } from '@/lib/visitor-errors';
 import ReviewWorkspace, { type ReviewWorkspaceProps, type WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
 import { DEMO_RECORDING_ID_PREFIX } from '@/core/demo/schema';
 import type { RunRecording } from '@/core/runs/recording';

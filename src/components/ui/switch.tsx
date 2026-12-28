@@ -25,7 +25,8 @@ function Switch({ className, ...props }: React.ComponentProps<typeof SwitchPrimi
         data-slot="switch-thumb"
         className={cn(
           "pointer-events-none block size-3.5 rounded-full bg-muted-foreground transition-transform duration-(--dur-1) ease-out",
-          "data-[state=checked]:translate-x-3.5 data-[state=checked]:bg-primary-foreground forced-colors:bg-[ButtonText]"
+          "data-[state=checked]:translate-x-3.5 data-[state=checked]:bg-primary-foreground",
+          "forced-colors:bg-[ButtonText] forced-colors:data-[state=checked]:bg-[Highlight]"
         )}
       />
     </SwitchPrimitive.Root>

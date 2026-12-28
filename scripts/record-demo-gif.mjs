@@ -1,6 +1,6 @@
 /**
  * Demo recorder (`npm run demo:gif`; DECISIONS P6-plan-01..07): turns the bundled Mock recording
- * `demo-ts-sql-injection` into `docs/demo.gif`, records silent footage of the home gallery, the multi-agent replay and
+ * `demo-ts-sql-injection` into `docs/demo.gif`, records silent footage of the start page, the multi-agent replay and
  * `/evals` into `docs/video/*.webm`, and refreshes `docs/screenshot.png`. Every frame is a Mock (simulated) run and
  * carries an injected caption saying so.
  *
@@ -37,7 +37,7 @@ const NEXT_BIN = path.join(ROOT, "node_modules", "next", "dist", "bin", "next");
 const BUILD_ID = path.join(ROOT, ".next", "BUILD_ID");
 
 const VIEWPORT = { width: 1280, height: 800 };
-const CAPTION = "Simulated · Mock provider · no AI model was called";
+const CAPTION = "Simulated: Mock provider, no AI model was called";
 const REPLAY_PATH = "/r/demo-ts-sql-injection";
 
 const OUT_GIF = "docs/demo.gif";
@@ -428,14 +428,12 @@ function addCaption(text) {
       bottom: "16px",
       zIndex: "2147483647",
       pointerEvents: "none",
-      padding: "7px 14px",
-      borderRadius: "8px",
-      border: "1px solid rgba(245, 158, 11, 0.55)",
-      background: "rgba(24, 18, 6, 0.94)",
-      color: "rgb(245, 158, 11)",
-      font: "600 15px/1.3 ui-sans-serif, system-ui, sans-serif",
-      letterSpacing: "0.01em",
-      boxShadow: "0 4px 18px rgba(0, 0, 0, 0.55)",
+      padding: "7px 12px",
+      borderRadius: "4px",
+      // The app's own ink and paper, so it reads as a label of the footage and not as a warning.
+      background: "var(--foreground)",
+      color: "var(--background)",
+      font: "600 15px/1.3 var(--font-spline-sans), ui-sans-serif, system-ui, sans-serif",
     });
     document.body.appendChild(caption);
   };
@@ -445,19 +443,18 @@ function addCaption(text) {
 }
 
 /**
- * Installs `window.__demoCamera`: `glide(y, ms)`, an eased frame-by-frame scroll, and `pinToBottom()`, which keeps
- * the page scrolled to its end on every frame (the newest step of a run is always the last thing on the page), so
- * each new step scrolls the timeline up the way a terminal does. Starting one stops the other; `stop()` stops both.
- * Deterministic: no smooth-scroll CSS, no timers.
+ * Installs `window.__demoCamera.glide(y, ms, selector)`: an eased frame-by-frame scroll of the window, or of the element
+ * `selector` names (the sheet beside the source scrolls by itself). Starting one stops the other. Deterministic: no
+ * smooth-scroll CSS, no timers.
  */
 function installCamera() {
   let current = null;
   const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
-  const maxScroll = () => Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
   window.__demoCamera = {
-    glide(y, ms) {
-      const to = Math.round(Math.min(maxScroll(), Math.max(0, y)));
-      const from = window.scrollY;
+    glide(y, ms, selector) {
+      const scroller = selector ? document.querySelector(selector) : document.scrollingElement;
+      const to = Math.round(Math.min(scroller.scrollHeight - scroller.clientHeight, Math.max(0, y)));
+      const from = scroller.scrollTop;
       const start = performance.now();
       const token = {};
       current = token;
@@ -465,31 +462,18 @@ function installCamera() {
         const tick = (now) => {
           if (current !== token) return resolve(false);
           const t = ms <= 0 ? 1 : Math.min(1, (now - start) / ms);
-          window.scrollTo(0, Math.round(from + (to - from) * ease(t)));
+          scroller.scrollTop = Math.round(from + (to - from) * ease(t));
           if (t < 1) requestAnimationFrame(tick);
           else resolve(true);
         };
         requestAnimationFrame(tick);
       });
     },
-    pinToBottom() {
-      const token = {};
-      current = token;
-      const tick = () => {
-        if (current !== token) return;
-        if (Math.abs(window.scrollY - maxScroll()) >= 1) window.scrollTo(0, maxScroll());
-        requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
-    },
-    stop() {
-      current = null;
-    },
   };
 }
 
-async function glide(page, y, ms) {
-  await page.evaluate(([to, duration]) => window.__demoCamera.glide(to, duration), [y, ms]);
+async function glide(page, y, ms, scroller = null) {
+  await page.evaluate(([to, duration, selector]) => window.__demoCamera.glide(to, duration, selector), [y, ms, scroller]);
 }
 
 /** Top of an element in page coordinates. */
@@ -510,24 +494,42 @@ async function openPage(page, base, route, readySelector) {
   await page.evaluate(installCamera);
 }
 
+/** What sticks at the top of the page and would cover the start of a section: the header. */
+const HEADER_HEIGHT = 44;
+
+/** The finished or running review on `/r/<id>`; the element carries its phase. */
+const REVIEW = "[data-phase]";
+/** The sheet on the left: it scrolls by itself, beside the source. */
+const SHEET = 'aside[aria-label="Review summary"]';
+
+/** A dispatched click: no mouse pointer, so no hover styles anywhere in the footage. */
+const click = (locator) => locator.dispatchEvent("click");
+
 const CLIPS = [
   {
     file: "01-home.webm",
-    title: "home: Try an example gallery",
+    title: "home: the start page and its examples",
     footageOnly: true,
     async open(page, base) {
-      await openPage(page, base, "/", 'ul[aria-label="Demo examples"]');
+      await openPage(page, base, "/", '[data-file] [data-line]');
     },
     async play(page, mark) {
-      await sleep(1_500);
-      const heading = page.getByRole("heading", { name: "Example pull requests with planted bugs" });
-      mark("scroll to gallery");
-      await glide(page, (await pageTop(heading)) - 24, 2_500);
-      mark("gallery in view");
-      await sleep(1_500);
-      await glide(page, Number.MAX_SAFE_INTEGER, 2_000);
-      mark("all six cards in view");
-      await sleep(1_500);
+      const example = (name) => page.getByRole("list", { name: "Demo examples" }).getByRole("button", { name });
+      await sleep(2_000);
+      await click(example(/^Auto-refreshing ticket queue/));
+      mark("another example selected");
+      await sleep(2_000);
+      await click(example(/^Product search endpoint/));
+      mark("back to the product search example");
+      await sleep(1_000);
+      await click(page.getByRole("button", { name: "Reveal planted bugs" }));
+      mark("planted bugs revealed");
+      await sleep(2_000);
+      // Down to the planted SQL injection, now bracketed in the diff.
+      const planted = page.locator('[data-finding-start][data-line="54"]');
+      await glide(page, (await pageTop(planted)) - 260, 1_500);
+      mark("planted bug in the diff");
+      await sleep(2_000);
     },
   },
   {
@@ -535,68 +537,76 @@ const CLIPS = [
     title: "replay: demo-ts-sql-injection (multi-agent)",
     footageOnly: false,
     async open(page, base) {
-      // The replay starts on mount; wait until it has, then restart it on camera ("Replay again").
-      await openPage(page, base, REPLAY_PATH, 'section[aria-label="Review run"]');
+      // The page opens on the finished review; the replay starts on camera.
+      await openPage(page, base, REPLAY_PATH, `${REVIEW}[data-phase="done"]`);
     },
     async play(page, mark) {
-      // A dispatched click: no mouse pointer, so no hover styles anywhere in the footage.
-      await page.getByRole("button", { name: "Replay again" }).dispatchEvent("click");
+      const waitFor = (selector, name) =>
+        page
+          .locator(selector)
+          .first()
+          .waitFor({ state: "attached", timeout: STEP_TIMEOUT_MS })
+          .then(() => mark(name));
+      await click(page.getByRole("button", { name: "Replay", exact: true }));
       mark("replay restarted");
-      await page.waitForFunction(
-        () => document.querySelectorAll('ul[aria-label="Specialist reviewers"] > li[data-agent]').length < 4,
-        undefined,
-        { timeout: STEP_TIMEOUT_MS },
-      );
-      const lanes = page.locator('ul[aria-label="Specialist reviewers"] > li[data-agent]');
-      const finished = page.locator('ol[aria-label="Run steps"] > li', { hasText: /Review finished|Stopped early/ });
-      const watch = (locator, name) =>
-        locator.waitFor({ state: "attached", timeout: STEP_TIMEOUT_MS }).then(() => mark(name));
+      await page.locator(`${REVIEW}[data-phase="running"]`).waitFor({ timeout: STEP_TIMEOUT_MS });
+
       const verdicts = Promise.all([
-        watch(page.locator("[data-verdict]").first(), "first verdict (merge)"),
-        watch(page.locator('[data-verdict-for] [data-verdict="verified"]').first(), "first verifier verdict"),
+        waitFor('[data-verdict="merged"]', "first verdict (merge)"),
+        waitFor('[data-verdict="verified"]', "first verifier verdict"),
       ]);
-      verdicts.catch(() => {}); // awaited below; this only avoids an unhandled rejection while the run plays
+      const finished = waitFor(`${REVIEW}[data-phase="done"]`, "done");
+      for (const pending of [verdicts, finished]) pending.catch(() => {}); // awaited below: no unhandled rejection
 
-      // The header (Simulated badges, final result) while the four lanes start, then follow the newest step.
-      await watch(lanes.nth(3), "four specialist lanes started");
-      await sleep(500);
-      await glide(page, Number.MAX_SAFE_INTEGER, 700);
-      await page.evaluate(() => window.__demoCamera.pinToBottom());
-      mark("four lanes in view, following the newest step");
-      await watch(finished, "done");
+      // Four reviewers at work on the left; the first finding opens under its lines on the right.
+      await waitFor("[data-reviewer]:nth-child(4)", "four specialists started");
+      await waitFor(`${SHEET} li[data-finding-id]`, "first finding");
+      await sleep(4_000);
+
+      // What they are doing: their steps, tool calls and results.
+      await page.keyboard.press("a");
+      mark("activity in view");
+      await sleep(1_200);
+      await glide(page, 420, 3_500);
       await verdicts;
-      await sleep(1_000);
-      await page.evaluate(() => window.__demoCamera.stop());
+      await page.keyboard.press("a");
+      mark("back to the changes");
+      await finished;
+      await sleep(2_500);
 
-      // The outcome: the finished row, the Simulated note, the score with the multi-agent counts, the kept findings.
-      await glide(page, (await pageTop(finished)) - 90, 900);
-      mark("summary in view");
-      await sleep(3_000);
+      // The result, one finding after the other: the list and the source move together.
+      await page.keyboard.press("j");
+      mark("second finding");
+      await sleep(2_200);
+      await page.keyboard.press("j");
+      mark("third finding");
+      await sleep(2_200);
 
-      // The merge verdicts of the dropped duplicates.
-      const dropped = page.locator("details", { hasText: "Dropped findings" });
-      await dropped.evaluate((element) => {
+      // The duplicates that were merged away, each with its reason.
+      const leftOut = page.locator(`${SHEET} details`, { hasText: "Left out" });
+      await leftOut.evaluate((element) => {
         element.open = true;
       });
-      await glide(page, (await pageTop(dropped)) - 90, 900);
-      mark("dropped findings open");
-      await sleep(3_500);
+      const top = await leftOut.evaluate((element) => element.offsetTop);
+      await glide(page, top - 60, 900, SHEET);
+      mark("left out open");
+      await sleep(3_000);
     },
   },
   {
     file: "03-evals.webm",
-    title: "evals: no results yet, suite, methodology",
+    title: "evals: no results published yet, suite, methodology",
     footageOnly: true,
     async open(page, base) {
       await openPage(page, base, "/evals", '[data-testid="eval-no-results"]');
     },
     async play(page, mark) {
-      mark("no results yet");
+      mark("no results published yet");
       await sleep(2_000);
-      await glide(page, (await pageTop(page.locator("#benchmark"))) - 24, 1_500);
+      await glide(page, (await pageTop(page.locator("#benchmark"))) - HEADER_HEIGHT, 1_500);
       mark("benchmark");
-      await sleep(1_500);
-      await glide(page, (await pageTop(page.locator("#methodology"))) - 24, 1_500);
+      await sleep(2_000);
+      await glide(page, (await pageTop(page.locator("#methodology"))) - HEADER_HEIGHT, 1_500);
       mark("methodology");
       await sleep(1_800);
     },
@@ -607,7 +617,7 @@ function contextOptions() {
   return {
     viewport: VIEWPORT,
     deviceScaleFactor: 1,
-    colorScheme: "dark",
+    colorScheme: "light",
     locale: "en-US",
     timezoneId: "UTC",
     serviceWorkers: "block",
@@ -659,17 +669,12 @@ async function recordClip(browser, base, clip, tmp, blocked) {
   }
 }
 
-/** `docs/screenshot.png`: the home page gallery with the first row of cards in full (caption included). */
+/** `docs/screenshot.png`: the start page with an example and its diff (caption included). */
 async function takeScreenshot(browser, base, tmp, blocked) {
   const context = await newContext(browser, base, blocked);
   try {
     const page = await context.newPage();
-    await openPage(page, base, "/", 'ul[aria-label="Demo examples"]');
-    const cards = page.locator('ul[aria-label="Demo examples"] > li');
-    const firstRowBottom = await cards
-      .nth(2)
-      .evaluate((element) => element.getBoundingClientRect().bottom + window.scrollY);
-    await glide(page, firstRowBottom + 64 - VIEWPORT.height, 0);
+    await openPage(page, base, "/", "[data-file] [data-line]");
     await sleep(400);
     const file = path.join(tmp, "screenshot.png");
     await page.screenshot({ path: file });
@@ -815,7 +820,7 @@ async function record(options, playwright) {
   if (blocked.size > 0) warn(`aborted ${blocked.size} request(s) to other hosts: ${[...blocked].join(", ")}`);
 
   const replay = clips.find((clip) => clip.file === "02-replay-multi-agent.webm");
-  const expected = ["four specialist lanes started", "first verdict (merge)", "done", "dropped findings open"];
+  const expected = ["four specialists started", "first verdict (merge)", "done", "left out open"];
   const missing = expected.filter((name) => !replay.marks.some((entry) => entry.name === name));
   if (missing.length > 0) throw new StepError(`the replay clip is missing: ${missing.join(", ")}`);
 

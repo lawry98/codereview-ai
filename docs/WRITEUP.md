@@ -1,6 +1,6 @@
 # CodeReview AI: an agentic code reviewer that is honest about what it knows
 
-![Simulated replay of a bundled Mock recording: four specialist lanes, merge and verifier verdicts](demo.gif)
+![Simulated replay of a bundled Mock recording: findings land in the diff while four specialists review it, then merge and verifier verdicts](demo.gif)
 
 *Simulated: a replay of a bundled Mock recording; no AI model was called.*
 
@@ -16,8 +16,8 @@ safe around untrusted code and free to try.
 
 CodeReview AI is one review engine behind four surfaces:
 
-- a **web app**: watch the agent review a bundled example or a GitHub pull request or repository on a live timeline,
-  or paste a snippet; share links replay streamed runs;
+- a **web app**: watch the agent review a bundled example or a GitHub pull request or repository, with each finding
+  under the lines it is about, or paste a snippet; share links open and replay streamed runs;
 - a **CLI**, `codereview`, for a pull request, repository or local directory, with JSON output and a `--fail-on`
   exit code for CI ([docs/CLI.md](CLI.md));
 - an **MCP server** with `review_pr`, `review_repo` and `get_run`, over stdio or Streamable HTTP
@@ -39,7 +39,7 @@ set), OpenAI and a deterministic Mock that needs no key and marks every result s
 
 **One event stream.** A run is a sequence of typed `RunEvent`s (step, tool call, tool result, finding, verdict,
 sandbox result, then exactly one `done` or `error`), validated as they are emitted. The same stream feeds the live
-timeline over Server-Sent Events, the bundled recordings, share links, the eval harness and the `RunReport` that the
+review page over Server-Sent Events, the bundled recordings, share links, the eval harness and the `RunReport` that the
 CLI, MCP server and App render. There is no second run format.
 
 **Read-only tools with hard limits.** The agent can only read and report: `get_pr_diff`, `list_files`, `read_file`,

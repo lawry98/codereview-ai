@@ -38,7 +38,7 @@ export default function EvalsPage() {
 
   return (
     <div className="lg:grid lg:grid-cols-[var(--sheet-w)_minmax(0,1fr)] lg:items-start">
-      <div className="lg:scrollbar-thin px-4 pt-5 pb-5 max-lg:border-b max-lg:border-border md:px-5 lg:sticky lg:top-(--header-h) lg:h-[calc(100dvh-var(--header-h))] lg:overflow-y-auto lg:shadow-[inset_-1px_0_0_var(--border)]">
+      <div className="px-4 pt-5 pb-5 max-lg:border-b max-lg:border-border md:px-5 lg:sheet-scroll lg:stays-in-view lg:sticky lg:top-(--header-h) lg:h-[calc(100dvh-var(--header-h))] lg:shadow-[inset_-1px_0_0_var(--border)]">
         <h1 className="text-xl font-semibold tracking-[-0.01em]">Evals</h1>
         <p className="mt-2 max-w-[62ch] text-foreground-soft">
           This is how the reviewer is measured. It gets a fixed set of small pull requests, some with planted bugs and

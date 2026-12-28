@@ -37,13 +37,13 @@ All are read on the server at request time, never at build time, and none is exp
 
 ### Zero-key simulated mode
 
-With no provider key the app uses a deterministic **Mock** provider: the same code always gets the same review, built from simple pattern checks, with no network calls. Every mock result is marked `simulated: true` in the API response and carries a **Simulated** badge in the UI, so it is never mistaken for a real AI review. This is what CI, the tests and a fresh deploy without keys run on.
+With no provider key the app uses a deterministic **Mock** provider: the same code always gets the same review, built from simple pattern checks, with no network calls. Every mock result is marked `simulated: true` in the API response and is labelled **Simulated** in the UI, so it is never mistaken for a real AI review. This is what CI, the tests and a fresh deploy without keys run on.
 
-GitHub URL reviews work the same way: the Mock provider's default agent policy really fetches the pull request or repository from GitHub and drives the real agent tools (the diff or file list, up to 3 file reads, up to 5 pattern-based findings, then `finish`), so the live timeline shows a genuine event stream. Its findings come from simple heuristics, not an AI, and the run is labelled accordingly: the `done` event has `simulated: true` and its summary starts with "Simulated review".
+GitHub URL reviews work the same way: the Mock provider's default agent policy really fetches the pull request or repository from GitHub and drives the real agent tools (the diff or file list, up to 3 file reads, up to 5 pattern-based findings, then `finish`), so the review page shows a genuine event stream. Its findings come from simple heuristics, not an AI, and the run is labelled accordingly: the `done` event has `simulated: true` and its summary starts with "Simulated review".
 
 Add `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` to switch to real reviews; no code change or rebuild is needed beyond restarting or redeploying so the new variables are picked up.
 
-The bundled demo recordings (`demo/recordings/`, replayed by **Watch recorded run** and at `/r/demo-<slug>`) are separate from the server's mode: they are files committed with the app, and those made with the Mock provider stay labelled **Simulated** whatever key the server has. `/api/health` reports how many are simulated (`demo.simulatedRecordings`); re-record them with `npm run record -- --live` (see [demo/README.md](../demo/README.md#recordings)).
+The bundled demo recordings (`demo/recordings/`, replayed by **Watch the recorded review** and at `/r/demo-<slug>`) are separate from the server's mode: they are files committed with the app, and those made with the Mock provider stay labelled **Simulated** whatever key the server has. `/api/health` reports how many are simulated (`demo.simulatedRecordings`); re-record them with `npm run record -- --live` (see [demo/README.md](../demo/README.md#recordings)).
 
 ### Demo credits, BYOK and share links
 

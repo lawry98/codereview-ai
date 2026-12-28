@@ -5,7 +5,6 @@ import { Check, Copy } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { STICKY_TOP } from '@/components/source/FileHeader';
-import { IN_STICKY_BAR } from '@/components/source/layout-classes';
 import LineCounts from '@/components/source/LineCounts';
 import SourceCode from '@/components/source/SourceCode';
 import { Button } from '@/components/ui/button';
@@ -52,7 +51,7 @@ export default function ImprovedCode({ original, improved, language, wrap = true
             </>
           )}
         </p>
-        <Button type="button" variant="quiet" size="sm" className={cn('ml-auto', IN_STICKY_BAR)} onClick={() => void copyImproved()}>
+        <Button type="button" variant="quiet" size="sm" className="ml-auto" onClick={() => void copyImproved()}>
           {copied ? <Check aria-hidden className="text-pass" /> : <Copy aria-hidden />}
           Copy improved code
         </Button>

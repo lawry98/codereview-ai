@@ -4,7 +4,8 @@ import FindingState from '@/components/review/FindingState';
 import SeverityLabel from '@/components/review/SeverityLabel';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/disclosure';
-import { formatLocation } from '@/lib/format';
+import { categoryLabel } from '@/lib/categories';
+import { asSentence, formatLocation, reportedBy } from '@/lib/format';
 import type { FindingView, ReviewModel } from '@/lib/review-model';
 
 /**
@@ -44,7 +45,7 @@ export default function LeftOutList({
     >
       <ul aria-label="Findings left out" className="pr-2 pb-2 pl-[26px]">
         {leftOut.map((view) => {
-          const { finding, mergedInto, reason } = view;
+          const { finding, mergedInto, reason, agentLabel } = view;
           return (
             <li
               key={finding.id}
@@ -62,17 +63,19 @@ export default function LeftOutList({
                     {formatLocation(finding.file, finding.line, finding.endLine)}
                   </code>
                 )}
+                <span>{categoryLabel(finding.category)}</span>
               </p>
               <p className="mt-1 text-sm [overflow-wrap:anywhere] text-foreground-soft">{finding.issue}</p>
               <p className="mt-1 [overflow-wrap:anywhere]">
                 {mergedInto !== null ? (
-                  <Button type="button" variant="link" onClick={() => onOpenFinding(mergedInto)}>
+                  <Button type="button" variant="link" size="sm" onClick={() => onOpenFinding(mergedInto)}>
                     <FindingState view={view} className="text-foreground" />
                   </Button>
                 ) : (
                   <FindingState view={view} className="font-medium text-foreground" />
                 )}
-                {reason !== null && <>. {reason}</>}
+                .{reason !== null && ` ${asSentence(reason)}`}
+                {agentLabel !== null && ` ${reportedBy(agentLabel)}`}
               </p>
             </li>
           );

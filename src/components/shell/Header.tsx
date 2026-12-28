@@ -19,7 +19,7 @@ export default function Header() {
   const pathname = usePathname();
 
   return (
-    <header className="sticky top-0 z-(--z-header) flex h-(--header-h) items-center border-b border-border bg-background pr-3 pl-5 max-md:pr-1 max-md:pl-4">
+    <header className="stays-in-view sticky top-0 z-(--z-header) flex h-(--header-h) items-center border-b border-border bg-background pr-3 pl-5 max-md:pr-1 max-md:pl-4">
       <Link
         href="/"
         className="flex h-full items-center text-md font-semibold tracking-[-0.005em] whitespace-nowrap outline-offset-[-4px]"

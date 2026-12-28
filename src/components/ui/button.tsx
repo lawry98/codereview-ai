@@ -7,7 +7,8 @@ import { cn } from "@/lib/utils"
 
 /**
  * - `primary`: the one filled action of a view. `outline`: other actions. `quiet`: actions in a bar or a row.
- * - `link`: an action inside a sentence; it takes the size and weight of the text around it.
+ * - `link`: reads as text and takes the size and weight of the text around it. One that stands by itself gets
+ *   `size="sm"`, for its touch area; one inside a sentence does not, or it would cover the lines around it.
  * - `icon`: a square, icon only; give it an `aria-label`.
  *
  * Sizes are 32px and 28px (`sm`), full 44px on phones; small ones take touches on 44px on any touch screen. `field`

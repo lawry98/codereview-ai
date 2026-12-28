@@ -53,7 +53,7 @@ export default function FilterBar({
           {filtered ? `${shown} shown` : arriving ? `${shown} so far` : pluralise(shown, 'finding')}
         </span>
         {filtered && (
-          <Button type="button" variant="link" aria-label="Clear filters" className="touch-target" onClick={onClear}>
+          <Button type="button" variant="link" size="sm" aria-label="Clear filters" onClick={onClear}>
             Clear
           </Button>
         )}

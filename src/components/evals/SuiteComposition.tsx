@@ -80,7 +80,7 @@ function CountList({
             <span className="text-right font-semibold">{item.count}</span>
             {/* Against the longest one, not a whole: these are amounts, not shares. */}
             <span aria-hidden className="flex h-1.5">
-              <span className="rounded-r-sm bg-foreground-soft" style={{ flex: `${item.count} 1 0` }} />
+              <span className="rounded-r-sm bg-foreground-soft forced-colors:bg-[CanvasText]" style={{ flex: `${item.count} 1 0` }} />
               <span style={{ flex: `${most - item.count} 1 0` }} />
             </span>
           </li>

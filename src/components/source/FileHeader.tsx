@@ -1,7 +1,6 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-import { IN_STICKY_BAR } from '@/components/source/layout-classes';
 import { cn } from '@/lib/utils';
 
 /** Below the header and the bar above the pane. A page whose bar has another height says so in `--source-bar-h`. */
@@ -32,7 +31,7 @@ export default function FileHeader({
   return (
     <div
       className={cn(
-        'sticky z-5 flex h-9 items-center gap-3.5 border-b border-border bg-surface-code pr-5 font-sans text-sm text-muted-foreground max-md:h-11 pointer-coarse:h-11',
+        'stays-in-view sticky z-5 flex h-9 items-center gap-3.5 border-b border-border bg-surface-code pr-5 font-sans text-sm text-muted-foreground max-md:h-11 pointer-coarse:h-11',
         '@max-[600px]/pane:gap-2.5 @max-[600px]/pane:pr-3',
         STICKY_TOP,
       )}
@@ -47,7 +46,7 @@ export default function FileHeader({
             type="button"
             aria-expanded={open}
             onClick={onToggle}
-            className={cn('flex min-w-0 items-center outline-offset-[-2px] after:absolute after:inset-0', IN_STICKY_BAR)}
+            className="flex min-w-0 items-center outline-offset-[-2px] after:absolute after:inset-0"
           >
             <span className="flex w-(--gutter-mark) shrink-0 justify-center">
               <Chevron aria-hidden className="size-4 max-md:size-3.5" />

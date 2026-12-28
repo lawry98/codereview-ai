@@ -50,7 +50,7 @@ export default function SheetTools({
           {newReview.label}
         </Button>
       )}
-      <div className="ml-auto flex items-center gap-0.5">
+      <div className="ml-auto flex items-center gap-0.5 @max-[319px]/sheet:**:data-[slot=button]:px-1">
         {running ? (
           <>
             {onSkip && (

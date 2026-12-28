@@ -138,9 +138,9 @@ export default function ByokPanel({ value, onChange, disabled = false, prominent
             ref={forgetRef}
             type="button"
             variant="link"
+            size="sm"
             onClick={forget}
             disabled={disabled}
-            className="touch-target"
           >
             Forget key
           </Button>
@@ -158,7 +158,8 @@ export default function ByokPanel({ value, onChange, disabled = false, prominent
         aria-expanded={expanded}
         aria-controls={contentId}
         onClick={toggle}
-        className={cn(!prominent && 'touch-target text-sm')}
+        size={prominent ? 'default' : 'sm'}
+        className={cn(!prominent && 'text-sm')}
       >
         Use your own API key
         <ChevronDown aria-hidden className={cn('text-muted-foreground', expanded && 'rotate-180')} />

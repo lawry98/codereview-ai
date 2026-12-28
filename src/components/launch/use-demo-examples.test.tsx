@@ -8,7 +8,7 @@ import {
   exampleName,
   useDemoExamples,
 } from '@/components/launch/use-demo-examples';
-import { makeExample } from '@/components/launch/example-fixture';
+import { makeExample } from '@/test/example-fixture';
 import { DEMO_EXAMPLES_ENDPOINT } from '@/lib/run-protocol';
 
 const SQL = makeExample();

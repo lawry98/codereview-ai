@@ -9,7 +9,6 @@ import { BracketLine } from '@/components/source/CodeRow';
 import FileHeader from '@/components/source/FileHeader';
 import FindingNote from '@/components/source/FindingNote';
 import { languageOfPath } from '@/components/source/highlight';
-import { IN_STICKY_BAR } from '@/components/source/layout-classes';
 import { usePathHash } from '@/components/source/use-path-hash';
 import { formatLines, pluralise } from '@/lib/format';
 import { compareFindings, type FindingView, type OpenedFile } from '@/lib/review-model';
@@ -118,6 +117,9 @@ export default function GitHubReport({
       {running && files.length === 0 && general.length === 0 && (
         <p className={cn('py-4', PROSE)}>Files are listed here as the reviewer opens them.</p>
       )}
+      {!running && files.length === 0 && general.length === 0 && rest.length === 0 && (
+        <p className={cn('py-4', PROSE)}>{filtered ? 'No findings match the filters.' : 'There are no findings to show.'}</p>
+      )}
       {rest.length > 0 && (
         <div className={cn('pt-4 pb-10', PROSE)}>
           <h3 className="mb-1 font-semibold text-foreground">{restTitle(findings.length > 0, filtered)}</h3>
@@ -170,7 +172,7 @@ function FileLink({ target, path }: { target: ReviewTarget | null; path: string 
   const href = target === null ? null : linesHref(target, path, null, null, hash);
   // Each note below links to the same file, so a phone keeps the room for the path.
   return href !== null && (
-    <GitHubLink href={href} className={cn('@max-[600px]/pane:hidden', IN_STICKY_BAR)}>
+    <GitHubLink href={href} className="@max-[600px]/pane:hidden">
       Open file
     </GitHubLink>
   );

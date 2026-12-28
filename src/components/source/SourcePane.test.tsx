@@ -80,6 +80,11 @@ describe('SourcePane with the files of a demo', () => {
     expect(file(container, 'src/config.js').querySelector('[data-line], [data-finding-id]')).toHaveAttribute('id', 'f8');
   });
 
+  it('names a reporter the app does not know as the run names it', () => {
+    setup({ findings: [{ ...KEPT[0], agentId: 'custom-agent', agentLabel: 'custom-agent' }] });
+    expect(screen.getByRole('region', { name: 'Critical finding f1' })).toHaveTextContent('Reported by the custom-agent specialist.');
+  });
+
   it('selects by stub, by bracket and by the link to another finding, and leaves other clicks to the browser', async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
@@ -312,6 +317,13 @@ describe('SourcePane without code', () => {
     expect(screen.getByRole('heading', { name: 'Also opened' })).toBeInTheDocument();
     rerender(pane({ source: { kind: 'github', target: REPO }, openedFiles: rich().openedFiles, findings: [], selectedId: null }));
     expect(screen.getByRole('heading', { name: 'The agent opened these files and reported nothing in them.' })).toBeInTheDocument();
+  });
+
+  it('says so when there is nothing to list', () => {
+    const { rerender } = setup({ source: { kind: 'github', target: PR }, findings: [], openedFiles: [], selectedId: null });
+    expect(screen.getByText('There are no findings to show.')).toBeInTheDocument();
+    rerender(pane({ source: { kind: 'github', target: PR }, findings: [], openedFiles: [], selectedId: null, filtered: true }));
+    expect(screen.getByText('No findings match the filters.')).toBeInTheDocument();
   });
 
   it('shows the findings without links when the code was not saved or did not load', () => {
