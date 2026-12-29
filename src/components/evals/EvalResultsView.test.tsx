@@ -340,9 +340,9 @@ describe('EvalResultsView', () => {
     expect(details).not.toBeNull();
     expect(details).not.toHaveAttribute('open');
     expect(screen.getByTestId('eval-case-ts-fixture-alpha')).toHaveTextContent(
-      'ts-fixture-alphaMissed 1 of 2, 1 false positiveTypeScript2111010.0 s$0.30',
+      'ts-fixture-alphaMissed 1 of 2TypeScript2111010.0 s$0.30',
     );
-    expect(screen.getByTestId('eval-case-clean-py-fixture')).toHaveTextContent('clean-py-fixture(clean)1 false positivePython');
+    expect(screen.getByTestId('eval-case-clean-py-fixture')).toHaveTextContent('clean-py-fixture(clean)FlaggedPython0001');
   });
 
   it('labels a run the budget stopped early as partial and shows its skipped and failed cases', () => {
@@ -614,5 +614,26 @@ describe('EvalResultsView', () => {
     expect(screen.queryByTestId('eval-comparison')).toBeNull();
     // The only figure is the default budget ($10).
     expect(container.textContent?.replace('(default $10)', '')).not.toMatch(/\d/);
+  });
+
+  it('says in one word that nothing was wrong with a clean case, and leaves out steps that changed nothing', async () => {
+    const user = userEvent.setup();
+    const quiet = { ...CLEAN, falsePositives: [], findings: [], fp: 0 };
+    const [first, ...rest] = multiResults().cases;
+    const result = multiResults();
+    const untouched = {
+      ...result,
+      cases: [{ ...first, verification: { ...first.verification!, merged: 0, dropped: 0 } }, ...rest],
+      totals: { ...result.totals, verification: { ...result.totals.verification!, merged: 0, dropped: 0 } },
+    };
+    const { rerender } = render(<EvalResultsView index={{ ...indexOf([result]), results: [untouched] }} />);
+    expect(screen.getByTestId('eval-verification')).toHaveTextContent('None was a duplicate, and the verifier dropped none.');
+    const button = screen.getByRole('button', { name: first.id, hidden: true });
+    await user.click(button);
+    expect(document.getElementById(button.getAttribute('aria-controls')!)).toHaveTextContent(/Verifier: 4 findings reported\. Before it/);
+
+    rerender(<EvalResultsView index={indexOf([buildResults([ALPHA, quiet, GAMMA])])} />);
+    // One word, and the count of false positives stays in its own column.
+    expect(screen.getByTestId('eval-case-clean-py-fixture')).toHaveTextContent('clean-py-fixture(clean)CleanPython');
   });
 });

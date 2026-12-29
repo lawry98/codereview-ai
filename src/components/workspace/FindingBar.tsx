@@ -24,19 +24,22 @@ export default function FindingBar({
     <nav
       aria-label="Findings"
       // The page keeps clear of this bar when it scrolls to what gets focus; its own buttons are always in view.
-      className="sticky bottom-0 z-(--z-header) border-t border-border bg-background pb-[env(safe-area-inset-bottom)] **:-scroll-mb-15 lg:hidden"
+      className="sticky bottom-0 z-(--z-header) short:static border-t border-border bg-background pb-[env(safe-area-inset-bottom)] **:-scroll-mb-15 lg:hidden"
     >
       <div className="flex h-[calc(var(--control-h)+12px)] items-center gap-1 px-3 text-sm max-[330px]:px-1.5">
-        {/* aria-disabled, not disabled: the button under the thumb keeps its focus at either end. */}
+        {/*
+          aria-disabled, not disabled: the button under the thumb keeps its focus at either end. What it says fades, not
+          the button, or its focus ring would fade too.
+        */}
         <Button
           type="button"
           variant="quiet"
           aria-disabled={atStart}
-          className="aria-disabled:opacity-50"
+          className="aria-disabled:*:opacity-50"
           onClick={() => !atStart && onStep(-1)}
         >
           <ChevronUp aria-hidden />
-          Previous
+          <span>Previous</span>
         </Button>
         <p className="min-w-13 text-center whitespace-nowrap">
           <strong className="font-semibold">{position}</strong> of {count}
@@ -45,10 +48,10 @@ export default function FindingBar({
           type="button"
           variant="quiet"
           aria-disabled={atEnd}
-          className="aria-disabled:opacity-50"
+          className="aria-disabled:*:opacity-50"
           onClick={() => !atEnd && onStep(1)}
         >
-          Next
+          <span>Next</span>
           <ChevronDown aria-hidden />
         </Button>
         <Button asChild variant="quiet" className="ml-auto">

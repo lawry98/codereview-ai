@@ -122,11 +122,11 @@ export default function ModeComparison({
         </caption>
         <thead role="rowgroup" className="block text-sm text-muted-foreground @2xl:table-header-group">
           <tr role="row" className={rowClasses(comparable, '@max-2xl:pb-2')}>
-            <th role="columnheader" scope="col" className="pr-6 pb-2 font-normal @max-2xl:sr-only">
+            <th role="columnheader" scope="col" className="pr-6 pb-2 align-bottom font-normal @max-2xl:sr-only">
               Metric
             </th>
             {columns.map((result) => (
-              <th key={result.id} role="columnheader" scope="col" className="w-48 pr-6 align-bottom font-normal @max-2xl:w-auto @max-2xl:pr-0 @2xl:pb-2">
+              <th key={result.id} role="columnheader" scope="col" className="w-44 pr-6 align-bottom font-normal @max-2xl:w-auto @max-2xl:pr-0 @2xl:pb-2">
                 <span className="font-semibold text-foreground">
                   {MODE_LABELS[result.config.mode]}
                   {!result.complete && ' (partial)'}
@@ -137,7 +137,7 @@ export default function ModeComparison({
               </th>
             ))}
             {comparable && (
-              <th role="columnheader" scope="col" className="w-40 align-bottom font-normal @max-2xl:w-auto @2xl:pb-2">
+              <th role="columnheader" scope="col" className="w-36 align-bottom font-normal @max-2xl:w-auto @2xl:pb-2">
                 Difference
               </th>
             )}
@@ -148,7 +148,7 @@ export default function ModeComparison({
             <tr key={row.label} role="row" className={rowClasses(comparable, 'border-t border-border @max-2xl:py-2.5')}>
               <th role="rowheader" scope="row" className="pr-6 align-top font-medium @max-2xl:col-span-full @2xl:py-2.5">
                 {row.label}
-                <span className="block max-w-[46ch] text-sm font-normal text-muted-foreground">{row.meaning}</span>
+                <span className="block max-w-[62ch] text-sm font-normal text-muted-foreground">{row.meaning}</span>
               </th>
               {row.values.map((value, column) => (
                 <td key={column} role="cell" className="pr-6 align-top font-semibold @max-2xl:pr-0 @2xl:py-2.5">

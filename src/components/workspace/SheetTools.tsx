@@ -29,7 +29,9 @@ export default function SheetTools({
     // As tall as the pane bar beside it. The margin lets the sheet's own edge show beside the bar's background.
     <div
       className={cn(
-        'flex h-13 shrink-0 items-center gap-0.5 border-b border-border bg-background px-[7px] md:h-(--panebar-h) md:pr-2.5 md:pl-[11px] pointer-coarse:max-lg:h-13',
+        'flex h-13 shrink-0 items-center gap-0.5 border-b border-border bg-background pl-[7px] md:h-(--panebar-h) md:pl-[11px] pointer-coarse:max-lg:h-13',
+        // The last thing in the bar ends where the text below it ends: a button with an edge there, the words of one without.
+        running ? 'pr-4 md:pr-5 lg:pr-[19px]' : 'pr-[7px] md:pr-2.5',
         'lg:sticky lg:top-0 lg:z-1 lg:mr-px lg:**:data-[slot=button]:h-7',
         // The words matter more than the icons where both do not fit; a shared review has the longer label.
         newReview.href === undefined

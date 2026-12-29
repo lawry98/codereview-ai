@@ -18,9 +18,10 @@ function endMessage(model: ReviewModel): string | null {
       : `${pluralise(model.kept.length, 'finding')}${critical > 0 ? `, ${critical} critical` : ''}.`;
   switch (model.phase) {
     case 'done':
-      return `Review finished. ${found ?? 'No issues found.'}`;
+      return `Review finished. ${found ?? (model.simulated ? 'The Mock provider reported nothing.' : 'No issues found.')}`;
     case 'stopped_early':
-      return `Review stopped early. ${found ?? 'No issues found.'}`;
+      // It did not read everything, so it cannot say that there are none.
+      return `Review stopped early. ${found ?? 'No issues were reported before it stopped.'}`;
     case 'cancelled':
       return `Review stopped. ${found ?? 'No findings.'}`;
     default:

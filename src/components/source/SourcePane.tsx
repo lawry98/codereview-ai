@@ -1,11 +1,13 @@
 'use client';
 
-import { useCallback, useMemo, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 
 import type { Severity } from '@/core/review/schema';
+import { preloadActivity } from '@/components/activity/LazyActivityView';
 import FileSection from '@/components/source/FileSection';
 import GitHubReport from '@/components/source/GitHubReport';
 import SourceCode from '@/components/source/SourceCode';
+import { useFileChoices, type OpenRequest } from '@/components/source/use-file-choices';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
 import type { DemoSourceFile } from '@/lib/demo-source';
@@ -14,7 +16,7 @@ import { compareFindings, type FindingView, type OpenedFile } from '@/lib/review
 import { plainRows } from '@/lib/source-rows';
 import { cn } from '@/lib/utils';
 
-/** A bracket without a note: a revealed planted bug. */
+/** A planted bug of a demo, once it is revealed: a dotted bracket and the words, without a note. */
 export interface SourceMark {
   id: string;
   file: string;
@@ -28,7 +30,13 @@ export interface SourcePaneProps {
   findings: readonly FindingView[];
   openedFiles?: readonly OpenedFile[];
   selectedId?: string | null;
-  onSelect?: (id: string) => void;
+  /** `byKeyboard`: with Enter, or by assistive technology. What had the focus is gone then, so take it to the note. */
+  onSelect?: (id: string, byKeyboard: boolean) => void;
+  /**
+   * The finding or mark that somebody just asked to see. Its file opens even if it was closed by hand. A new object is a
+   * new request, also for the same id.
+   */
+  openRequest?: OpenRequest | null;
   marks?: readonly SourceMark[];
   running?: boolean;
   /** Default true. */
@@ -56,12 +64,17 @@ export default function SourcePane({
   openedFiles = NO_OPENED_FILES,
   selectedId = null,
   onSelect,
+  openRequest = null,
   marks = NO_MARKS,
   running = false,
   wrap = true,
   order = 'severity',
   filtered = false,
 }: SourcePaneProps) {
+  // The other tab of a review with steps. Its code is no part of the first view, and still there before anybody opens it.
+  const hasActivity = source.kind !== 'snippet';
+  useEffect(() => (hasActivity ? whenIdle(() => void preloadActivity()) : undefined), [hasActivity]);
+
   // One handler for every stub, bracket and link to another finding, so the memoised files need no callback.
   const selectClicked = (event: MouseEvent<HTMLElement>) => {
     if (onSelect === undefined || event.defaultPrevented || event.button !== 0) return;
@@ -69,10 +82,10 @@ export default function SourcePane({
     const id = (event.target as Element).closest<HTMLElement>('[data-select]')?.dataset.select;
     if (id === undefined) return;
     event.preventDefault();
-    onSelect(id);
+    onSelect(id, event.detail === 0);
   };
 
-  const report = { findings, openedFiles, selectedId, running, filtered };
+  const report = { findings, openedFiles, selectedId, openRequest, running, filtered };
   let content;
   switch (source.kind) {
     case 'files':
@@ -82,6 +95,7 @@ export default function SourcePane({
           findings={findings}
           marks={marks}
           selectedId={selectedId}
+          openRequest={openRequest}
           running={running}
           wrap={wrap}
           order={order}
@@ -115,6 +129,16 @@ export default function SourcePane({
   );
 }
 
+/** Runs `task` once the browser has nothing better to do (Safari: after a moment). Returns how to call it off. */
+function whenIdle(task: () => void): () => void {
+  if (typeof requestIdleCallback === 'undefined') {
+    const timer = setTimeout(task, 1_000);
+    return () => clearTimeout(timer);
+  }
+  const handle = requestIdleCallback(task, { timeout: 3_000 });
+  return () => cancelIdleCallback(handle);
+}
+
 function Snippet({
   code,
   language,
@@ -136,26 +160,29 @@ function Snippet({
       findings={findings}
       selectedId={selectedId}
       wholeLabel="Whole snippet"
+      noteLevel={3}
     />
   );
 }
-
-/** What the reader did with a file, and the finding that was selected then: selecting another one in it opens it again. */
-type Choices = ReadonlyMap<string, { open: boolean; selectedId: string | null }>;
 
 interface FilesProps {
   files: readonly DemoSourceFile[];
   findings: readonly FindingView[];
   marks: readonly SourceMark[];
   selectedId: string | null;
+  openRequest: OpenRequest | null;
   running: boolean;
   wrap: boolean;
   order: 'path' | 'severity';
   filtered: boolean;
 }
 
-function Files({ files, findings, marks, selectedId, running, wrap, order, filtered }: FilesProps) {
-  const [choices, setChoices] = useState<Choices>(() => new Map());
+function Files({ files, findings, marks, selectedId, openRequest, running, wrap, order, filtered }: FilesProps) {
+  const { choices, choose } = useFileChoices(
+    selectedId,
+    openRequest,
+    (id) => findings.find((view) => view.finding.id === id)?.finding.file ?? marks.find((mark) => mark.id === id)?.file,
+  );
   // Files that were open while a run was going stay open after it, or the text would move under the reader.
   const [followsRun, setFollowsRun] = useState(running);
   if (running && !followsRun) setFollowsRun(true);
@@ -184,11 +211,6 @@ function Files({ files, findings, marks, selectedId, running, wrap, order, filte
     };
   }, [files, findings, marks, order, running]);
 
-  const onToggle = useCallback(
-    (path: string, open: boolean) => setChoices((current) => new Map(current).set(path, { open, selectedId })),
-    [selectedId],
-  );
-
   // Without findings the pane is simply the diff, and revealing planted bugs must not fold away what is being read.
   const showsAll = followsRun || findings.length === 0;
   const saysNone = findings.length > 0 && !running && !filtered;
@@ -200,6 +222,7 @@ function Files({ files, findings, marks, selectedId, running, wrap, order, filte
         findings={views}
         openedFiles={NO_OPENED_FILES}
         selectedId={selectedId}
+        openRequest={openRequest}
         running={false}
         filtered={filtered}
       />
@@ -210,12 +233,7 @@ function Files({ files, findings, marks, selectedId, running, wrap, order, filte
       {shown.map((entry) => {
         const { path } = entry.file;
         const selected = entry.findings.some((view) => view.finding.id === selectedId) ? selectedId : null;
-        const choice = choices.get(path);
-        const reopened = selected !== null && choice?.selectedId !== selected;
-        const open =
-          choice === undefined || reopened
-            ? showsAll || entry.findings.length > 0
-            : choice.open;
+        const open = choices.get(path) ?? (showsAll || entry.findings.length > 0 || entry.marks.length > 0);
         return (
           <FileSection
             key={path}
@@ -224,21 +242,24 @@ function Files({ files, findings, marks, selectedId, running, wrap, order, filte
             marks={entry.marks}
             selectedId={selected}
             open={open}
-            onToggle={onToggle}
+            onToggle={choose}
             wrap={wrap}
-            note={
-              entry.findings.length > 0
-                ? pluralise(entry.findings.length, 'finding')
-                : saysNone
-                  ? 'No findings'
-                  : undefined
-            }
+            note={fileNote(entry.findings.length, entry.marks.length, saysNone)}
           />
         );
       })}
       {withoutCode('elsewhere', elsewhere)}
     </>
   );
+}
+
+/** "2 findings, 1 planted bug": what is in a file, at the end of its header. */
+function fileNote(findings: number, planted: number, saysNone: boolean): string | undefined {
+  const parts = [
+    findings > 0 ? pluralise(findings, 'finding') : saysNone && 'No findings',
+    planted > 0 && pluralise(planted, 'planted bug'),
+  ].filter(Boolean);
+  return parts.length === 0 ? undefined : parts.join(', ');
 }
 
 /** Files by their worst finding, the ones without any after them. The sort is stable, so equal files stay by path. */
@@ -252,7 +273,7 @@ const LOADING_WIDTHS = ['w-1/3', 'w-1/2', 'w-2/5', 'w-3/5', 'w-1/4', 'w-1/2', 'w
 
 function LoadingFiles() {
   return (
-    <div className="space-y-2.5 py-5 pr-6 pl-[calc(var(--gutter)+2px)]">
+    <div className="space-y-2.5 py-5 pr-(--pane-end) pl-(--pane-text)">
       <span className="sr-only">Loading the changed files</span>
       {LOADING_WIDTHS.map((width, index) => (
         <Skeleton key={index} className={cn('h-2.5 rounded-sm', width)} />

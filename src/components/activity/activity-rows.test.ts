@@ -31,8 +31,8 @@ describe('activitySections', () => {
     expect(sections.map((section) => (section.type === 'phase' ? section.title : section.type))).toEqual([
       'steps',
       'lanes',
-      'Merging specialist findings',
-      'Verifying 7 findings',
+      'Checked for duplicates',
+      'Checked 7 findings',
       'Sandbox proofs',
     ]);
     const phases = sections.flatMap((section) => (section.type === 'phase' ? [section] : []));

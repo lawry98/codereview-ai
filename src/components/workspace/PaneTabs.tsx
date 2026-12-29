@@ -85,9 +85,9 @@ export default function PaneTabs({
   return (
     <div
       className={cn(
-        'stays-in-view sticky top-(--header-h) z-(--z-sticky) flex h-(--panebar-h) items-center justify-between gap-4 border-b border-border bg-surface-code',
-        // Text ends where the counts in the file headers end; the wrap button brings its own space.
-        hasCode ? 'pr-3' : 'pr-3 md:pr-5',
+        'stays-in-view sticky top-(--header-h) z-(--z-sticky) flex h-(--panebar-h) items-center justify-between gap-4 border-b border-border bg-surface-code short:static',
+        // The icon of the wrap button ends at the pane's right edge, and the button goes a little past it.
+        hasCode ? 'pr-[calc(var(--pane-end)-8px)]' : 'pr-(--pane-end)',
       )}
     >
       {/* The first label starts at the file paths below it. */}

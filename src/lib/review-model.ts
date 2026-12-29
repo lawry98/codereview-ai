@@ -78,13 +78,16 @@ export interface FindingView {
 }
 
 /**
- * A file the reviewer read (successful `read_file` results), one entry per path in first-read order. The lines cover
- * every read of the file when those reads join up; both are null when they do not, or are not known.
+ * A file the reviewer opened, one entry per path in the order the reads started. It is listed as soon as a read starts,
+ * with `reading` set until the first one succeeds, and not at all once every read of it failed. The lines cover every
+ * read of the file when those reads join up; both are null when they do not, or are not known.
  */
 export interface OpenedFile {
   path: string;
   startLine: number | null;
   endLine: number | null;
+  /** Only while the run goes on: nothing of the file has been read yet. */
+  reading?: boolean;
 }
 
 /** What one reviewer is doing: "Reading" + "projects.js". `target` is short, ready to show in the code font. */
@@ -192,7 +195,7 @@ export function buildReviewModel(input: BuildReviewModelInput): ReviewModel {
       dropped: leftOut.length - merged,
       kept: kept.length,
     },
-    openedFiles: openedFilesOf(events, timeline),
+    openedFiles: openedFilesOf(events, timeline, running),
     live: running ? liveStatus(timeline, { multiAgent, merged }) : null,
     timeline,
     done,
@@ -394,21 +397,35 @@ function sameView(a: FindingView, b: FindingView): boolean {
 /** `Read <path> lines 1-80 of 120`, `Read <path> line 1 of 1 (cut, output limit)`: the summary core writes. */
 const READ_SUMMARY = /^Read (.+) lines? (\d{1,9})(?:-(\d{1,9}))? of \d+(?: \([^()]*\))?$/;
 
-function openedFilesOf(events: readonly RunEvent[], timeline: TimelineView): OpenedFile[] {
+function openedFilesOf(events: readonly RunEvent[], timeline: TimelineView, running: boolean): OpenedFile[] {
   const calls = new Map<RunEvent, CallView>();
+  const reading = new Set<string | null>();
   for (const step of timeline.steps) {
-    for (const item of step.items) if (item.type === 'call' && item.result !== null) calls.set(item.result, item);
+    for (const item of step.items) {
+      if (item.type !== 'call') continue;
+      if (item.result !== null) calls.set(item.result, item);
+      else if (running && item.name === 'read_file') reading.add(inputPath(item.input));
+    }
   }
 
-  const files = new Map<string, OpenedFile>();
+  // Null: named by a call, but not read (yet). Its place in the list is where the first read of it started.
+  const files = new Map<string, OpenedFile | null>();
   for (const event of events) {
+    if (event.type === 'tool_call' && event.name === 'read_file') {
+      const path = inputPath(event.input);
+      if (path !== null && !files.has(path)) files.set(path, null);
+      continue;
+    }
     if (event.type !== 'tool_result' || event.name !== 'read_file' || !event.ok) continue;
     const read = readTarget(event.summary, calls.get(event)?.input);
     if (read === null) continue;
-    const known = files.get(read.path);
-    files.set(read.path, known === undefined ? read : joinReads(known, read));
+    const known = files.get(read.path) ?? null;
+    files.set(read.path, known === null ? read : joinReads(known, read));
   }
-  return [...files.values()];
+  return [...files].flatMap(([path, file]) => {
+    if (file !== null) return [file];
+    return reading.has(path) ? [{ path, startLine: null, endLine: null, reading: true }] : [];
+  });
 }
 
 /** The path and lines of one read: from the result's summary (normalised path, lines really shown), else the input. */
@@ -418,8 +435,14 @@ function readTarget(summary: string, input: unknown): OpenedFile | null {
     const startLine = Number(match[2]);
     return { path: match[1], startLine, endLine: match[3] === undefined ? startLine : Number(match[3]) };
   }
+  const path = inputPath(input);
+  return path === null ? null : { path, startLine: null, endLine: null };
+}
+
+/** The path a `read_file` call asks for, without a leading `./`. */
+function inputPath(input: unknown): string | null {
   const path = isRecord(input) ? asString(input.path) : null;
-  return path ? { path: path.replace(/^(?:\.\/)+/, ''), startLine: null, endLine: null } : null;
+  return path ? path.replace(/^(?:\.\/)+/, '') : null;
 }
 
 /** One range for two reads of a file, when it would not claim lines nobody read; otherwise no range. */

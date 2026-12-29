@@ -3,7 +3,10 @@
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
 
+import CodeLines from '@/components/review/CodeLines';
+import { HANGING_LINES } from '@/components/source/hanging-indent';
 import { Button } from '@/components/ui/button';
+import { CopiedStatus, CopyLabel } from '@/components/ui/copied';
 import { useCopy } from '@/hooks/use-copy';
 import { cn } from '@/lib/utils';
 
@@ -16,26 +19,29 @@ export interface CodeBlockProps {
   variant?: 'code' | 'output';
   /** Keeps the label for screen readers only. */
   hideLabel?: boolean;
+  /** Default true: long lines go on below, past their own indentation. Off, the block scrolls sideways. */
+  wrap?: boolean;
   /** Highlighted nodes for the same text as `code`, once a highlighter is ready. */
   children?: ReactNode;
   className?: string;
 }
 
-/** A block of code or output on the clear plane. It scrolls inside itself and takes focus, so the keyboard can scroll it. */
+/** A block of code or output on the clear plane. A long one scrolls inside itself and takes focus, for the keyboard. */
 export default function CodeBlock({
   code,
   label,
   variant = 'code',
   hideLabel = false,
+  wrap = true,
   children,
   className,
 }: CodeBlockProps) {
-  const { copy } = useCopy();
+  const { copied, copy } = useCopy();
   const copyable = variant === 'code';
 
+  // A copy that worked says so on the button. One that did not needs a sentence, and the bar has no room for it.
   const copyCode = async () => {
-    if (await copy(code)) toast.success('Code copied');
-    else toast.error('Your browser blocked copying. Select the code and copy it by hand.');
+    if (!(await copy(code))) toast.error('Your browser blocked copying. Select the code and copy it by hand.');
   };
 
   return (
@@ -43,28 +49,33 @@ export default function CodeBlock({
       {(!hideLabel || copyable) && (
         <div
           className={cn(
-            'flex items-center justify-between gap-3 border-b border-border px-3 py-1.5 text-xs text-muted-foreground',
+            // On touch the bar is as tall as the button's touch area, which the block would cut off otherwise.
+            'flex items-center justify-between gap-3 border-b border-border px-3 py-1.5 text-xs text-muted-foreground pointer-coarse:min-h-11',
             hideLabel && 'justify-end',
           )}
         >
           {!hideLabel && <span>{label}</span>}
           {copyable && (
             <Button type="button" variant="link" size="sm" onClick={() => void copyCode()}>
-              Copy code
+              <CopyLabel copied={copied}>Copy code</CopyLabel>
             </Button>
           )}
+          {copyable && <CopiedStatus copied={copied}>Code copied</CopiedStatus>}
         </div>
       )}
       <pre
         tabIndex={0}
         role="group"
         aria-label={label}
+        data-wrap={wrap ? 'on' : 'off'}
         className={cn(
-          'scrollbar-thin overflow-auto px-3 py-2.5 font-mono text-code text-code-foreground outline-offset-[-2px] [tab-size:4]',
+          'scrollbar-thin overflow-auto px-3 py-2.5 font-mono text-code text-code-foreground outline-offset-[-2px]',
+          HANGING_LINES,
+          wrap ? '[overflow-wrap:anywhere] whitespace-pre-wrap' : 'whitespace-pre',
           variant === 'output' ? 'max-h-64' : 'max-h-128',
         )}
       >
-        <code>{children ?? code}</code>
+        <code>{children ?? <CodeLines code={code} />}</code>
       </pre>
     </div>
   );

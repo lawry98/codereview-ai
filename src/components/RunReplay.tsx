@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo } from 'react';
 
+import { usePlantedBugList } from '@/components/launch/use-demo-examples';
 import { visitorFailure } from '@/lib/visitor-errors';
 import ReviewWorkspace, { type ReviewWorkspaceProps, type WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
 import { DEMO_RECORDING_ID_PREFIX } from '@/core/demo/schema';
@@ -19,8 +20,10 @@ import { useReviewRun } from '@/lib/use-review-run';
  */
 export interface RunReplayProps {
   recording: RunRecording;
-  /** The pull request's title for a demo, else the recording's label. */
+  /** The name of the example for a demo, else the recording's label. */
   title: string;
+  /** How many bugs were planted in the example. Which ones is loaded in the browser and never part of the page. */
+  plantedCount?: number;
   source: WorkspaceSource;
   /** Starts the replay on load at this speed (clamped to 0.5..8). Null: only "Replay" starts it, at normal speed. */
   autoplaySpeed?: number | null;
@@ -28,7 +31,13 @@ export interface RunReplayProps {
 
 const NEW_REVIEW = { label: 'Review your own code', href: '/' } as const;
 
-export default function RunReplay({ recording, title, source, autoplaySpeed = null }: RunReplayProps) {
+export default function RunReplay({
+  recording,
+  title,
+  plantedCount = 0,
+  source,
+  autoplaySpeed = null,
+}: RunReplayProps) {
   const { events, status, error, mode, replay, skipToEnd } = useReviewRun();
   const speed = clampReplaySpeed(autoplaySpeed ?? 1);
   const play = useCallback(() => replay(recording, { speed }), [replay, recording, speed]);
@@ -46,6 +55,8 @@ export default function RunReplay({ recording, title, source, autoplaySpeed = nu
         : forVisitor(buildReviewModel({ events, status, error, simulated: recording.simulated }), recording),
     [saved, recording, events, status, error],
   );
+  const { target } = recording;
+  const list = usePlantedBugList(plantedCount > 0 && target?.kind === 'demo' ? target.slug : null);
   const actions = useMemo<ReviewWorkspaceProps['actions']>(
     () => ({ newReview: NEW_REVIEW, onReplay: play, onSkip: skipToEnd }),
     [play, skipToEnd],
@@ -55,7 +66,8 @@ export default function RunReplay({ recording, title, source, autoplaySpeed = nu
     <ReviewWorkspace
       model={model}
       title={title}
-      target={recording.target}
+      target={target}
+      planted={plantedCount > 0 ? { count: plantedCount, ...list } : null}
       source={source}
       playback={saved ? 'saved' : 'replay'}
       replaySpeed={speed}

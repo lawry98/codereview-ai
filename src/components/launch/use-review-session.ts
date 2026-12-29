@@ -1,8 +1,11 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 
+import { recallReview, rememberReview } from '@/components/launch/review-memory';
 import { useSnippetReview } from '@/components/launch/use-snippet-review';
+import { clearHashFinding, hashFinding } from '@/components/workspace/use-selection';
+import { pushReviewPlace, replaceReviewPlace, reviewPlace } from '@/lib/history-place';
 import { visitorRefusal } from '@/lib/visitor-errors';
 import type { Byok } from '@/core/byok';
 import type { DemoExampleSummary } from '@/core/demo/schema';
@@ -24,6 +27,8 @@ export type ReviewOrigin = ReviewSubject['origin'];
 
 export interface ReviewSession {
   id: number;
+  /** Names the review in the browser's history. A review started again from its workspace takes the place of the first. */
+  place: number;
   subject: ReviewSubject;
   /** `Date.now()` when it was started; null for a replay, which has no elapsed time. */
   startedAt: number | null;
@@ -48,6 +53,8 @@ export interface Refusal {
   message: string;
   /** No free runs were left. */
   credits: boolean;
+  /** It had been accepted, and the visitor went back to the launch screen before it failed: they are doing other things. */
+  left: boolean;
 }
 
 /**
@@ -69,7 +76,10 @@ export interface UseReviewSession {
   busy: boolean;
   /** No free runs were left for the latest request. */
   creditsExhausted: boolean;
-  /** Free runs left, from the reply to the latest review that used one; a new object for each. Null after a refusal or with a key. */
+  /**
+   * Free runs left, from the reply to the review at hand; a new object for each. Null for one that used none (a replay,
+   * or a review with the visitor's key) and after a refusal.
+   */
   freeRuns: { remaining: number } | null;
   start: (subject: ReviewSubject, byok: Byok | null, options?: { fromWorkspace?: boolean }) => void;
   /** Stops the live run (its partial findings stay) or the snippet request (nothing stays). */
@@ -78,10 +88,16 @@ export interface UseReviewSession {
   reopen: () => void;
 }
 
+/** For every review of this page load: the page can be left and opened again, and two reviews never share an id. */
+let lastId = 0;
+
 /**
  * One review at a time, whichever way it was started. It wraps `useReviewRun` (agent runs and replays) and
  * `useSnippetReview` (pasted code), and decides when a review replaces the launch screen: with its first event, so a
- * refused one never flashes an empty workspace. The last finished review is kept until a new one has something to show.
+ * refused one never flashes an empty workspace. The last finished review is kept until a new one has something to show,
+ * and in this tab's memory while the visitor is on another page.
+ *
+ * Opening and leaving a review add entries to the browser's history, so Back and Forward go between the two screens.
  *
  * The visitor's key is passed through to the one request and never kept in a session.
  */
@@ -89,9 +105,10 @@ export function useReviewSession(): UseReviewSession {
   const run = useReviewRun();
   const snippet = useSnippetReview();
   const [session, setSession] = useState<ReviewSession | null>(null);
-  const [kept, setKept] = useState<ShownReview | null>(null);
-  const [openId, setOpenId] = useState<number | null>(null);
-  const lastId = useRef(0);
+  const [kept, setKept] = useState<ShownReview | null>(recallReview);
+  const [openId, setOpenId] = useState<number | null>(() =>
+    kept !== null && kept.session.place === reviewPlace() ? kept.session.id : null,
+  );
 
   const isSnippet = session?.subject.origin === 'snippet';
   const attempt = session === null ? 'none' : isSnippet ? snippetAttempt(snippet.status) : runAttempt(run);
@@ -117,14 +134,24 @@ export function useReviewSession(): UseReviewSession {
         }
       : null;
   const shown = latest ?? kept;
+  const open = shown !== null && shown.session.id === openId;
+  useReviewHistory(shown, open, setOpenId);
+
+  const { events, simulated } = run;
+  useEffect(() => {
+    // A review that is still going ends with this page, so what is kept of it is what it has reported by now.
+    const unfinished = shown?.model.phase === 'running' ? { events: isSnippet ? [] : events, simulated } : null;
+    rememberReview(shown, unfinished);
+  }, [shown, isSnippet, events, simulated]);
 
   const start: UseReviewSession['start'] = (subject, byok, { fromWorkspace = false } = {}) => {
     // A half-played recording is not worth going back to; a live run cannot be going here (`busy`).
     if (latest !== null && latest.model.phase !== 'running') setKept(latest);
-    lastId.current += 1;
-    const id = lastId.current;
+    lastId += 1;
+    const id = lastId;
     setSession({
       id,
+      place: fromWorkspace && shown !== null ? shown.session.place : id,
       subject,
       startedAt: subject.origin === 'replay' ? null : Date.now(),
       fromWorkspace,
@@ -160,22 +187,69 @@ export function useReviewSession(): UseReviewSession {
               (isSnippet ? snippet.error : run.error) ?? 'The review could not be started. Please try again.',
             ),
             credits: isSnippet ? snippet.creditsExhausted : run.creditsExhausted,
+            left: openId !== session.id,
           }
         : null,
     shown,
-    open: shown !== null && shown.session.id === openId,
+    open,
     busy:
       (run.mode === 'live' && run.status === 'running') ||
       snippet.status === 'starting' ||
       snippet.status === 'running',
     creditsExhausted: run.creditsExhausted || snippet.creditsExhausted,
     freeRuns:
-      attempt !== 'shown' || session?.ownKey ? null : isSnippet ? (analysis?.rateLimit ?? null) : run.credits,
+      session === null || attempt !== 'shown' || session.ownKey || session.subject.origin === 'replay'
+        ? null
+        : isSnippet
+          ? (analysis?.rateLimit ?? null)
+          : run.credits,
     start,
     stop: isSnippet ? snippet.cancel : run.cancel,
     leave: () => setOpenId(null),
     reopen: () => setOpenId(shown?.session.id ?? null),
   };
+}
+
+/**
+ * Keeps the address bar's history in step with the screen. An entry of the start page either names the review it shows or
+ * is the launch screen; which review that is lives in memory, so an entry whose review is gone is the launch screen too.
+ */
+function useReviewHistory(shown: ShownReview | null, open: boolean, setOpenId: (id: number | null) => void) {
+  const openPlace = open && shown !== null ? shown.session.place : null;
+
+  const entered = useRef(false);
+  useEffect(() => {
+    if (entered.current) {
+      if (openPlace !== reviewPlace()) pushReviewPlace(openPlace);
+      return;
+    }
+    entered.current = true;
+    // The page has just been opened: the entry is there already, and may name a review that is not.
+    if (openPlace !== reviewPlace()) replaceReviewPlace(openPlace);
+    // A reload keeps the finding in the address, not the review it was in. Later than this effect, because Next.js only
+    // hears of changes to the address once its own have run.
+    if (openPlace === null) queueMicrotask(clearHashFinding);
+  }, [openPlace]);
+
+  const onTraverse = useEffectEvent(() => {
+    const place = reviewPlace();
+    if (place === null && open && hashFinding() !== null) {
+      // Not Back or Forward: the visitor wrote another finding into the address of the open review.
+      replaceReviewPlace(openPlace);
+      return;
+    }
+    const found = shown !== null && shown.session.place === place;
+    if (!found) {
+      if (place !== null) replaceReviewPlace(null);
+      clearHashFinding();
+    }
+    setOpenId(found ? shown.session.id : null);
+  });
+  useEffect(() => {
+    const listener = () => onTraverse();
+    window.addEventListener('popstate', listener);
+    return () => window.removeEventListener('popstate', listener);
+  }, []);
 }
 
 function runAttempt(run: UseReviewRun): Attempt {

@@ -8,7 +8,6 @@ import { getDemoExample, getRun } from '@/core';
 import { createRunEmitter, type RunEvent, type RunEventInput } from '@/core/events';
 import { RunRecordingSchema, type RunRecording } from '@/core/runs/recording';
 
-import { getDemoSource } from '@/lib/demo-source.server';
 import { done, RICH_FINDINGS, SINGLE_INPUTS, stampRun } from '@/test/run-fixtures';
 
 import RunPage, { dynamic, generateMetadata, runtime } from './page';
@@ -142,13 +141,12 @@ describe('/r/[id] page', () => {
     expect(getRun).toHaveBeenCalledWith('nope', { store: expect.objectContaining({ kind: 'memory' }) });
   });
 
-  it('shows a demo recording as finished, titled like its pull request, with its code', async () => {
+  it('shows a demo recording as finished, with the name it has on the start page and with its code', async () => {
     await renderPage(SIMULATED.id);
 
     expect(notFound).not.toHaveBeenCalled();
     expect(phase()).toBe('done');
-    const title = getDemoSource('ts-sql-injection')!.pr.title;
-    expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Product search endpoint' })).toBeInTheDocument();
     expect(screen.getByText('demo/ts-sql-injection')).toBeInTheDocument();
     expect(screen.getByText('Simulated.')).toBeInTheDocument();
     expect(screen.getByText(/Recorded with the built-in Mock provider, not a real AI model/)).toBeInTheDocument();
@@ -192,7 +190,7 @@ describe('/r/[id] page', () => {
     render(await stagedPage(STORED));
 
     expect(screen.getByRole('heading', { level: 1, name: 'octo/shop#7' })).toBeInTheDocument();
-    expect(screen.getByText('Shared run, created 1 Jan 2026, 09:30 UTC. Link expires 31 Jan 2026.')).toBeInTheDocument();
+    expect(screen.getByText('Shared run, 1 Jan 2026, link expires 31 Jan 2026')).toBeInTheDocument();
     expect(screen.getByText('Anthropic')).toBeInTheDocument();
     expect(screen.getByText('claude-opus-4-7')).toBeInTheDocument();
     expect(screen.queryByText(/^Simulated/)).not.toBeInTheDocument();
@@ -246,7 +244,7 @@ describe('/r/[id] page', () => {
   describe('generateMetadata', () => {
     it('titles the page with what was reviewed and keeps it out of search engines', async () => {
       await expect(generateMetadata(props(SIMULATED.id))).resolves.toEqual({
-        title: `Review of ${getDemoSource('ts-sql-injection')!.pr.title}`,
+        title: 'Review of Product search endpoint',
         robots: { index: false, follow: false },
       });
       await expect(generateMetadata(props(SHARE_ID))).resolves.toMatchObject({ title: 'Review of octo/shop#7' });

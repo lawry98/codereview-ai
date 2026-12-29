@@ -9,6 +9,9 @@ import { cn } from '@/lib/utils';
  */
 export const ANCHOR_CLASSES = 'scroll-mt-[calc(-1*var(--panebar-h)-44px)]';
 
+/** For a disclosure's summary: its arrow stands in the gutter, so its text starts where the rest does. */
+export const GUTTER_SUMMARY = '-ml-1.5 lg:-ml-[26px]';
+
 /**
  * How much of a whole, as a bar. The numbers always stand beside it, so it is hidden from screen readers. One neutral
  * ink: colour belongs to severity, and a rate is neither good nor bad by itself.
@@ -52,7 +55,7 @@ export function ScrollTable({
 }) {
   return (
     <div className="@container min-w-0">
-      <p className={cn('hidden pb-1.5 text-xs text-muted-foreground', minWidth === 'wide' ? '@max-[60rem]:block' : '@max-[46rem]:block')}>
+      <p className={cn('hidden pb-1.5 text-xs text-muted-foreground', minWidth === 'wide' ? '@max-[56rem]:block' : '@max-[46rem]:block')}>
         {hint}
       </p>
       <div

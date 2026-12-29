@@ -1,6 +1,6 @@
 'use client';
 
-import { useId } from 'react';
+import { useId, type RefObject } from 'react';
 
 import Kbd from '@/components/review/Kbd';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -24,12 +24,15 @@ export default function ShortcutsDialog({
   open,
   enabled,
   hasActivity,
+  opener,
   onOpenChange,
 }: {
   open: boolean;
   enabled: boolean;
   /** Without an Activity view there is nothing for `a` to switch to. */
   hasActivity: boolean;
+  /** What had focus when it was opened, by a key or a button: that gets it back. */
+  opener: RefObject<HTMLElement | null>;
   onOpenChange: (open: boolean) => void;
 }) {
   const switchId = useId();
@@ -37,7 +40,12 @@ export default function ShortcutsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          opener.current?.focus({ preventScroll: true });
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Keyboard shortcuts</DialogTitle>
           <DialogDescription>They do nothing while you type or while a menu is open.</DialogDescription>

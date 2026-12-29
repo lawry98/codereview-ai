@@ -81,8 +81,12 @@ export default function Splitter({
       onLostPointerCapture={finish}
       className={cn(
         'stays-in-view sticky top-(--header-h) z-(--z-sticky) -ml-[5px] h-[calc(100dvh-var(--header-h))] w-[9px] cursor-col-resize touch-none outline-none select-none max-lg:hidden',
-        'after:pointer-events-none after:absolute after:inset-y-0 after:left-[3px] after:w-0.5',
+        // Wide enough for a finger, with the line in the same place.
+        'pointer-coarse:-ml-[13px] pointer-coarse:w-6',
+        'after:pointer-events-none after:absolute after:inset-y-0 after:left-[3px] after:w-0.5 pointer-coarse:after:left-[11px]',
         'after:transition-colors after:duration-(--dur-1) hover:after:bg-border-strong focus-visible:after:bg-ring active:after:bg-ring',
+        // Forced colours take the background of the line away, and with it the only sign of focus.
+        'forced-colors:after:[forced-color-adjust:none] forced-colors:hover:after:bg-[ButtonText] forced-colors:focus-visible:after:bg-[Highlight] forced-colors:active:after:bg-[Highlight]',
       )}
     />
   );

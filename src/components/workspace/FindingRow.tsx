@@ -17,10 +17,13 @@ function FindingRow({
   view,
   selected,
   landing,
+  flagged,
   onOpen,
 }: {
   view: FindingView;
   selected: boolean;
+  /** The line it is about, for a finding that has the same words as another one in the list. */
+  flagged: string | null;
   /** It arrived just now: its background fades in from the selection colour, once. */
   landing: boolean;
   /** `byKeyboard`: opened with Enter (or by assistive technology), so focus goes along. */
@@ -48,14 +51,24 @@ function FindingRow({
         className={cn(
           'grid grid-cols-[20px_minmax(0,1fr)] py-3 pr-4 pl-3.5 outline-offset-[-2px] md:py-2.5 md:pr-5 md:pl-[18px]',
           'transition-colors duration-(--dur-1) ease-out',
-          selected ? 'bg-surface-code text-foreground' : 'text-foreground-soft lg:mr-px hover:bg-surface-hover active:bg-surface-selected',
+          selected
+            ? // The colour of the pane alone is too close to that of the sheet to say which row it is.
+              'bg-surface-code text-foreground shadow-[inset_3px_0_0_var(--foreground)]'
+            : 'text-foreground-soft lg:mr-px hover:bg-surface-hover active:bg-surface-selected',
         )}
       >
         <span className="pt-1">
           <SeverityMark severity={finding.severity} />
           <span className="sr-only">{SEVERITY_LABELS[finding.severity] ?? finding.severity}:</span>
         </span>{' '}
-        <span className="line-clamp-2 text-base leading-5 [overflow-wrap:anywhere]">{finding.issue}</span>{' '}
+        <span className={cn('text-base leading-5 [overflow-wrap:anywhere]', flagged === null ? 'line-clamp-2' : 'truncate')}>
+          {finding.issue}
+        </span>{' '}
+        {flagged !== null && (
+          <>
+            <code className="col-start-2 truncate font-mono text-code leading-5 text-foreground">{flagged}</code>{' '}
+          </>
+        )}
         <span className="col-start-2 mt-[3px] flex gap-3 text-xs whitespace-nowrap text-muted-foreground">
           {location} <span>{categoryLabel(finding.category)}</span> <FindingState view={view} />
         </span>

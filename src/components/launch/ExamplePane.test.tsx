@@ -59,10 +59,10 @@ beforeEach(() => {
 });
 
 describe('ExamplePane', () => {
-  it('names the pull request, says what it does and shows its diff', () => {
+  it('has the name of its row in the list, says what it does and shows its diff', () => {
     render(<ExamplePane {...viewProps()} />);
 
-    const pane = screen.getByRole('region', { name: 'Add product search endpoint' });
+    const pane = screen.getByRole('region', { name: SQL.title });
     expect(within(pane).getByText(SQL.summary)).toBeInTheDocument();
     expect(within(pane).getByRole('heading', { name: /src\/routes\/products\.ts/ })).toBeInTheDocument();
   });
@@ -120,7 +120,7 @@ describe('ExamplePane', () => {
     [{ multiAgent: true }, 'A live multi-agent run uses 1 of your 3 free runs.'],
     [{ credits: { remaining: 1, limit: 3 } }, 'A live run uses your last free run today.'],
     [{ credits: null }, 'A live run uses 1 free run.'],
-    [{ exhausted: true }, 'No free live runs left today. Use your own API key to run it live.'],
+    [{ exhausted: true }, 'A live run needs your own API key today.'],
     [{ exhausted: true, byokActive: true }, 'A live run uses your API key.'],
   ])('says what a live run costs: %o', (cost, text) => {
     const base = viewProps();

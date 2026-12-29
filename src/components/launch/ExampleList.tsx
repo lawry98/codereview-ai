@@ -1,16 +1,12 @@
 'use client';
 
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 
-import {
-  DEMO_EXAMPLES_MESSAGES,
-  exampleLanguages,
-  exampleName,
-  type UseDemoExamples,
-} from '@/components/launch/use-demo-examples';
+import { DEMO_EXAMPLES_MESSAGES, exampleLanguages, type UseDemoExamples } from '@/components/launch/use-demo-examples';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { DemoExampleSummary } from '@/core/demo/schema';
+import { exampleName } from '@/lib/demo-examples';
 import { pluralise } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -41,15 +37,40 @@ export default function ExampleList({
   renderDetails,
 }: ExampleListProps) {
   const id = useId();
+  const list = useRef<HTMLUListElement>(null);
+
+  // "Try again" goes once the list is there: its first row takes the focus, if the button had it.
+  const retried = useRef(false);
+  useEffect(() => {
+    if (!retried.current || loading || error !== null) return;
+    retried.current = false;
+    if (document.activeElement === document.body) list.current?.querySelector('button')?.focus();
+  }, [loading, error]);
 
   if (error !== null) {
     return (
       <div className="border-t border-border px-5 py-3 text-sm max-md:px-4 lg:mr-px">
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
-        <Button type="button" variant="outline" size="sm" onClick={retry} className="mt-2">
-          Try again
+        {/* An alert of its own each time, so a second failure is heard as well. */}
+        {loading ? (
+          <p role="status">Loading the examples</p>
+        ) : (
+          <p role="alert" className="text-destructive">
+            {error}
+          </p>
+        )}
+        {/* It stays while the list loads again, so it keeps the focus if that fails too. */}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          loading={loading}
+          onClick={() => {
+            retried.current = true;
+            retry();
+          }}
+          className="mt-2"
+        >
+          {loading ? 'Loading' : 'Try again'}
         </Button>
       </div>
     );
@@ -79,7 +100,7 @@ export default function ExampleList({
   }
 
   return (
-    <ul role="list" aria-label="Demo examples" className="border-t border-border">
+    <ul ref={list} role="list" aria-label="Demo examples" className="border-t border-border">
       {examples.map((example) => {
         const selected = example.slug === selectedSlug;
         const detailsId = `${id}-${example.slug}`;
@@ -87,7 +108,11 @@ export default function ExampleList({
           <li
             key={example.slug}
             // The selected row has the colour of the source pane and covers the line between the two.
-            className={cn('border-b border-border', selected ? 'bg-surface-code' : 'lg:mr-px')}
+            className={cn(
+              'border-b border-border',
+              // On a phone the open row holds its details, which says it.
+              selected ? 'bg-surface-code md:shadow-[inset_3px_0_0_var(--foreground)]' : 'lg:mr-px',
+            )}
           >
             <button
               type="button"
@@ -98,11 +123,13 @@ export default function ExampleList({
               className={cn(
                 rowClasses,
                 'outline-offset-[-2px] transition-colors duration-(--dur-1) ease-out',
-                selected ? 'lg:pr-[21px]' : 'hover:bg-surface-hover active:bg-surface-selected',
+                selected ? '' : 'lg:pr-[19px] hover:bg-surface-hover active:bg-surface-selected',
               )}
             >
               {/* The spaces keep the columns apart in the accessible name. */}
-              <span>{exampleName(example)}</span>{' '}
+              <span className="truncate" title={exampleName(example)}>
+                {exampleName(example)}
+              </span>{' '}
               <span className="text-sm text-muted-foreground">{exampleLanguages(example)}</span>{' '}
               <span className="text-right text-sm text-muted-foreground max-md:sr-only">
                 {pluralise(example.bugCount, 'bug')}

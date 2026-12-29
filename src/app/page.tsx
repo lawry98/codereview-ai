@@ -6,7 +6,8 @@ import { toast } from 'sonner';
 import { creditsTone, useCredits } from '@/components/CreditsNotice';
 import LaunchScreen, { type LaunchInputs } from '@/components/launch/LaunchScreen';
 import { SNIPPET_EDITOR_ID } from '@/components/launch/SnippetEditor';
-import { DEFAULT_EXAMPLE_SLUG, exampleName, useDemoExamples } from '@/components/launch/use-demo-examples';
+import { recallInputs, rememberInputs } from '@/components/launch/review-memory';
+import { DEFAULT_EXAMPLE_SLUG, useDemoExamples } from '@/components/launch/use-demo-examples';
 import {
   useReviewSession,
   type ReviewOrigin,
@@ -19,7 +20,10 @@ import ReviewWorkspace, { type WorkspaceSource } from '@/components/workspace/Re
 import type { DemoExampleSummary } from '@/core/demo/schema';
 import { formatTargetLabel } from '@/core/github/url';
 import type { ReviewTarget } from '@/core/source/types';
+import { COARSE_POINTER_QUERY, matchesQuery } from '@/hooks/use-media-query';
+import { exampleName } from '@/lib/demo-examples';
 import { pluralise } from '@/lib/format';
+import type { PlantedBugs } from '@/lib/planted-bugs';
 import type { ReviewModel } from '@/lib/review-model';
 
 const INITIAL_INPUTS: LaunchInputs = {
@@ -37,15 +41,16 @@ const FEW_FREE_RUNS = 2;
 
 /**
  * Home: the launch screen (a GitHub URL, a bundled example or pasted code), which the review workspace replaces in
- * place once a review has something to show. "New review" comes back here with every input kept, and the last review
- * stays in memory behind "Back to ...".
+ * place once a review has something to show. "New review" and the browser's Back come back here with every input kept,
+ * and the last review stays in memory behind "Back to ...", also while the visitor is on another page of the app.
  *
  * The visitor's own API key (BYOK) lives only in this page's state: it is passed to each live run or snippet review and
  * never written to storage, the URL or the DOM. The free runs left are read again after every request that may have
  * used one. The multi-agent switch is page state too: off on every load, and sent only with live agent runs.
  */
 export default function Home() {
-  const [inputs, setInputs] = useState<LaunchInputs>(INITIAL_INPUTS);
+  const [inputs, setInputs] = useState<LaunchInputs>(() => recallInputs() ?? INITIAL_INPUTS);
+  useEffect(() => rememberInputs(inputs), [inputs]);
   const updateInputs = (change: Partial<LaunchInputs>) => setInputs((current) => ({ ...current, ...change }));
   const { byok, reviewMode, exampleSlug } = inputs;
 
@@ -72,17 +77,35 @@ export default function Home() {
   const credits = status ?? run.credits;
   const creditsExhausted =
     creditsTone({ credits, byokActive: false, exhausted: review.creditsExhausted }) === 'exhausted';
+  /**
+   * Whether a live review can only start with the visitor's own key. It is asked when they press the button: free runs
+   * come back at midnight UTC, and this page may have been open for longer than that.
+   */
+  const needsKey = () =>
+    creditsExhausted && byok === null && status !== null && Date.now() < Date.parse(status.resetAt);
   useFewRunsToast(review.freeRuns);
 
   const rootRef = useRef<HTMLDivElement>(null);
   useFocusHandover(rootRef, {
     openId: open ? (shown?.session.id ?? null) : null,
-    refused: refusal === null ? null : { id: refusal.session.id, origin: refusal.session.subject.origin },
+    refused:
+      refusal === null
+        ? null
+        : { id: refusal.session.id, origin: refusal.session.subject.origin, left: refusal.left },
     hasReview: shown !== null,
   });
 
+  const [keyRequest, setKeyRequest] = useState<object | null>(null);
+
   /** `byok` is read here and not kept with the review, so a forgotten key is never used again. */
-  const begin = (subject: ReviewSubject, fromWorkspace = false) => review.start(subject, byok, { fromWorkspace });
+  const begin = (subject: ReviewSubject, fromWorkspace = false) => {
+    if (subject.origin !== 'replay' && !fromWorkspace && needsKey()) {
+      // The server would only refuse. The key is the way on, so the button leads there.
+      setKeyRequest({});
+      return;
+    }
+    review.start(subject, byok, { fromWorkspace });
+  };
 
   const reviewTarget = (url: string, target: ReviewTarget) => begin({ origin: 'url', url, target, mode: reviewMode });
   const reviewCode = () => begin({ origin: 'snippet', code: inputs.code, language: inputs.language });
@@ -130,6 +153,7 @@ export default function Home() {
           source={source}
           credits={credits}
           creditsExhausted={creditsExhausted}
+          keyRequest={keyRequest}
           starting={starting}
           refusal={refusal}
           busy={busy}
@@ -192,12 +216,13 @@ function OpenReview({
   return (
     <ReviewWorkspace
       model={model}
-      title={titleOf(subject, source)}
+      title={titleOf(subject)}
       target={targetOf(subject)}
       source={workspaceSource}
       playback={replaying ? 'replay' : 'live'}
       startedAt={startedAt}
       shareId={shareId}
+      planted={plantedOf(subject)}
       actions={{
         newReview: { label: 'New review', onClick: onLeave },
         onStop: replaying ? undefined : onStop,
@@ -222,18 +247,20 @@ function targetOf(subject: ReviewSubject): ReviewTarget | null {
   return example === null ? null : { kind: 'demo', slug: example.slug };
 }
 
-/** The heading of the workspace: the pull request's own title where it is known. */
-function titleOf(subject: ReviewSubject, source: UseDemoSource): string {
+/** The heading of the workspace. An example has one name everywhere: the one it has in the list. */
+function titleOf(subject: ReviewSubject): string {
   if (subject.origin === 'url') return formatTargetLabel(subject.target);
-  if (subject.origin === 'snippet') return 'Your code';
-  const { example } = subject;
-  return source.body?.slug === example.slug ? source.body.pr.title : exampleName(example);
+  return subject.origin === 'snippet' ? 'Your code' : exampleName(subject.example);
 }
 
 /** What "Back to ..." names: the words the visitor started it with. */
 function labelOf(subject: ReviewSubject): string {
-  if (subject.origin === 'url') return formatTargetLabel(subject.target);
-  return subject.origin === 'snippet' ? 'the review of your code' : exampleName(subject.example);
+  return subject.origin === 'snippet' ? 'the review of your code' : titleOf(subject);
+}
+
+function plantedOf(subject: ReviewSubject): PlantedBugs | null {
+  const example = exampleOf(subject);
+  return example === null ? null : { count: example.bugCount, bugs: example.bugs };
 }
 
 /** How a review in memory ended, beside the way back to it. */
@@ -284,9 +311,19 @@ function launchControl(root: HTMLElement | null, origin: ReviewOrigin): HTMLElem
   return root?.querySelector<HTMLElement>(`[data-launch-control="${origin}"]`) ?? null;
 }
 
+/** What the hook below remembers of the render before. */
+interface ScreenState {
+  openId: number | null;
+  refusedId: number | null;
+  hasReview: boolean;
+}
+
 /**
  * Keeps the keyboard where the visitor is looking when the screen changes: on the title of a review that opens, on the
  * first field of the launch screen when they come back to it, and on the control whose request was refused.
+ *
+ * A refusal can come long after the request, when the visitor has gone on to something else. Focus stays where they put
+ * it then: the message is announced anyway, and a key they press must never land on a button that starts a review.
  */
 function useFocusHandover(
   rootRef: React.RefObject<HTMLDivElement | null>,
@@ -294,15 +331,16 @@ function useFocusHandover(
     openId,
     refused,
     hasReview,
-  }: { openId: number | null; refused: { id: number; origin: ReviewOrigin } | null; hasReview: boolean },
+  }: {
+    openId: number | null;
+    refused: { id: number; origin: ReviewOrigin; left: boolean } | null;
+    hasReview: boolean;
+  },
 ) {
-  const before = useRef<{ openId: number | null; refusedId: number | null; hasReview: boolean }>({
-    openId: null,
-    refusedId: null,
-    hasReview: false,
-  });
+  const before = useRef<ScreenState>({ openId: null, refusedId: null, hasReview: false });
   const refusedId = refused?.id ?? null;
   const refusedOrigin = refused?.origin ?? null;
+  const refusedLate = refused?.left ?? false;
 
   useEffect(() => {
     const root = rootRef.current;
@@ -316,13 +354,35 @@ function useFocusHandover(
       root.querySelector('h1')?.focus({ preventScroll: true });
       return;
     }
-    if (previous.openId !== null) root.scrollIntoView({ block: 'start' });
+    // What had focus is gone: the workspace, or a button that was removed.
+    const adrift = document.activeElement === null || document.activeElement === document.body;
+    const closed = previous.openId !== null;
+    if (closed) root.scrollIntoView({ block: 'start' });
+
     if (refusedOrigin !== null && refusedId !== previous.refusedId) {
-      launchControl(root, refusedOrigin)?.focus();
-    } else if (previous.openId !== null || (previous.hasReview && !hasReview && document.activeElement === document.body)) {
-      (document.getElementById(SNIPPET_EDITOR_ID) ?? launchControl(root, 'url'))?.focus();
+      if (refusedLate) return;
+      const control = launchControl(root, refusedOrigin);
+      // Pasted code that failed in the open workspace: whoever reads on with the space bar must not press Review.
+      if (closed && refusedOrigin === 'snippet') document.getElementById(SNIPPET_EDITOR_ID)?.focus();
+      else if (adrift || askedFrom(control)) control?.focus();
+      return;
     }
-  }, [rootRef, openId, refusedId, refusedOrigin, hasReview]);
+    if (closed || (previous.hasReview && !hasReview && adrift)) focusLaunch(root);
+  }, [rootRef, openId, refusedId, refusedOrigin, refusedLate, hasReview]);
+}
+
+/** Whether focus is still on one of the buttons around the control that asked: Review, Run live, Stop. */
+function askedFrom(control: HTMLElement | null): boolean {
+  const { activeElement } = document;
+  const group = control?.closest('form, [data-launch-actions]');
+  return activeElement instanceof HTMLButtonElement && group?.contains(activeElement) === true;
+}
+
+/** Its first field, or its title on a touch screen, where focus in a field would raise the keyboard over the form. */
+function focusLaunch(root: HTMLElement) {
+  const field = document.getElementById(SNIPPET_EDITOR_ID) ?? launchControl(root, 'url');
+  if (matchesQuery(COARSE_POINTER_QUERY)) root.querySelector('h1')?.focus({ preventScroll: true });
+  else field?.focus();
 }
 
 /** Says how many free runs are left when only a few are, once per review that used one. The launch screen always does. */

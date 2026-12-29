@@ -4,17 +4,26 @@ import { Fragment, useCallback, useMemo, useState, type ReactNode } from 'react'
 
 import type { Severity } from '@/core/review/schema';
 import type { SourceMark } from '@/components/source/SourcePane';
-import CodeRow, { BracketLine, GapRow } from '@/components/source/CodeRow';
+import CodeRow, { BracketLine, GapRow, PlantedLine, type PlantedPlace } from '@/components/source/CodeRow';
 import FindingNote from '@/components/source/FindingNote';
 import FindingStub from '@/components/source/FindingStub';
+import { sharedIssues } from '@/components/source/flagged-line';
 import FoldRow from '@/components/source/FoldRow';
 import { useHighlight, type CodeLanguage, type LineTokens } from '@/components/source/highlight';
 import { PINNED, PROSE_IN_CODE } from '@/components/source/layout-classes';
+import { useChangedWords } from '@/components/source/use-changed-words';
 import { useHydrated } from '@/components/source/use-hydrated';
 import { SEVERITY_LABELS } from '@/lib/categories';
 import { formatLines, pluralise } from '@/lib/format';
 import type { FindingView } from '@/lib/review-model';
-import { layoutRows, type LineSpan, type SourceRow, type SourceRows } from '@/lib/source-rows';
+import {
+  layoutRows,
+  type LineSpan,
+  type PlantedRow,
+  type RowBracket,
+  type SourceRow,
+  type SourceRows,
+} from '@/lib/source-rows';
 import { cn } from '@/lib/utils';
 
 export interface SourceCodeProps {
@@ -24,12 +33,15 @@ export interface SourceCodeProps {
   label: string;
   wrap: boolean;
   findings?: readonly FindingView[];
+  /** Planted bugs that were revealed. */
   marks?: readonly SourceMark[];
   selectedId?: string | null;
   /** The location of a finding that names no line: "Whole file". */
   wholeLabel?: string;
   /** What to say when there are no lines. */
   emptyText?: string;
+  /** The level of a note's heading: one below the heading over this code. */
+  noteLevel?: 3 | 4;
 }
 
 const NO_FINDINGS: readonly FindingView[] = [];
@@ -38,7 +50,7 @@ const NO_ROWS_UNFOLDED: ReadonlySet<number> = new Set();
 
 /** Lines of code with their folds, and the notes of findings under the lines they are about. */
 export default function SourceCode({
-  source,
+  source: plainSource,
   language,
   label,
   wrap,
@@ -47,22 +59,25 @@ export default function SourceCode({
   selectedId = null,
   wholeLabel = 'Whole file',
   emptyText = 'There is no text to show.',
+  noteLevel = 4,
 }: SourceCodeProps) {
+  const source = useChangedWords(plainSource);
   const { rows } = source;
   const [unfolded, setUnfolded] = useState(NO_ROWS_UNFOLDED);
   const tokens = useRowTokens(rows, language);
   const views = useMemo(() => new Map(findings.map((view) => [view.finding.id, view])), [findings]);
 
-  const { items, unplaced } = useMemo(() => {
+  const { items, unplaced, planted } = useMemo(() => {
     const spans: LineSpan[] = findings.map(({ finding: { id, severity, line, endLine } }) => ({ id, severity, line, endLine }));
-    return layoutRows({ source, spans: marks.length === 0 ? spans : [...spans, ...marks], unfolded });
+    return layoutRows({ source, spans, planted: marks, unfolded });
   }, [findings, marks, source, unfolded]);
   const whole = unplaced.flatMap((id) => views.get(id) ?? []);
-  const markLabels = useMemo(
-    () =>
-      new Map(marks.map((mark) => [mark.id, `${SEVERITY_LABELS[mark.severity]}, ${formatLines(mark.line, mark.endLine)}. `])),
-    [marks],
-  );
+  // Several findings with one text differ only in the line they are about, so their closed notes show it.
+  const repeated = useMemo(() => sharedIssues(findings), [findings]);
+  const flaggedText = ({ finding }: FindingView) =>
+    repeated.has(finding.issue) && finding.line !== null ? textOfLine(rows, finding.line) : null;
+  // A removed line has the number of another one, unless the whole file is gone.
+  const onlyRemoved = useMemo(() => rows.every((row) => row.type === 'del'), [rows]);
 
   const toggleFold = useCallback((first: number, count: number, open: boolean) => {
     setUnfolded((current) => {
@@ -83,6 +98,9 @@ export default function SourceCode({
       location={locationOf(view, rows, showMark ? wholeLabel : null)}
       language={language}
       showMark={showMark}
+      flagged={flaggedText(view)}
+      level={noteLevel}
+      wrap={wrap}
     />
   );
 
@@ -90,7 +108,7 @@ export default function SourceCode({
     <>
       {whole.length > 0 && <NoteGroup>{whole.map((view) => note(view, true))}</NoteGroup>}
       {rows.length === 0 && (
-        <p className={cn('py-1 pl-[calc(var(--gutter)+2px)] text-sm text-muted-foreground', PROSE_IN_CODE)}>
+        <p className={cn('py-1 pl-(--pane-text) text-sm text-muted-foreground', PROSE_IN_CODE)}>
           {emptyText}
         </p>
       )}
@@ -98,15 +116,18 @@ export default function SourceCode({
         switch (item.kind) {
           case 'row': {
             const row = rows[item.index];
-            const starts = item.bracket?.starts.split(' ') ?? [];
+            const bugs = planted.get(item.index);
             const code = (
               <CodeRow
                 key={rowKey(row)}
                 row={row}
                 tokens={tokens?.[item.index] ?? null}
                 selectable={item.bracket !== null && views.has(item.bracket.owner ?? '')}
-                markLabel={starts.map((id) => markLabels.get(id) ?? '').join('') || undefined}
                 {...item.bracket}
+                numbered={row.type !== 'del' || onlyRemoved}
+                planted={placeOf(bugs)}
+                label={rowLabel(row, item.bracket, bugs, marks)}
+                starts={[item.bracket?.starts, ...(bugs?.starts ?? [])].filter(Boolean).join(' ')}
               />
             );
             return row.gapBefore === undefined ? (
@@ -133,7 +154,7 @@ export default function SourceCode({
             const shown = item.ids.flatMap((id) => views.get(id) ?? []);
             return (
               shown.length > 0 && (
-                <NoteGroup key={`notes-${item.after}`} bar={item.bar}>
+                <NoteGroup key={`notes-${item.after}`} bar={item.bar} planted={planted.get(item.after)?.goesOn}>
                   {shown.map((view) => note(view, false))}
                 </NoteGroup>
               )
@@ -155,7 +176,8 @@ export default function SourceCode({
           : 'scrollbar-thin @container/code overflow-x-auto outline-offset-[-2px] whitespace-pre',
       )}
     >
-      {wrap ? body : <div className="w-max min-w-full">{body}</div>}
+      {/* Always there: without it, the switch would build every note anew and close what was opened in them. */}
+      <div className={wrap ? undefined : 'w-max min-w-full'}>{body}</div>
     </div>
   );
 }
@@ -163,14 +185,49 @@ export default function SourceCode({
 /** Unique within a file: a removed line has the number it had before the change, the others the one they have now. */
 const rowKey = (row: SourceRow) => `${row.type === 'del' ? 'old' : 'new'}-${row.line}`;
 
+const textOfLine = (rows: readonly SourceRow[], line: number) =>
+  rows.find((row) => row.type !== 'del' && row.line === line)?.text.trim() || null;
+
+function placeOf(bugs: PlantedRow | undefined): PlantedPlace | null {
+  if (bugs === undefined) return null;
+  if (bugs.first) return bugs.last ? 'only' : 'first';
+  return bugs.last ? 'last' : 'inside';
+}
+
+/** "Line 23, start of finding f1.": the notes speak of lines, so where one starts has to be in the text of the page. */
+function rowLabel(
+  row: SourceRow,
+  bracket: RowBracket | null,
+  bugs: PlantedRow | undefined,
+  marks: readonly SourceMark[],
+): string | undefined {
+  const ids = bracket?.starts ? bracket.starts.split(' ') : [];
+  const parts = ids.length === 0 ? [] : [`Line ${row.line}, start of finding ${ids.join(' and ')}. `];
+  for (const { id, severity, line, endLine } of marks) {
+    if (bugs?.starts.includes(id)) {
+      parts.push(`Planted bug: ${SEVERITY_LABELS[severity] ?? severity}, ${formatLines(line, endLine)}. `);
+    }
+  }
+  return parts.join('') || undefined;
+}
+
 /** The notes under one line, sharing their borders. A bracket that goes on below them is drawn past them. */
-function NoteGroup({ bar = null, children }: { bar?: Severity | null; children: ReactNode }) {
+function NoteGroup({
+  bar = null,
+  planted = false,
+  children,
+}: {
+  bar?: Severity | null;
+  planted?: boolean;
+  children: ReactNode;
+}) {
   return (
     <div className={cn('relative pt-1 pb-2 *:not-first:-mt-px', PROSE_IN_CODE, PINNED)}>
       {children}
-      {bar !== null && (
+      {(bar !== null || planted) && (
         <div aria-hidden className="pointer-events-none absolute inset-y-0 left-0">
-          <BracketLine severity={bar} start={false} end={false} crossed={false} />
+          {bar !== null && <BracketLine severity={bar} start={false} end={false} crossed={false} />}
+          {planted && <PlantedLine place="inside" />}
         </div>
       )}
     </div>
@@ -187,21 +244,34 @@ function FindingSlot({
   location,
   language,
   showMark,
+  flagged,
+  level,
+  wrap,
 }: {
   view: FindingView;
   open: boolean;
   location: string;
   language: CodeLanguage | null;
   showMark: boolean;
+  /** The line it is about, for a finding whose text others have too. */
+  flagged: string | null;
+  level: 3 | 4;
+  wrap: boolean;
 }) {
   const hydrated = useHydrated();
-  const props = { view, location, language, showMark };
-  if (open) return <FindingNote {...props} />;
-  if (hydrated) return <FindingStub view={view} showMark={showMark} />;
+  // A note fades in where it was clicked open. One that the list or the keyboard goes to is simply there: the page has
+  // just jumped to it, and a fade would leave its place empty for a moment.
+  const [clicked, setClicked] = useState(false);
+  if (clicked && !open) setClicked(false);
+
+  const note = { view, location, language, showMark, level, wrap };
+  const stub = { view, showMark, flagged };
+  if (open) return <FindingNote {...note} fades={clicked} />;
+  if (hydrated) return <FindingStub {...stub} onClick={(event) => setClicked(event.detail > 0)} />;
   return (
     <>
-      <FindingNote {...props} className="peer/note hidden target:block" />
-      <FindingStub view={view} showMark={showMark} withId={false} className="peer-target/note:hidden" />
+      <FindingNote {...note} className="peer/note hidden target:block" />
+      <FindingStub {...stub} withId={false} className="peer-target/note:hidden" />
     </>
   );
 }

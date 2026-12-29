@@ -10,6 +10,7 @@ import Kbd from '@/components/review/Kbd';
 import SeverityLabel from '@/components/review/SeverityLabel';
 import SeverityMark from '@/components/review/SeverityMark';
 import SimulatedNote from '@/components/review/SimulatedNote';
+import { CopyStatusRegion } from '@/components/ui/copied';
 import { buildReviewModel, type FindingView } from '@/lib/review-model';
 import { richRun, singleRun } from '@/test/run-fixtures';
 
@@ -95,18 +96,35 @@ describe('CodeBlock', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument(); // output has nothing to copy
   });
 
-  it('copies exactly the code, whatever is rendered inside', async () => {
+  it('goes on below a long line past its own indentation, and keeps every line end in the text', () => {
+    const code = 'if (a) {\n    b();\n\n\tc();\n}';
+    const { container, rerender } = render(<CodeBlock code={code} label="Test" />);
+    const block = screen.getByRole('group', { name: 'Test' });
+    expect(block).toHaveAttribute('data-wrap', 'on');
+    expect(block.textContent).toBe(code);
+    const hangs = [...container.querySelectorAll<HTMLElement>('code > span')].map((line) => line.style.getPropertyValue('--hang'));
+    expect(hangs).toEqual(['', '6ch', '', '8ch', '']);
+    rerender(<CodeBlock code={code} label="Test" wrap={false} />);
+    expect(block).toHaveAttribute('data-wrap', 'off');
+  });
+
+  it('copies exactly the code, whatever is rendered inside, and says so on the button', async () => {
     const user = userEvent.setup();
     const success = vi.spyOn(toast, 'success').mockReturnValue('id');
     render(
-      <CodeBlock code={'let a;\nlet b;'} label="Suggested code, not applied">
-        <b>let a;</b>
-      </CodeBlock>,
+      <>
+        <CodeBlock code={'let a;\nlet b;'} label="Suggested code, not applied">
+          <b>let a;</b>
+        </CodeBlock>
+        <CopyStatusRegion />
+      </>,
     );
     expect(screen.getByText('Suggested code, not applied')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Copy code' }));
     expect(await navigator.clipboard.readText()).toBe('let a;\nlet b;');
-    expect(success).toHaveBeenCalledWith('Code copied');
+    expect(screen.getByRole('button', { name: /Copied/ })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Code copied');
+    expect(success).not.toHaveBeenCalled();
   });
 
   it('says so when the browser refuses to copy', async () => {

@@ -3,9 +3,9 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  DEFAULT_EXAMPLE_SLUG,
   DEMO_EXAMPLES_MESSAGES,
   exampleLanguages,
-  exampleName,
   useDemoExamples,
 } from '@/components/launch/use-demo-examples';
 import { makeExample } from '@/test/example-fixture';
@@ -32,6 +32,19 @@ describe('useDemoExamples', () => {
     expect(fetchMock.mock.calls[0]).toEqual([
       DEMO_EXAMPLES_ENDPOINT,
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    ]);
+  });
+
+  it('puts the example that is open at first on top, and keeps the order of the others', async () => {
+    const slugs = ['go-path-traversal', 'js-jwt-decode', DEFAULT_EXAMPLE_SLUG, 'zz-last'];
+    const reply = { examples: slugs.map((slug) => makeExample({ slug })) };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(reply)));
+
+    const { result } = renderHook(() => useDemoExamples());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.examples.map((example) => example.slug)).toEqual([
+      DEFAULT_EXAMPLE_SLUG, 'go-path-traversal', 'js-jwt-decode', 'zz-last',
     ]);
   });
 
@@ -69,7 +82,8 @@ describe('useDemoExamples', () => {
 
     act(() => result.current.retry());
 
-    expect(result.current).toMatchObject({ loading: true, error: null });
+    // The message stays, with the button beside it, until there is another answer.
+    expect(result.current).toMatchObject({ loading: true, error: DEMO_EXAMPLES_MESSAGES.unavailable });
     await waitFor(() => expect(result.current.examples).toEqual([SQL]));
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -93,12 +107,7 @@ describe('useDemoExamples', () => {
 });
 
 describe('names in the list', () => {
-  it('drops the stack in brackets, which has its own column, and nothing else', () => {
-    expect(exampleName({ title: 'Product search endpoint (TypeScript, Express, Postgres)' })).toBe(
-      'Product search endpoint',
-    );
-    expect(exampleName({ title: 'Parse (nested) lists' })).toBe('Parse (nested) lists');
-    expect(exampleName({ title: '(untitled)' })).toBe('(untitled)');
+  it('names every language of an example', () => {
     expect(exampleLanguages({ languages: ['typescript', 'go'] })).toBe('TypeScript, Go');
   });
 });

@@ -7,6 +7,10 @@ import { Select as SelectPrimitive } from "radix-ui"
 import { popoverMotion } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
 
+/** For a trigger in a form: as tall as an `Input` and the `field` button beside it. */
+const selectFieldClasses =
+  "data-[size=default]:h-9 data-[size=default]:max-md:h-11 data-[size=default]:pointer-coarse:h-11"
+
 /** One value from a list. Name the trigger with a `<label htmlFor>` or an `aria-label`: its text is only the value. */
 function Select(props: React.ComponentProps<typeof SelectPrimitive.Root>) {
   return <SelectPrimitive.Root data-slot="select" {...props} />
@@ -167,4 +171,5 @@ export {
   SelectSeparator,
   SelectTrigger,
   SelectValue,
+  selectFieldClasses,
 }

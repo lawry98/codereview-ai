@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import ImprovedCode from '@/components/source/ImprovedCode';
 import { loadHighlight } from '@/components/source/highlight';
 import SourcePane, { type SourcePaneProps } from '@/components/source/SourcePane';
+import { loadChangedWords } from '@/components/source/use-changed-words';
+import { CopyStatusRegion } from '@/components/ui/copied';
 import type { ReviewTarget } from '@/core/source/types';
 import type { DemoSourceFile } from '@/lib/demo-source';
 import { getDemoSource } from '@/lib/demo-source.server';
@@ -94,13 +96,147 @@ describe('SourcePane with the files of a demo', () => {
     await user.click(screen.getByRole('link', { name: /finding f4/ }));
     await user.click(container.querySelector('[data-line="25"] [data-select]')!);
     await user.click(within(note('f3')!).getByRole('link', { name: 'f1' }));
-    expect(onSelect.mock.calls).toEqual([['f4'], ['f1'], ['f1']]);
+    expect(onSelect.mock.calls).toEqual([['f4', false], ['f1', false], ['f1', false]]);
 
     await user.keyboard('{Control>}');
     await user.click(screen.getByRole('link', { name: /finding f4/ }));
     await user.keyboard('{/Control}');
     await user.click(container.querySelector('[data-line="25"] code')!);
     expect(onSelect).toHaveBeenCalledTimes(3);
+
+    // Enter on a closed note replaces what has the focus, so whoever handles it must know to move the focus along.
+    screen.getByRole('link', { name: /finding f4/ }).focus();
+    await user.keyboard('{Enter}');
+    expect(onSelect).toHaveBeenLastCalledWith('f4', true);
+  });
+
+  it('opens a file that was closed by hand for a finding that is asked for, even the one that was selected all along', async () => {
+    const user = userEvent.setup();
+    const request = { id: 'f1' };
+    const { rerender } = setup({ openRequest: request });
+    const header = () => screen.getByRole('button', { name: AUTH });
+    await user.click(header());
+    expect(note('f1')).toBeNull();
+    // The same request again is no request: the file stays closed while the run goes on.
+    rerender(pane({ openRequest: request, findings: [...KEPT] }));
+    expect(note('f1')).toBeNull();
+    rerender(pane({ openRequest: { id: 'f1' } }));
+    expect(note('f1')).toBeInTheDocument();
+
+    // Going to another finding in the file and back does not bring the old choice back.
+    await user.click(header());
+    rerender(pane({ selectedId: 'f2', openRequest: { id: 'f2' } }));
+    rerender(pane({ selectedId: 'f1', openRequest: { id: 'f1' } }));
+    expect(note('f1')).toBeInTheDocument();
+  });
+
+  it('shows a planted bug beside a finding on the same lines, each as what it is', async () => {
+    const user = userEvent.setup();
+    const marks = [
+      { id: 'b1', file: AUTH, line: 23, endLine: 30, severity: 'critical' },
+      { id: 'b2', file: 'src/app.js', line: 3, endLine: 3, severity: 'warning' },
+    ] as const;
+    const { container, rerender } = setup();
+    expect(container).not.toHaveTextContent('Planted bug');
+    const bracketed = (row: Element) => row.querySelectorAll('[aria-hidden] > .bg-critical-mark').length;
+    const before = [...container.querySelectorAll('[data-line]')].map(bracketed);
+
+    rerender(pane({ marks }));
+    const first = container.querySelector('[data-finding-start~="b1"]')!;
+    expect(first).toHaveAttribute('data-finding-start', 'f1 b1');
+    expect(first).toHaveTextContent('Line 23, start of finding f1. Planted bug: Critical, Lines 23–30.');
+    // In words as well, so it does not hang on the look of a bracket.
+    expect(within(first as HTMLElement).getByText('Planted bug')).toBeInTheDocument();
+    expect(first.querySelector('[data-severity-mark="critical"]')).toBeInTheDocument();
+    const places = [...file(container, AUTH).querySelectorAll('[data-planted]')].map((line) => line.getAttribute('data-planted'));
+    // Eight lines, and the open note of f1 that stands between them.
+    expect(places).toEqual(['first', ...Array(5).fill('inside'), 'inside', 'inside', 'last']);
+    // The finding keeps its own bracket, and its gutter still selects it.
+    expect([...file(container, AUTH).querySelectorAll('[data-line]')].map(bracketed)).toEqual(before.slice(0, 40));
+    expect(first.querySelector('[data-select]')).toHaveAttribute('data-select', 'f1');
+
+    // A file without findings opens for its bug, and says both.
+    const app = file(container, 'src/app.js');
+    expect(within(app).getByRole('button', { name: 'src/app.js' })).toHaveAttribute('aria-expanded', 'true');
+    expect(app).toHaveTextContent('No findings, 1 planted bug');
+    expect(file(container, AUTH)).toHaveTextContent('2 findings, 1 planted bug');
+    expect(app.querySelector('[data-planted]')).toHaveAttribute('data-planted', 'only');
+
+    // Asking for a bug opens its file again too.
+    await user.click(within(app).getByRole('button', { name: 'src/app.js' }));
+    expect(container.querySelector('[data-finding-start~="b2"]')).toBeNull();
+    rerender(pane({ marks, openRequest: { id: 'b2' } }));
+    expect(container.querySelector('[data-finding-start~="b2"]')).toBeInTheDocument();
+  });
+
+  it('tells findings with the same text apart by the line they are about', () => {
+    const issue = 'SQL query appears to be built with string concatenation, which allows SQL injection.';
+    const findings = [
+      viewOf({ id: 's1', file: AUTH, line: 18, issue }),
+      viewOf({ id: 's2', file: AUTH, line: 23, issue }),
+      viewOf({ id: 's3', file: AUTH, line: 28, issue: 'Something else.' }),
+    ];
+    setup({ findings, selectedId: null });
+    const line = (id: string) => screen.getByRole('link', { name: new RegExp(`finding ${id}`) }).querySelector('[data-flagged-line]');
+    expect(line('s1')).toHaveTextContent('const token = readBearerToken(req);');
+    expect(line('s2')).toHaveTextContent('const payload = jwt.decode(token);');
+    expect(line('s3')).toBeNull();
+  });
+
+  it('gives a removed line no number, because the line that has it now has it too', () => {
+    const { container } = setup();
+    const number = (row: Element) => row.querySelector('.text-line-number')!.textContent;
+    const rows = [...file(container, PROJECTS).querySelectorAll('[data-line]')];
+    expect(rows.filter((row) => row.getAttribute('data-row') === 'del').map(number).join('')).toBe('');
+    const numbers = rows.filter((row) => row.getAttribute('data-row') !== 'del').map(number);
+    expect(new Set(numbers).size).toBe(numbers.length);
+    expect(numbers).not.toContain('');
+  });
+
+  it('keeps the numbers of a file that is gone: findings can only speak of its old lines', () => {
+    const files: DemoSourceFile[] = [
+      { path: 'old.js', previousPath: null, status: 'removed', additions: 0, deletions: 2, patch: '@@ -1,2 +0,0 @@\n-a();\n-b();', head: null },
+    ];
+    const { container } = setup({ source: { kind: 'files', files }, findings: [], selectedId: null });
+    expect([...container.querySelectorAll('.text-line-number')].map((element) => element.textContent)).toEqual(['1', '2']);
+  });
+
+  it('says where each finding starts in the text of the page, outside of the code', () => {
+    const { container } = setup();
+    const start = container.querySelector('[data-finding-start~="f1"]')!;
+    expect(start).toHaveTextContent(/^Line 23, start of finding f1\./);
+    expect(code(start)).not.toContain('Line 23');
+    expect(container.querySelector('[data-line="24"]')).not.toHaveTextContent('Line 24');
+  });
+
+  it('lets a note fade in where it was clicked open, and be there at once for the keyboard and the list', async () => {
+    const user = userEvent.setup();
+    const { rerender } = setup();
+    expect(note('f1')).not.toHaveClass('animate-disclose');
+    rerender(pane({ selectedId: 'f4' }));
+    expect(note('f4')).not.toHaveClass('animate-disclose');
+
+    const onSelect = (id: string) => rerender(pane({ selectedId: id, onSelect }));
+    rerender(pane({ selectedId: 'f4', onSelect }));
+    await user.click(screen.getByRole('link', { name: /finding f1/ }));
+    expect(note('f1')).toHaveClass('animate-disclose');
+    screen.getByRole('link', { name: /finding f4/ }).focus();
+    await user.keyboard('{Enter}');
+    expect(note('f4')).not.toHaveClass('animate-disclose');
+    // The click from before is over.
+    rerender(pane({ selectedId: 'f1' }));
+    expect(note('f1')).not.toHaveClass('animate-disclose');
+  });
+
+  it('wraps the suggested code, the test and its output as the source does', async () => {
+    const user = userEvent.setup();
+    const { rerender } = setup();
+    await user.click(screen.getByRole('button', { name: 'Output before the fix' }));
+    await user.click(screen.getByRole('button', { name: 'Show the test' }));
+    const blocks = () => [...note('f1')!.querySelectorAll('pre')].map((block) => block.getAttribute('data-wrap'));
+    expect(blocks()).toEqual(['on', 'on', 'on']);
+    rerender(pane({ wrap: false }));
+    expect(blocks()).toEqual(['off', 'off', 'off']);
   });
 
   it('opens a closed file again when a finding in it is selected', async () => {
@@ -131,8 +267,9 @@ describe('SourcePane with the files of a demo', () => {
     expect(config.querySelectorAll('[data-line]')).toHaveLength(5);
   });
 
-  it('says added and removed in words and marks the changed ones', () => {
+  it('says added and removed in words and marks the changed ones', async () => {
     const { container } = setup();
+    await act(() => loadChangedWords());
     const rows = [...file(container, PROJECTS).querySelectorAll('[data-row="del"], [data-row="add"]')];
     expect(rows).toHaveLength(24);
     expect(code(rows[0])).toBe('Removed:   const ownerId = parseId(req.query.ownerId);');
@@ -244,14 +381,20 @@ describe('SourcePane with the files of a demo', () => {
     expect(page.querySelector('section#f4')).toHaveClass('hidden', 'target:block');
   });
 
-  it('copies a finding with its fix and says so', async () => {
+  it('copies a finding with its fix and says so at the button, not in a toast over it', async () => {
     const user = userEvent.setup();
     const success = vi.spyOn(toast, 'success').mockReturnValue('id');
-    setup();
+    render(
+      <>
+        <CopyStatusRegion />
+        {pane()}
+      </>,
+    );
     await user.click(within(note('f1')!).getByRole('button', { name: 'Copy finding' }));
     const { suggestion, fixedCode } = KEPT[0].finding;
     expect(await navigator.clipboard.readText()).toBe(`${suggestion}\n\n\`\`\`\n${fixedCode}\n\`\`\``);
-    expect(success).toHaveBeenCalledWith('Finding copied');
+    expect(screen.getByRole('status')).toHaveTextContent('Finding copied');
+    expect(success).not.toHaveBeenCalled();
   });
 });
 
@@ -298,15 +441,50 @@ describe('SourcePane without code', () => {
 
   it('lists the files the reviewer opened in order while it runs, and findings land under theirs', () => {
     const { openedFiles } = rich('review');
+    const aboutCode = /Source code is not shown/;
     const { rerender } = github(REPO, { findings: [], selectedId: null, openedFiles: [], running: true });
     expect(screen.getByText('Files are listed here as the reviewer opens them.')).toBeInTheDocument();
+    expect(screen.queryByText(aboutCode)).not.toBeInTheDocument();
     const running = { source: { kind: 'github', target: REPO }, openedFiles, running: true } as const;
     rerender(pane({ ...running, findings: [], selectedId: null }));
     expect(paths()).toEqual([AUTH, PROJECTS, 'src/config.js']);
     expect(screen.getByText('Read lines 1 to 92')).toBeInTheDocument();
+    expect(screen.queryByText(aboutCode)).not.toBeInTheDocument();
     rerender(pane({ ...running, findings: KEPT.filter((view) => view.finding.id === 'f4') }));
     expect(paths()).toEqual([AUTH, PROJECTS, 'src/config.js']);
     expect(note('f4')).toBeInTheDocument();
+    // Now there is a location that opens on GitHub, and the line about it takes the place of the first one.
+    expect(screen.getByText(aboutCode)).toBeInTheDocument();
+    expect(screen.queryByText('Files are listed here as the reviewer opens them.')).not.toBeInTheDocument();
+  });
+
+  it('lists a file while it is still being read', () => {
+    const openedFiles = [
+      { path: AUTH, startLine: 1, endLine: 40 },
+      { path: PROJECTS, startLine: null, endLine: null, reading: true },
+    ];
+    const { container } = github(REPO, { findings: [], selectedId: null, openedFiles, running: true });
+    expect(paths()).toEqual([AUTH, PROJECTS]);
+    expect(within(container).getByText('Read lines 1 to 40')).toBeInTheDocument();
+    expect(within(container).getByText('Reading')).toBeInTheDocument();
+  });
+
+  it('opens a closed file for a finding that is asked for again', async () => {
+    const user = userEvent.setup();
+    const { rerender } = github(REPO);
+    await user.click(screen.getByRole('button', { name: AUTH }));
+    expect(note('f1')).toBeNull();
+    const again = { source: { kind: 'github', target: REPO }, openedFiles: rich().openedFiles } as const;
+    rerender(pane({ ...again, openRequest: { id: 'f1' } }));
+    expect(note('f1')).toBeInTheDocument();
+  });
+
+  it('puts the headings of notes one level below what stands over them', () => {
+    github(REPO, { findings: [viewOf({ id: 'g1', file: null, line: null }), KEPT[0]] });
+    // `g1` is about the whole review: no file heading stands between it and the pane's own.
+    expect(within(note('g1')!).getByRole('heading', { level: 3 })).toHaveTextContent('Whole review');
+    expect(within(note('f1')!).getByRole('heading', { level: 4 })).toHaveTextContent('Lines 23–28');
+    expect(within(note('f1')!).getByRole('heading', { level: 5, name: 'Suggested fix' })).toBeInTheDocument();
   });
 
   it('names the opened files without findings, but not when a filter hides them', () => {
@@ -355,7 +533,9 @@ describe('SourcePane with a snippet', () => {
     expect([...container.querySelectorAll('[data-line]')].map(code)).toEqual(['a();', 'b();']);
     expect(note('f1')?.parentElement?.previousElementSibling).toHaveAttribute('data-line', '2');
     expect(note('f1')).not.toHaveTextContent('Verifier');
-    expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument();
+    // No file heading stands over the code, so the note's own heading comes right after that of the pane.
+    expect(screen.getAllByRole('heading', { level: 3 })).toEqual([note('f1')!.querySelector('[data-finding-heading]')]);
+    expect(within(note('f1')!).getAllByRole('heading', { level: 4 })[0]).toHaveTextContent('Suggested fix');
     rerender(pane({ source: { kind: 'snippet', code: 'a();', language: 'javascript', improvedCode: null }, findings, selectedId: 'f2' }));
     expect(note('f2')).toHaveTextContent('Whole snippet');
   });
@@ -366,14 +546,21 @@ describe('ImprovedCode', () => {
     const user = userEvent.setup();
     const success = vi.spyOn(toast, 'success').mockReturnValue('id');
     const improved = 'const a = 1;\nlet b = 2;\n';
-    const { container } = render(<ImprovedCode original={'const a = 1;\r\nvar b = 2;\r\n'} improved={improved} language="javascript" />);
+    const { container } = render(
+      <>
+        <CopyStatusRegion />
+        <ImprovedCode original={'const a = 1;\r\nvar b = 2;\r\n'} improved={improved} language="javascript" />
+      </>,
+    );
     expect([...container.querySelectorAll('[data-row]')].map((row) => [row.getAttribute('data-row'), code(row)])).toEqual([
       ['context', 'const a = 1;'], ['del', 'Removed: var b = 2;'], ['add', 'Added: let b = 2;'],
     ]);
     expect(container.querySelector('.bg-diff-add-word')).toHaveTextContent('let');
     await user.click(screen.getByRole('button', { name: 'Copy improved code' }));
     expect(await navigator.clipboard.readText()).toBe(improved);
-    expect(success).toHaveBeenCalledWith('Improved code copied');
+    expect(screen.getByRole('button', { name: /Copied/ })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Improved code copied');
+    expect(success).not.toHaveBeenCalled();
   });
 
   it('says so when nothing was changed', () => {

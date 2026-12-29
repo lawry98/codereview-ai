@@ -3,15 +3,15 @@
 import { useId, useMemo, useState, type CSSProperties } from 'react';
 import { ChevronRight } from 'lucide-react';
 
-import AnswerKey, { answerMarks } from '@/components/launch/AnswerKey';
+import AnswerKey from '@/components/launch/AnswerKey';
 import ExampleActions, { type ExampleActionsProps } from '@/components/launch/ExampleActions';
-import { exampleName } from '@/components/launch/use-demo-examples';
 import SourcePane from '@/components/source/SourcePane';
 import type { UseDemoSource } from '@/components/source/use-demo-source';
 import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
 import type { WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
 import type { DemoExampleSummary } from '@/core/demo/schema';
+import { exampleName } from '@/lib/demo-examples';
+import { plantedMarks } from '@/lib/planted-bugs';
 import { cn } from '@/lib/utils';
 
 export interface ExampleViewProps {
@@ -34,23 +34,15 @@ export default function ExamplePane({ example, source, actions }: ExampleViewPro
 
   return (
     <section aria-labelledby={titleId}>
-      <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4 pt-[22px] pr-6 pb-[18px] pl-(--gutter)">
-        <div className="min-w-60 flex-1 basis-72">
-          <h2 id={titleId} className="text-lg font-semibold tracking-[-0.005em] text-balance">
-            {body === null && source.status !== 'error' ? (
-              <>
-                <span className="sr-only">{exampleName(example)}</span>
-                <Skeleton className="my-1 h-4 w-56" />
-              </>
-            ) : (
-              (body?.pr.title ?? exampleName(example))
-            )}
-          </h2>
-          <p className="mt-1 max-w-[62ch] text-base text-foreground-soft">{example.summary}</p>
-        </div>
-        <ExampleActions {...actions} example={example} className="max-w-96" />
+      <div className="pt-[22px] pr-(--pane-end) pb-[18px] pl-(--pane-text)">
+        <h2 id={titleId} className="text-lg font-semibold tracking-[-0.005em] text-balance">
+          {exampleName(example)}
+        </h2>
+        <p className="mt-1 max-w-[62ch] text-base text-foreground-soft">{example.summary}</p>
+        {/* Under what they are about at every width: on a wide screen the far edge is a long way from it. */}
+        <ExampleActions {...actions} example={example} className="mt-3.5" />
       </div>
-      <div className="stays-in-view sticky top-(--header-h) z-(--z-sticky) flex h-(--panebar-h) items-center border-y border-border bg-surface-code pr-6 pl-(--gutter) text-sm">
+      <div className="stays-in-view sticky top-(--header-h) z-(--z-sticky) flex h-(--panebar-h) items-center border-y border-border bg-surface-code pr-(--pane-end) pl-(--pane-text) text-sm short:static">
         <PlantedBugs example={example} revealed={revealed} onToggle={() => setRevealed(!revealed)} />
       </div>
       {revealed && <AnswerKey bugs={example.bugs} sourceBelow={body !== null} />}
@@ -139,11 +131,11 @@ function ExampleSource({
     () => (files === null ? { kind: 'files-loading' } : { kind: 'files', files }),
     [files],
   );
-  const marks = useMemo(() => (revealed ? answerMarks(example.bugs) : []), [revealed, example.bugs]);
+  const marks = useMemo(() => (revealed ? plantedMarks(example.bugs) : []), [revealed, example.bugs]);
 
   if (files === null && source.status === 'error') {
     return (
-      <div className="py-4 pr-6 pl-(--gutter) text-sm max-md:px-4">
+      <div className="py-4 pr-(--pane-end) pl-(--pane-text) text-sm max-md:pl-4">
         <p role="alert" className="text-destructive">
           The diff could not be loaded.
         </p>

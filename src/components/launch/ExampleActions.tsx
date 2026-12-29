@@ -61,7 +61,7 @@ export default function ExampleActions({
   const hasRecording = example.recordingId !== null;
 
   return (
-    <div className={cn('text-sm', className)}>
+    <div data-launch-actions className={cn('text-sm', className)}>
       <div className="flex flex-wrap gap-2">
         <Button
           type="button"
@@ -109,8 +109,12 @@ export default function ExampleActions({
           </>
         ) : (
           <>
-            <p id={replayId}>{recordingNote(example)}</p>
-            <p id={liveId}>{liveNote(cost)}</p>
+            <p id={replayId} className="md:inline">
+              {recordingNote(example)}
+            </p>{' '}
+            <p id={liveId} className="md:inline">
+              {liveNote(cost)}
+            </p>
           </>
         )}
       </div>
@@ -129,7 +133,8 @@ function recordingNote({ recordingId, recordingSimulated, recordingMode }: DemoE
 function liveNote({ credits, exhausted, byokActive, multiAgent }: LiveCost): string {
   const run = multiAgent ? 'A live multi-agent run' : 'A live run';
   if (byokActive) return `${run} uses your API key.`;
-  if (exhausted) return 'No free live runs left today. Use your own API key to run it live.';
+  // Why is said beside the count of free runs, once.
+  if (exhausted) return `${run} needs your own API key today.`;
   if (credits === null) return `${run} uses 1 free run.`;
   if (credits.remaining === 1) return `${run} uses your last free run today.`;
   return `${run} uses 1 of your ${credits.remaining} free runs.`;

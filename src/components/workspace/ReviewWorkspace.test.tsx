@@ -342,7 +342,7 @@ describe('how a review ends', () => {
 
   it('stopped by the visitor: a sentence, not an alert', () => {
     show(buildReviewModel({ events: richRun('review'), status: 'idle', error: null }), { actions: again() });
-    expect(screen.getByText('You stopped this review. There is no final result.')).toBeInTheDocument();
+    expect(screen.getByText('This review was stopped before it finished. There is no final result.')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Run again' })).toBeInTheDocument();
     expect(rows()).toHaveLength(8);
@@ -385,7 +385,7 @@ describe('a snippet', () => {
     await user.click(screen.getByRole('button', { name: 'Edit code' }));
     expect(onEditCode).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole('tab', { name: 'Improved version' }));
-    expect(screen.getByRole('tabpanel')).toHaveTextContent('const b = a;');
+    await waitFor(() => expect(screen.getByRole('tabpanel')).toHaveTextContent('const b = a;'));
   });
 
   it('counts the time while it is reviewed, and has no improved version yet', () => {
@@ -442,8 +442,9 @@ describe('filters', () => {
     await events.keyboard('{Escape}');
     expect(await screen.findByRole('button', { name: /^Category/ })).toHaveAccessibleName('Category 1 selected');
     expect(screen.getByRole('button', { name: /show only critical/ })).toHaveTextContent('1');
-    // The run has two warnings, but none about security.
-    expect(screen.getByRole('button', { name: /show only warning/ })).toHaveTextContent(/^0 warnings/);
+    // None of the two warnings is about security, but they are still in the result, and so is its score.
+    expect(screen.getByRole('button', { name: /show only warning/ })).toHaveTextContent(/^2 warnings/);
+    expect(screen.getByText('2 shown')).toBeInTheDocument();
   });
 
   it('file and status narrow it further, and a merged or dropped finding comes in only when asked for', async () => {

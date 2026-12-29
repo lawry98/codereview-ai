@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import Home from '@/app/page';
+import { forgetReviewMemory } from '@/components/launch/review-memory';
 import { SNIPPET_SAMPLE } from '@/components/launch/snippet-sample';
 import { resetDemoSources } from '@/components/source/use-demo-source';
 import type { DemoExampleSummary } from '@/core/demo/schema';
@@ -219,6 +220,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   resetDemoSources();
+  forgetReviewMemory();
   window.history.replaceState(null, '', '/');
 });
 
@@ -266,7 +268,7 @@ async function exampleRow(name: string): Promise<HTMLElement> {
 }
 
 /** The pane of the example in view, once its diff is there. */
-async function examplePane(title = PR_TITLE): Promise<HTMLElement> {
+async function examplePane(title = EXAMPLE.title): Promise<HTMLElement> {
   return screen.findByRole('region', { name: title });
 }
 
@@ -389,12 +391,12 @@ describe('Launch screen', () => {
 
     await user.click(await exampleRow(UNRECORDED_EXAMPLE.title));
 
-    const other = await examplePane('Paginate the listing');
+    const other = await examplePane(UNRECORDED_EXAMPLE.title);
     const watch = within(other).getByRole('button', { name: 'Watch the recorded review' });
     expect(watch).toBeDisabled();
     expect(watch).toHaveAccessibleDescription('No recorded review yet. Run it live instead.');
     expect(within(other).getByRole('button', { name: 'Run live' })).toBeEnabled();
-    expect(screen.queryByRole('region', { name: PR_TITLE })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: EXAMPLE.title })).not.toBeInTheDocument();
     expect(apiMock).not.toHaveBeenCalled();
     expect(screen.getByRole('heading', { level: 1, name: 'Start a review' })).toBeInTheDocument();
   });
@@ -494,14 +496,14 @@ describe('Launch screen on a phone', () => {
     const row = await exampleRow(EXAMPLE.title);
     expect(row).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText(EXAMPLE.summary)).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: PR_TITLE })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: EXAMPLE.title })).not.toBeInTheDocument();
     await user.click(row);
     expect(row).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByRole('button', { name: 'Watch the recorded review' })).not.toBeInTheDocument();
 
     await user.click(row);
     await user.click(screen.getByRole('button', { name: 'Watch the recorded review' }));
-    expect(await openReview()).toHaveTextContent(PR_TITLE);
+    expect(await openReview()).toHaveTextContent(EXAMPLE.title);
   });
 
   it('puts the editor between the language and Review', async () => {
@@ -549,7 +551,7 @@ describe('A refused start', () => {
 
     apiMock.mockResolvedValueOnce(sseResponse(['event: done\ndata: {"type":"done"}\n\n']));
     await user.click(screen.getByRole('button', { name: 'Review' }));
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(REVIEW_RUN_MESSAGES.malformed));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('could not read'));
     expect(screen.getAllByRole('alert')).toHaveLength(1);
   });
 
@@ -582,7 +584,7 @@ describe('A refused start', () => {
     expect(notice).toHaveTextContent(/your own API key/);
     expect(notice).toHaveTextContent(/recorded review/);
     expect(within(pane).getByRole('button', { name: 'Run live' })).toHaveAccessibleDescription(
-      'No free live runs left today. Use your own API key to run it live.',
+      'A live run needs your own API key today.',
     );
     expect(within(pane).getByRole('button', { name: 'Run live' })).toHaveFocus();
     await waitFor(() => expect(callsTo(CREDITS_ENDPOINT)).toHaveLength(2));
@@ -658,7 +660,7 @@ describe('Agent reviews', () => {
     await user.click(await screen.findByRole('button', { name: 'Skip to results' }));
 
     expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(PR_TITLE);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(EXAMPLE.title);
     expect(screen.getAllByText('Simulated.')).toHaveLength(1);
     expect(callsTo(runEndpoint(RECORDING.id))).toHaveLength(1);
     expect(apiMock).not.toHaveBeenCalled();
@@ -691,7 +693,7 @@ describe('Agent reviews', () => {
     expect(apiMock).toHaveBeenCalledTimes(1);
     expect(apiMock.mock.calls[0][0]).toBe(REVIEW_ENDPOINT);
     expect(sentBody(apiMock.mock.calls[0])).toEqual({ demo: 'ts-sql-injection' });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(PR_TITLE);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(EXAMPLE.title);
     await user.click(await screen.findByRole('button', { name: 'Copy link' }));
     expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/r/${SHARE_ID}`);
     expect(info).toHaveBeenCalledTimes(1);
@@ -839,7 +841,7 @@ describe('Agent reviews', () => {
     await openReview();
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(REVIEW_RUN_MESSAGES.incomplete);
+    expect(alert).toHaveTextContent('The connection was lost before the review finished. Please try again.');
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(within(findingsList()).getByText(FINDING.issue)).toBeInTheDocument();
   });
@@ -1131,10 +1133,374 @@ describe('Pasted code', () => {
   });
 });
 
+describe('Back, Forward and other pages', () => {
+  const backRow = () => screen.queryByRole('button', { name: 'Back to lawry98/codereview-ai#1' });
+  /** The browser's own Back or Forward. */
+  async function traverse(by: 1 | -1) {
+    const arrived = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }));
+    await act(async () => {
+      window.history.go(by);
+      await arrived;
+    });
+  }
+  async function finishedReview(user: User) {
+    apiMock.mockResolvedValueOnce(liveRunResponse());
+    const view = render(<Home />);
+    await submitUrl(user, PR_URL);
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+    return view;
+  }
+
+  it('goes back to the launch screen, with the way back to the review, and forward to the review again', async () => {
+    const user = userEvent.setup();
+    await finishedReview(user);
+
+    await traverse(-1);
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Start a review' })).toBeInTheDocument();
+    expect(backRow()).toBeInTheDocument();
+    expect(urlInput()).toHaveValue(PR_URL);
+    expect(urlInput()).toHaveFocus();
+
+    await traverse(1);
+
+    expect(screen.getByText(SUMMARY)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+    expect(apiMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes back through the selected findings before it leaves the review', async () => {
+    const user = userEvent.setup();
+    const second = { ...FINDING, id: 'f2', line: 9, issue: 'A second problem' };
+    apiMock.mockResolvedValueOnce(
+      sseResponse(stamp([...STEPS, { type: 'finding', finding: second }, { ...DONE, findingCount: 2 }]).map(encodeSseEvent)),
+    );
+    render(<Home />);
+    await submitUrl(user, PR_URL);
+    await screen.findByText(SUMMARY);
+    await user.click(within(findingsList()).getByRole('link', { name: /A second problem/ }));
+    expect(window.location.hash).toBe('#f2');
+
+    await traverse(-1);
+    expect(window.location.hash).toBe('');
+    expect(screen.getByText(SUMMARY)).toBeInTheDocument();
+    await traverse(-1);
+    expect(screen.getByRole('heading', { level: 1, name: 'Start a review' })).toBeInTheDocument();
+    await traverse(1);
+    await traverse(1);
+    expect(window.location.hash).toBe('#f2');
+    expect(within(findingsList()).getByRole('link', { name: /A second problem/ })).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('treats "New review" and "Back to ..." as steps of their own, and leaves no finding in the address', async () => {
+    const user = userEvent.setup();
+    await finishedReview(user);
+    await user.click(within(findingsList()).getByRole('link'));
+    await user.click(screen.getByRole('button', { name: 'New review' }));
+    expect(window.location.hash).toBe('');
+
+    await traverse(-1);
+    expect(screen.getByText(SUMMARY)).toBeInTheDocument();
+    await traverse(1);
+    await user.click(backRow()!);
+    expect(screen.getByText(SUMMARY)).toBeInTheDocument();
+    await traverse(-1);
+    expect(screen.getByRole('heading', { level: 1, name: 'Start a review' })).toBeInTheDocument();
+  });
+
+  it('is the launch screen where the review of an entry has given way to a newer one', async () => {
+    const user = userEvent.setup();
+    await finishedReview(user);
+    apiMock.mockResolvedValueOnce(liveRunResponse());
+    await submitUrl(user, 'lawry98/other');
+    expect(await openReview()).toHaveTextContent('lawry98/other');
+
+    await traverse(-1); // the launch screen between them
+    await traverse(-1); // the first review
+    expect(screen.getByRole('heading', { level: 1, name: 'Start a review' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back to lawry98/other' })).toBeInTheDocument();
+    await traverse(1);
+    await traverse(1);
+    expect(await openReview()).toHaveTextContent('lawry98/other');
+  });
+
+  it('adds no step for a start that is refused', async () => {
+    const user = userEvent.setup();
+    const before = window.history.length;
+    apiMock.mockResolvedValueOnce(jsonResponse({ error: 'Busy.' }, 500));
+    render(<Home />);
+    await submitUrl(user, PR_URL);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Busy.');
+    expect(window.history.length).toBe(before);
+  });
+
+  it('still has the last review and the inputs after a visit to another page, but never the key', async () => {
+    const user = userEvent.setup();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    apiMock.mockResolvedValueOnce(liveRunResponse());
+    const { unmount } = render(<Home />);
+    await applyKey(user);
+    await submitUrl(user, PR_URL);
+    await screen.findByText(SUMMARY);
+
+    // The Evals link, and then the wordmark: a new entry of this page.
+    window.history.pushState(null, '', '/evals');
+    unmount();
+    window.history.pushState(null, '', '/');
+    const again = render(<Home />);
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Start a review' })).toBeInTheDocument();
+    expect(urlInput()).toHaveValue(PR_URL);
+    expect(screen.getByRole('button', { name: 'Use your own API key' })).toBeInTheDocument();
+    await user.click(backRow()!);
+    expect(screen.getByText(SUMMARY)).toBeInTheDocument();
+    expect(apiMock).toHaveBeenCalledTimes(1);
+
+    // And with Back: the entry names the review, so it opens at once.
+    again.unmount();
+    render(<Home />);
+    expect(screen.getByText(SUMMARY)).toBeInTheDocument();
+    expect(setItem).not.toHaveBeenCalled();
+    expect(JSON.stringify(window.history.state)).not.toContain(BYOK_KEY);
+  });
+
+  it('brings a review that was still running back as a stopped one, with what it had found', async () => {
+    const user = userEvent.setup();
+    const held = holdReview(STEPS);
+    const { unmount } = render(<Home />);
+    await submitUrl(user, PR_URL);
+    expect(await within(await waitFor(findingsList)).findByText(FINDING.issue)).toBeInTheDocument();
+
+    unmount();
+    expect(held.signal()?.aborted).toBe(true);
+    render(<Home />);
+
+    expect(within(findingsList()).getByText(FINDING.issue)).toBeInTheDocument();
+    expect(screen.getByText(/There is no final result/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+    apiMock.mockResolvedValueOnce(liveRunResponse());
+    await user.click(screen.getByRole('button', { name: 'Run again' }));
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+  });
+
+  it('takes a finding out of the address when a reload has lost its review', async () => {
+    window.history.replaceState(null, '', '/#f2');
+    render(<Home />);
+    await waitFor(() => expect(window.location.hash).toBe(''));
+    expect(screen.getByRole('heading', { level: 1, name: 'Start a review' })).toBeInTheDocument();
+  });
+});
+
+describe('A review that fails while the visitor does something else', () => {
+  /** Holds the next request until the test answers it. */
+  function holdReply() {
+    let answer: (response: Response) => void = () => {};
+    apiMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (answer = resolve)));
+    return (response: Response) => act(async () => answer(response));
+  }
+
+  it('leaves the focus in the editor, so the next key does not start another review', async () => {
+    const user = userEvent.setup();
+    const answer = holdReply();
+    render(<Home />);
+    await typeCode(user, 'a');
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    await openReview();
+    await user.click(screen.getByRole('button', { name: 'New review' }));
+    const editor = screen.getByLabelText('Your code');
+    await user.type(editor, ' + b');
+
+    await answer(jsonResponse({ error: 'The AI provider failed.' }, 502));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The AI provider failed.');
+    expect(editor).toHaveFocus();
+    await user.keyboard(' + c');
+
+    expect(editor).toHaveValue('a + b + c');
+    expect(apiMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('moves no focus for it either when the visitor is nowhere in particular', async () => {
+    const user = userEvent.setup();
+    const answer = holdReply();
+    render(<Home />);
+    await typeCode(user, 'a');
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    await openReview();
+    await user.click(screen.getByRole('button', { name: 'New review' }));
+    (document.activeElement as HTMLElement).blur();
+
+    await answer(jsonResponse({ error: 'The AI provider failed.' }, 502));
+    await screen.findByRole('alert');
+    expect(document.body).toHaveFocus();
+  });
+
+  it('goes to the editor and not to Review when it fails on screen', async () => {
+    const user = userEvent.setup();
+    const answer = holdReply();
+    render(<Home />);
+    await typeCode(user, 'a');
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    await openReview();
+
+    await answer(jsonResponse({ error: 'The AI provider failed.' }, 502));
+    await screen.findByRole('alert');
+    expect(screen.getByLabelText('Your code')).toHaveFocus();
+  });
+
+  it('leaves the focus in the address field when an example is refused meanwhile', async () => {
+    const user = userEvent.setup();
+    const answer = holdReply();
+    render(<Home />);
+    await runLive(user);
+    await user.type(urlInput(), 'lawry98');
+
+    await answer(jsonResponse({ error: 'Busy.' }, 500));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Busy.');
+    expect(urlInput()).toHaveFocus();
+    expect(urlInput()).toHaveValue('lawry98');
+  });
+});
+
+describe('Without free runs', () => {
+  beforeEach(() => {
+    creditsBody = { ...creditsStatus(0), resetAt: new Date(Date.now() + 3_600_000).toISOString() };
+  });
+
+  it('leads to the key form from Review and from "Run live", without a request', async () => {
+    const user = userEvent.setup();
+    render(<Home />);
+    expect(await within(creditsNotice()).findByText('No free live runs left today.')).toBeInTheDocument();
+
+    await submitUrl(user, PR_URL);
+    expect(screen.getByLabelText('API key')).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Use your own API key' }));
+    await runLive(user);
+    const field = screen.getByLabelText('API key');
+    expect(field).toHaveFocus();
+    expect(apiMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    // Said once, beside the count.
+    expect(screen.getAllByText(/No free live runs left today/)).toHaveLength(1);
+
+    await user.type(field, BYOK_KEY);
+    await user.click(screen.getByRole('button', { name: 'Use key' }));
+    apiMock.mockResolvedValueOnce(liveRunResponse());
+    await runLive(user);
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+  });
+
+  it('checks the address first, plays recordings, and asks the server again once the day is over', async () => {
+    const user = userEvent.setup();
+    creditsBody = { ...creditsBody, resetAt: new Date(Date.now() - 1_000).toISOString() };
+    render(<Home />);
+    await within(creditsNotice()).findByText('No free live runs left today.');
+    await submitUrl(user, 'nope');
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a GitHub pull request or repository URL');
+    expect(screen.queryByLabelText('API key')).not.toBeInTheDocument();
+
+    apiMock.mockResolvedValueOnce(liveRunResponse());
+    await submitUrl(user, PR_URL);
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+  });
+});
+
+describe('Free runs left', () => {
+  it('says nothing about them when a recording is played', async () => {
+    const user = userEvent.setup();
+    const info = vi.spyOn(toast, 'info').mockReturnValue('id');
+    apiMock.mockResolvedValueOnce(liveRunResponse({ [CREDITS_REMAINING_HEADER]: '2', [CREDITS_LIMIT_HEADER]: '3' }));
+    apiMock.mockResolvedValueOnce(jsonResponse({ ...ANALYSIS, rateLimit: { limit: 3, remaining: 1 } }, 200));
+    render(<Home />);
+    await runLive(user);
+    await screen.findByText(SUMMARY);
+    await openLaunch(user);
+    await typeCode(user, 'eval(input)');
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    await screen.findByText(ANALYSIS.summary);
+    expect(info.mock.calls).toEqual([['2 free runs left today'], ['1 free run left today']]);
+
+    await openLaunch(user);
+    await watchRecording(user);
+    await user.click(await screen.findByRole('button', { name: 'Skip to results' }));
+    await screen.findByText(SUMMARY);
+    expect(info).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Keyboard and touch on the launch screen', () => {
+  it('goes to the editor with "Paste code", and starts the review from there with Ctrl+Enter', async () => {
+    const user = userEvent.setup();
+    apiMock.mockResolvedValueOnce(jsonResponse(ANALYSIS, 200));
+    render(<Home />);
+    await user.click(screen.getByRole('button', { name: 'Paste code' }));
+    const editor = screen.getByLabelText('Your code');
+    expect(editor).toHaveFocus();
+
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    expect(screen.getByRole('alert')).toHaveTextContent('Paste some code to review.');
+    await user.keyboard('eval(input){Control>}{Enter}{/Control}');
+    expect(await screen.findByText(ANALYSIS.summary)).toBeInTheDocument();
+    expect(sentBody(apiMock.mock.calls[0])).toEqual({ code: 'eval(input)', language: 'javascript' });
+  });
+
+  it('says that a review is starting before it has anything to show', async () => {
+    const user = userEvent.setup();
+    holdReview([]);
+    render(<Home />);
+    const status = screen.getAllByRole('status').find((element) => element.textContent === '' && element.tagName === 'P')!;
+    await submitUrl(user, PR_URL);
+    expect(status).toHaveTextContent('Starting the review');
+  });
+
+  it('goes to the title and not into a field on a touch screen, which would raise the keyboard', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('coarse'),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const user = userEvent.setup();
+    apiMock.mockResolvedValueOnce(liveRunResponse());
+    render(<Home />);
+    await submitUrl(user, PR_URL);
+    await screen.findByText(SUMMARY);
+    await user.click(screen.getByRole('button', { name: 'New review' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Start a review' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Paste code' }));
+    expect(screen.getByLabelText('Your code')).not.toHaveFocus();
+  });
+});
+
+describe('The planted bugs of an example', () => {
+  it('are counted once its review is finished, with a way to the lines and to the finding', async () => {
+    const user = userEvent.setup();
+    const found = { ...FINDING, file: 'src/search.ts', line: 11 };
+    const missed = { ...EXAMPLE.bugs[0], id: 'b2', startLine: 2, endLine: 2, title: 'No limit on the result' };
+    examples = [{ ...EXAMPLE, bugCount: 2, bugs: [...EXAMPLE.bugs, missed] }];
+    const held = holdReview([...STEPS.slice(0, 6), { type: 'finding', finding: found }]);
+    render(<Home />);
+    await runLive(user);
+    await within(await waitFor(findingsList)).findByText(FINDING.issue);
+    expect(screen.queryByText('Planted bugs')).not.toBeInTheDocument();
+
+    held.send([DONE]);
+
+    expect(await screen.findByText('1 of 2 found')).toBeInTheDocument();
+    await user.click(screen.getByText('Planted bugs'));
+    const [first, second] = within(screen.getByRole('list', { name: 'Planted bugs' })).getAllByRole('listitem');
+    expect(first).toHaveTextContent(/Search term concatenated into SQL.*Found as f1/);
+    expect(second).toHaveTextContent(/No limit on the result.*Missed/);
+    await user.click(within(second).getByRole('button', { name: 'line 2' }));
+    const source = screen.getByRole('region', { name: 'Source' });
+    expect(source.querySelector('[data-finding-start~="b2"]')).not.toBeNull();
+    await user.click(within(first).getByRole('button', { name: 'f1' }));
+    expect(window.location.hash).toBe('#f1');
+  });
+});
+
 describe('Multi-agent review', () => {
   const MULTI_AGENT_NOTE =
-    'Four specialists review in parallel, then a verifier checks each finding. Slower, still one free run. Proofs need a ' +
-    'sandbox on the server.';
+    'Four specialists review in parallel, then a verifier checks each finding. Slower, still one free run. On some ' +
+    'servers it also runs a test to prove a bug.';
 
   it('is a labelled switch, off by default, with an honest explanation', async () => {
     render(<Home />);

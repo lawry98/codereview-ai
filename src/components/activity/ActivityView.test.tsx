@@ -68,7 +68,7 @@ describe('ActivityView', () => {
     show([...TOOL_STEPS, ...SINGLE_INPUTS.slice(5), done({ findingCount: 2 })]);
 
     const list = stepsList();
-    expect(within(list).getByText('Fetching lawry98/codereview-ai#1')).toBeInTheDocument();
+    expect(within(list).getByText('Fetched lawry98/codereview-ai#1')).toBeInTheDocument();
     expect(row('3 changed files (+8 -8)')).toHaveTextContent('Step 1Read the diff');
     expect(row('3 changed files (+8 -8)')).toHaveAttribute('data-ok', 'true');
     const failed = row('File not found: missing.ts');
@@ -86,6 +86,31 @@ describe('ActivityView', () => {
     expect(within(list).getByText('Review finished: score 3/10, 2 findings')).toBeInTheDocument();
     expect(screen.queryByRole('list', { name: 'Specialist reviewers' })).not.toBeInTheDocument();
     expect(screen.getByText(/6 tool calls, 1 failed/)).toBeInTheDocument();
+  });
+
+  it('says "Fetching" while that goes on, or when the run ended in the middle of it, and "Fetched" after it', () => {
+    const fetching = 'Fetching lawry98/codereview-ai#1';
+    const { rerender } = show(TOOL_STEPS.slice(0, 1), { running: true });
+    expect(within(stepsList()).getByText(fetching)).toBeInTheDocument();
+    rerender(view(stampRun([...TOOL_STEPS.slice(0, 1), failure()])));
+    expect(within(stepsList()).getByText(fetching)).toBeInTheDocument();
+    rerender(view(stampRun(TOOL_STEPS.slice(0, 2)), { running: true }));
+    expect(within(stepsList()).queryByText(fetching)).not.toBeInTheDocument();
+    expect(within(stepsList()).getByText('Fetched lawry98/codereview-ai#1')).toBeInTheDocument();
+  });
+
+  it('leaves zeros out, and the score of a simulated run in which no pattern matched', () => {
+    const security = [step('security/step-1', 'Step 1', 'review', 'security'), ...read('security/step-1', 'c1', 'a.ts', 1, 9)];
+    const { rerender } = show(security, { running: true });
+    expect(stepsList()).not.toHaveTextContent('0 findings');
+    const over = [...security, ...finish('security/step-1', 'c2'), step('merge', 'Merging specialist findings', 'other')];
+    const end = { mode: 'multi-agent', findingCount: 0, overallScore: 9 } as const;
+    rerender(view(stampRun([...over, done({ ...end, simulated: true })])));
+    expect(within(lane('security')).getByText('No findings')).toBeInTheDocument();
+    expect(row('Checked for duplicates')).toHaveTextContent('None found');
+    expect(within(stepsList()).getByText('Review finished: no findings')).toBeInTheDocument();
+    rerender(view(stampRun([...over, done({ ...end, simulated: false })])));
+    expect(within(stepsList()).getByText('Review finished: score 9/10, no findings')).toBeInTheDocument();
   });
 
   it('is not a live region and raises no alert: the workspace speaks for the run', () => {
@@ -213,6 +238,17 @@ describe('ActivityView', () => {
 });
 
 describe('ActivityView, findings', () => {
+  it('gives a finding the whole row, its place right after its words, and cuts only the words', () => {
+    render(view(richRun()));
+    const reported = stepsList().querySelector<HTMLElement>('[data-reported="f1"]')!;
+    const text = within(reported).getByText(RICH_FINDINGS.f1.issue);
+    expect(text.nextElementSibling).toHaveTextContent('auth.js:23');
+    // What cuts the words off would cut off the focus ring of a link inside it.
+    expect(text).toHaveClass('md:truncate');
+    const link = within(reported).getByRole('link', { name: 'Reported f1' });
+    expect(link.closest('[class*="truncate"], [class*="line-clamp"], [class*="overflow-hidden"]')).toBeNull();
+  });
+
   it('opens a finding through the workspace, and leaves modified clicks to the browser', () => {
     const onOpenFinding = vi.fn();
     render(view(richRun(), { onOpenFinding }));
@@ -252,10 +288,10 @@ describe('ActivityView, multi-agent', () => {
 
     const topLevel = [...stepsList().children].map((element) => element.textContent ?? '');
     expect(topLevel).toHaveLength(6);
-    expect(topLevel[0]).toContain('Fetching demo/js-jwt-decode');
+    expect(topLevel[0]).toContain('Fetched demo/js-jwt-decode');
     expect(topLevel[1]).toContain('Specialist reviewers');
-    expect(topLevel[2]).toContain('Merging specialist findings');
-    expect(topLevel[3]).toContain('Verifying 7 findings');
+    expect(topLevel[2]).toContain('Checked for duplicates');
+    expect(topLevel[3]).toContain('Checked 7 findings');
     expect(topLevel[4]).toContain('Sandbox proofs');
     expect(topLevel[5]).toBe('Review finished: score 3/10, 6 findings');
     expect(screen.getByText(/4 specialists in parallel, 20 tool calls/)).toBeInTheDocument();
@@ -318,7 +354,11 @@ describe('ActivityView, multi-agent', () => {
     const { rerender } = render(view(events.slice(0, 40), { running: true }));
     const heading = within(lane('security')).getByRole('button', { name: 'Security' });
     expect(heading).toHaveAttribute('aria-expanded', 'true');
+    // The marks of a run at a glance stand in for the rows, they do not repeat them.
+    const strip = () => lane('security').querySelector('[data-trace-strip]');
+    expect(strip()).toBeNull();
     await user.click(heading);
+    expect(strip()).not.toBeNull();
     expect(within(lane('security')).queryByRole('list')).not.toBeInTheDocument();
     rerender(view(events));
     expect(within(lane('security')).queryByRole('list')).not.toBeInTheDocument();

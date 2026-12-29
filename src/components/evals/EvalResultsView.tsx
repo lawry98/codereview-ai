@@ -13,7 +13,7 @@
  */
 import CodeBlock from '@/components/review/CodeBlock';
 import ModeComparison from '@/components/evals/ModeComparison';
-import { ANCHOR_CLASSES, Code } from '@/components/evals/parts';
+import { ANCHOR_CLASSES, Code, GUTTER_SUMMARY } from '@/components/evals/parts';
 import ResultRun from '@/components/evals/ResultRun';
 import { formatBudget } from '@/components/evals/eval-format';
 import { Disclosure } from '@/components/ui/disclosure';
@@ -110,7 +110,7 @@ function NoResults() {
       <Disclosure
         summary="Run the benchmark yourself"
         className="mt-4 max-w-[46rem]"
-        summaryClassName="-ml-1.5 w-fit pr-2.5 text-foreground"
+        summaryClassName={cn(GUTTER_SUMMARY, 'w-fit pr-2.5 text-foreground')}
         contentClassName="space-y-3 pt-2 pb-1 text-sm text-muted-foreground"
       >
         <CodeBlock label="Benchmark a real model" code="npm run eval -- --live" />

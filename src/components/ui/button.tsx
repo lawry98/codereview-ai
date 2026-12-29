@@ -30,7 +30,8 @@ const buttonVariants = cva(
           "border-border-strong text-foreground not-disabled:hover:bg-surface-hover not-disabled:active:bg-surface-selected",
         quiet: "text-foreground not-disabled:hover:bg-surface-hover not-disabled:active:bg-surface-selected",
         link: "text-foreground underline decoration-border-strong underline-offset-3 not-disabled:hover:decoration-current not-disabled:active:text-foreground-soft",
-        icon: "text-muted-foreground not-disabled:hover:bg-surface-hover not-disabled:hover:text-foreground not-disabled:active:bg-surface-selected aria-pressed:text-foreground",
+        // Pressed is a fill and an edge: another shade of the icon alone does not show.
+        icon: "text-muted-foreground not-disabled:hover:bg-surface-hover not-disabled:hover:text-foreground not-disabled:active:bg-surface-selected aria-pressed:border-border-strong aria-pressed:bg-surface-hover aria-pressed:text-foreground",
       },
       size: {
         default: "h-(--control-h) px-3 text-sm",

@@ -1,10 +1,10 @@
 'use client';
 
 import { useId, useRef, useState } from 'react';
-import { Copy } from 'lucide-react';
-import { toast } from 'sonner';
+import { Check, Copy } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import { CopiedStatus, CopyLabel } from '@/components/ui/copied';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { useCopy } from '@/hooks/use-copy';
@@ -20,7 +20,7 @@ export function shareUrl(shareId: string, origin: string): string {
  * the clipboard (an insecure origin, blocked permission), a small dialog shows the link, selected, to copy by hand.
  */
 export default function CopyLink({ shareId }: { shareId: string }) {
-  const { copy } = useCopy();
+  const { copied, copy } = useCopy();
   const [manualUrl, setManualUrl] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
@@ -28,16 +28,16 @@ export default function CopyLink({ shareId }: { shareId: string }) {
 
   const copyLink = async () => {
     const url = shareUrl(shareId, window.location.origin);
-    if (await copy(url)) toast.success('Link copied');
-    else setManualUrl(url);
+    if (!(await copy(url))) setManualUrl(url);
   };
 
   return (
     <>
       <Button ref={button} type="button" variant="quiet" size="sm" onClick={() => void copyLink()}>
-        <Copy aria-hidden className="size-3.5" />
-        Copy link
+        {copied ? <Check aria-hidden className="size-3.5 text-pass" /> : <Copy aria-hidden className="size-3.5" />}
+        <CopyLabel copied={copied}>Copy link</CopyLabel>
       </Button>
+      <CopiedStatus copied={copied}>Link copied</CopiedStatus>
       <Dialog open={manualUrl !== null} onOpenChange={(open) => !open && setManualUrl(null)}>
         <DialogContent
           onOpenAutoFocus={(event) => {

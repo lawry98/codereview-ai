@@ -44,7 +44,14 @@ export default function FilterBar({
   const filtered = hasFilters(filters);
 
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-x-0.5 pt-0 pr-4 pb-1.5 pl-2 text-sm text-muted-foreground md:pt-1.5 md:pr-5 md:pl-3">
+    <div
+      data-filter-bar
+      className={cn(
+        'flex shrink-0 flex-wrap items-center gap-x-0.5 pt-0 pr-4 pb-1.5 pl-2 text-sm text-muted-foreground md:pt-1.5 md:pr-5 md:pl-3',
+        // Beside the source the list scrolls in the sheet, and this stays with it, under the bar at the sheet's top.
+        'lg:sticky lg:top-(--panebar-h) lg:z-1 lg:mr-px lg:bg-background lg:pr-[19px] short:static',
+      )}
+    >
       <FilterMenu name="category" label="Category" options={options.category} selected={filters.category} onToggle={onToggle} />
       <FilterMenu name="file" label="File" options={options.file} selected={filters.file} onToggle={onToggle} code />
       <FilterMenu name="status" label="Status" options={options.status} selected={filters.status} onToggle={onToggle} />

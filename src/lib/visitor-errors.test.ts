@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { visitorFailure, visitorRefusal } from '@/lib/visitor-errors';
 import { SourceError } from '@/core/errors';
+import { REVIEW_RUN_MESSAGES } from '@/lib/use-review-run';
 
 describe('visitorFailure', () => {
   it.each(['rate_limit', 'auth', 'not_found'] as const)('rewords a GitHub %s error that speaks to the server owner', (kind) => {
@@ -18,6 +19,17 @@ describe('visitorFailure', () => {
     expect(visitorFailure(failure)).toBe(failure);
     expect(visitorFailure(null)).toBeNull();
     expect(visitorFailure({ code: null, message: 'Set GITHUB_TOKEN.', retryable: true })?.message).not.toContain('GITHUB_TOKEN');
+  });
+});
+
+describe('a stream that breaks off', () => {
+  it.each([
+    [REVIEW_RUN_MESSAGES.incomplete, 'The connection was lost before the review finished. Please try again.'],
+    [REVIEW_RUN_MESSAGES.connectionLost, 'The connection was lost before the review finished. Please try again.'],
+    [`${REVIEW_RUN_MESSAGES.malformed}: bad event 3`, 'The server sent a reply that this page could not read. Please try again.'],
+  ])('is told without the words of the protocol: %s', (message, words) => {
+    expect(visitorFailure({ code: null, message, retryable: true })).toEqual({ code: null, message: words, retryable: true });
+    expect(visitorRefusal(message)).toBe(words);
   });
 });
 

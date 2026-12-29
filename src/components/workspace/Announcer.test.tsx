@@ -84,6 +84,15 @@ describe('Announcer', () => {
     expect(text()).toBe('Review finished. No issues found.');
   });
 
+  it('does not say that there are no issues when a limit or a pattern matcher is why', () => {
+    const { text, show } = setup(running([]));
+    show(buildReviewModel({ events: stampRun([done({ findingCount: 0, stopReason: 'token_limit' })]), status: 'done', error: null }));
+    expect(text()).toBe('Review stopped early. No issues were reported before it stopped.');
+    show(running([]));
+    show(buildReviewModel({ events: stampRun([done({ findingCount: 0, simulated: true })]), status: 'done', error: null }));
+    expect(text()).toBe('Review finished. The Mock provider reported nothing.');
+  });
+
   it('says nothing about a review that was over when the page opened, but answers the visitor', () => {
     const saved = buildReviewModel({ events: all, status: 'done', error: null });
     const { text, show } = setup(saved, 'saved');

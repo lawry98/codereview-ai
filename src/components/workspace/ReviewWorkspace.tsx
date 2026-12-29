@@ -5,10 +5,10 @@ import { toast } from 'sonner';
 
 import type { Severity } from '@/core/review/schema';
 import type { ReviewTarget } from '@/core/source/types';
-import ActivityView from '@/components/activity/ActivityView';
+import ActivityView from '@/components/activity/LazyActivityView';
 import FooterNote from '@/components/shell/FooterNote';
 import { findingMarkdown } from '@/components/source/finding-markdown';
-import ImprovedCode from '@/components/source/ImprovedCode';
+import ImprovedCode from '@/components/source/LazyImprovedCode';
 import SourcePane from '@/components/source/SourcePane';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
@@ -18,6 +18,7 @@ import FindingBar from '@/components/workspace/FindingBar';
 import FindingsList from '@/components/workspace/FindingsList';
 import LeftOutList from '@/components/workspace/LeftOutList';
 import PaneTabs, { paneTabs, type PaneTab } from '@/components/workspace/PaneTabs';
+import PlantedBugsList from '@/components/workspace/PlantedBugsList';
 import Readout from '@/components/workspace/Readout';
 import { EndNote, ReviewIdentity } from '@/components/workspace/ReviewSheet';
 import RunDetails from '@/components/workspace/RunDetails';
@@ -25,6 +26,7 @@ import RunStatusBlock from '@/components/workspace/RunStatusBlock';
 import SheetTools from '@/components/workspace/SheetTools';
 import ShortcutsDialog from '@/components/workspace/ShortcutsDialog';
 import Splitter from '@/components/workspace/Splitter';
+import { usePlantedBugs } from '@/components/workspace/use-planted-bugs';
 import {
   clearHashFinding,
   resolveSelection,
@@ -37,6 +39,7 @@ import { DESKTOP_QUERY } from '@/hooks/use-media-query';
 import { SEVERITY_LABELS } from '@/lib/categories';
 import type { DemoSourceFile } from '@/lib/demo-source';
 import { formatShortLocation, pluralise } from '@/lib/format';
+import type { PlantedBugs } from '@/lib/planted-bugs';
 import {
   filterFindings,
   filterOptions,
@@ -75,6 +78,8 @@ export interface ReviewWorkspaceProps {
    */
   startedAt?: number | null;
   shareId: string | null;
+  /** Demo examples only: what was planted in the code. It is shown once the review is finished. */
+  planted?: PlantedBugs | null;
   /** `/r/[id]` only. */
   saved?: { kind: 'demo' | 'shared'; createdAt: string; expiresAt: string | null };
   actions: {
@@ -94,6 +99,7 @@ const SHEET_ID = 'review-summary';
 
 /** A selection that has to be brought into view. A new object is a new request, even for the same finding. */
 interface Reveal {
+  /** A finding, or a planted bug. */
   id: string;
   /** Scroll the source to it. Not when it was chosen there. */
   source: boolean;
@@ -115,6 +121,7 @@ export default function ReviewWorkspace({
   replaySpeed,
   startedAt = null,
   shareId,
+  planted = null,
   saved,
   actions,
 }: ReviewWorkspaceProps) {
@@ -134,20 +141,34 @@ export default function ReviewWorkspace({
   const isVisible = (id: string) => visible.some((view) => view.finding.id === id);
   const isLeftOut = (id: string) => model.leftOut.some((view) => view.finding.id === id);
 
-  const [chosenTab, setTab] = useState<PaneTab>('source');
-  const tabs = paneTabs(source, model.timeline !== null);
-  const tab = tabs.some(({ value }) => value === chosenTab) ? chosenTab : 'source';
   const [wrap, setWrap] = useState(true);
   // Files stand in path order while a run goes on, and stay there when it ends: what is being read does not move.
   const [ranHere, setRanHere] = useState(running);
   if (running && !ranHere) setRanHere(true);
 
+  // Null until the visitor picks a tab, or does something that needs one. A GitHub review has no code to show, so while
+  // it has found nothing the steps of the run are all there is to see.
+  const [chosenTab, setTab] = useState<PaneTab | null>(null);
+  const tabs = paneTabs(source, model.timeline !== null);
+  const firstTab: PaneTab = source.kind === 'github' && ranHere && model.tally.reported === 0 ? 'activity' : 'source';
+  const wantedTab = chosenTab ?? firstTab;
+  const tab = tabs.some(({ value }) => value === wantedTab) ? wantedTab : 'source';
+  /** A new one closes nothing the reader opened by hand: Replay and Run again start with a pane of their own. */
+  const [attempt, setAttempt] = useState(0);
+
   // A link to a dropped finding opens the list it is in, until the visitor opens or closes that list.
   const [leftOutChosen, setLeftOutOpen] = useState<boolean | null>(null);
   const leftOutOpen = leftOutChosen ?? (hashId !== null && isLeftOut(hashId) && !isVisible(hashId));
 
+  const bugs = usePlantedBugs(planted, model);
+
   const [note, setNote] = useState<{ text: string } | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const shortcutsOpener = useRef<HTMLElement | null>(null);
+  const showShortcuts = () => {
+    shortcutsOpener.current = document.activeElement as HTMLElement | null;
+    setShortcutsOpen(true);
+  };
   const shortcutsEnabled = useShortcutsEnabled();
   const { style: widthStyle } = useSheetWidth();
 
@@ -172,7 +193,11 @@ export default function ReviewWorkspace({
     (id: string, byKeyboard: boolean) => select(id, 'push', { source: true, focus: byKeyboard ? 'note' : null }),
     [select],
   );
-  const selectInSource = useCallback((id: string) => select(id, 'push', { source: false, focus: null }), [select]);
+  // The line that was pressed gives way to the note, so a press of the keyboard goes along to it.
+  const selectInSource = useCallback(
+    (id: string, byKeyboard: boolean) => select(id, 'push', { source: false, focus: byKeyboard ? 'note' : null }),
+    [select],
+  );
 
   /** Moves along the list, from the row that has focus if there is one. */
   const step = (by: 1 | -1, focus: Reveal['focus']) => {
@@ -207,6 +232,11 @@ export default function ReviewWorkspace({
       setFilters(NO_FILTERS);
     }
     select(id, 'push', { source: true, focus: 'note' });
+  };
+
+  const showPlantedLines = (id: string) => {
+    setTab('source');
+    setReveal({ id, source: true, focus: null });
   };
 
   useEffect(() => {
@@ -255,7 +285,8 @@ export default function ReviewWorkspace({
     const shown = filterFindings(model, next);
     setFilters(next);
     setNote({ text: hasFilters(next) ? `${pluralise(shown.length, 'finding')} shown` : 'All findings shown' });
-    if (shown.length === 0 || shown.some((view) => view.finding.id === selectedId)) return;
+    // The address still names the finding that an empty list left without a row.
+    if (shown.length === 0 || shown.some((view) => view.finding.id === (selectedId ?? hashId))) return;
     // On small screens the source is below the list, and the visitor is at the list.
     select(shown[0].finding.id, 'replace', { source: isWide(), focus: null });
   };
@@ -267,8 +298,9 @@ export default function ReviewWorkspace({
   const clearFilters = () => {
     applyFilters(NO_FILTERS);
     // The button that did this goes with the filters: the list takes its focus.
-    const stays = model.kept.some((view) => view.finding.id === selectedId);
-    const back = stays ? selectedId : model.kept[0]?.finding.id;
+    const was = selectedId ?? hashId;
+    const stays = model.kept.some((view) => view.finding.id === was);
+    const back = stays ? was : model.kept[0]?.finding.id;
     if (back != null) setReveal({ id: back, source: !stays && isWide(), focus: 'row' });
   };
 
@@ -277,18 +309,25 @@ export default function ReviewWorkspace({
   const tabScroll = useRef<Partial<Record<PaneTab, number>>>({});
   const focusTab = useRef(false);
   const shownTab = useRef(tab);
+  /** Set when the visitor asked for the tab, with where the window was: the shorter page of a new tab may move it. */
+  const asked = useRef<number | null>(null);
   const changeTab = (next: PaneTab) => {
+    asked.current = window.scrollY;
     tabScroll.current[tab] = window.scrollY;
     setTab(next);
   };
   useLayoutEffect(() => {
+    const from = asked.current;
+    asked.current = null;
     if (shownTab.current === tab) return;
     shownTab.current = tab;
     const pane = paneRef.current;
     if (pane === null) return;
-    // Each tab keeps its place; a new one starts at the top of the pane when that is out of view.
+    // Each tab keeps its place. One that is new starts with its first row, right under the bar with its name: beside the
+    // sheet only when that is out of view, below the sheet always, because the pane is a screen of its own there.
     const paneTop = pane.getBoundingClientRect().top + window.scrollY - headerHeight(pane);
-    const place = tabScroll.current[tab] ?? Math.min(window.scrollY, paneTop);
+    const first = from !== null && !isWide() ? paneTop : Math.min(from ?? window.scrollY, paneTop);
+    const place = tabScroll.current[tab] ?? first;
     if (Math.abs(place - window.scrollY) >= 1) window.scrollTo(0, place);
     if (focusTab.current) {
       pane.querySelector<HTMLElement>('[role="tab"][data-state="active"]')?.focus({ preventScroll: true });
@@ -319,7 +358,7 @@ export default function ReviewWorkspace({
     k: () => void stepByKey(-1),
     c: () => void copySelected(),
     a: toggleActivity,
-    '?': () => setShortcutsOpen(true),
+    '?': showShortcuts,
   });
 
   /* ---- Focus ---- */
@@ -339,18 +378,19 @@ export default function ReviewWorkspace({
     (() => {
       clearHashFinding();
       setFilters(NO_FILTERS);
-      setTab('source');
+      setTab(null);
+      tabScroll.current = {};
       setLeftOutOpen(null);
+      bugs.setOpen(false);
+      setAttempt((current) => current + 1);
       followed.current = false;
       if (window.scrollY > 0) window.scrollTo(0, 0);
       action();
     });
   const sheetActions: ReviewWorkspaceProps['actions'] = {
     ...actions,
-    newReview: { ...actions.newReview, onClick: startOver(actions.newReview.onClick) },
     onReplay: startOver(actions.onReplay),
     onRunAgain: startOver(actions.onRunAgain),
-    onEditCode: startOver(actions.onEditCode),
   };
 
   const finished = model.phase === 'done' || model.phase === 'stopped_early';
@@ -378,8 +418,8 @@ export default function ReviewWorkspace({
           'lg:sheet-scroll lg:stays-in-view lg:sticky lg:top-(--header-h) lg:h-[calc(100dvh-var(--header-h))]',
           // Its edge is a shadow inside it, not a border, so the selected row can cover it.
           'lg:shadow-[inset_-1px_0_0_var(--border)]',
-          // Focus must not land under the tool row, which sticks inside the sheet.
-          'lg:scroll-pt-[calc(var(--bars)+var(--panebar-h))]',
+          // Focus must not land under the tool row and the filters, which stick inside the sheet.
+          'lg:scroll-pt-[calc(var(--bars)+2*var(--panebar-h))]',
         )}
       >
         <SheetTools running={running} offerRunAgain={finished} shareId={shareId} actions={sheetActions} />
@@ -400,7 +440,19 @@ export default function ReviewWorkspace({
             startedAt={playback === 'live' ? startedAt : null}
           />
         )}
-        <EndNote model={model} onRunAgain={sheetActions.onRunAgain} />
+        <EndNote model={model} playback={playback} onRunAgain={sheetActions.onRunAgain} />
+        {bugs.shown !== null && (
+          <div className="mt-2.5 shrink-0 px-2.5 md:px-3.5">
+            <PlantedBugsList
+              planted={bugs.shown}
+              found={bugs.found}
+              open={bugs.open}
+              onOpenChange={bugs.setOpen}
+              onShowLines={source.kind === 'files' ? ({ id }) => showPlantedLines(id) : null}
+              onOpenFinding={openFinding}
+            />
+          </div>
+        )}
 
         <h2 className={partial && anyFinding ? 'px-4 pt-3.5 text-sm font-semibold md:px-5' : 'sr-only'}>
           {partial && anyFinding ? 'Found before it stopped' : 'Findings'}
@@ -411,6 +463,7 @@ export default function ReviewWorkspace({
             options={options.severity}
             selected={filters.severity}
             score={model.score}
+            simulated={model.simulated}
             onToggle={(severity: Severity) => toggleFilter('severity', severity)}
           />
         )}
@@ -428,6 +481,7 @@ export default function ReviewWorkspace({
           <FindingsList
             ref={listRef}
             findings={visible}
+            source={source}
             selectedId={selectedId}
             landing={running}
             onOpen={openRow}
@@ -436,7 +490,7 @@ export default function ReviewWorkspace({
         ) : (
           <EmptyList model={model} filtered={filtered} spaced={!anyFinding} onClear={clearFilters} />
         )}
-        <div className="shrink-0 px-2 pt-2 pb-5 empty:hidden md:px-3">
+        <div className="shrink-0 pt-2 pr-2.5 pb-5 pl-2 empty:hidden md:pr-3.5 md:pl-3">
           <LeftOutList
             leftOut={model.leftOut}
             tally={model.tally}
@@ -447,13 +501,14 @@ export default function ReviewWorkspace({
           />
           <RunDetails model={model} saved={saved} />
         </div>
-        <div className="mt-auto shrink-0 px-4 pt-4 pb-3.5 md:px-5">
-          <p className="mb-1.5 text-xs text-muted-foreground">
-            <Button type="button" variant="link" size="sm" onClick={() => setShortcutsOpen(true)}>
+        <div className="mt-auto shrink-0 px-4 pt-4 pb-3.5 md:px-5 pointer-coarse:max-lg:hidden">
+          {/* Nobody presses a key on a screen without a keyboard. */}
+          <p className="text-xs text-muted-foreground lg:mb-1.5 pointer-coarse:hidden">
+            <Button type="button" variant="link" size="sm" onClick={showShortcuts}>
               Keyboard shortcuts
             </Button>
           </p>
-          <FooterNote />
+          <FooterNote className="max-lg:hidden" />
         </div>
       </aside>
 
@@ -471,7 +526,8 @@ export default function ReviewWorkspace({
           scrollSheetTo(sheetRef.current, row);
           focusRow(row, { show: true });
         }}
-        className="min-w-0 bg-surface-code max-lg:border-t max-lg:border-border lg:min-h-[calc(100dvh-var(--header-h))]"
+        // At least a window high, so its tabs can stand at the top of the window whatever they hold.
+        className="min-h-[calc(100dvh-var(--header-h))] min-w-0 bg-surface-code max-lg:border-t max-lg:border-border"
       >
         <Tabs value={tab} onValueChange={(value) => changeTab(value as PaneTab)}>
           <PaneTabs
@@ -491,8 +547,11 @@ export default function ReviewWorkspace({
           <TabsContent value="source" forceMount hidden={tab !== 'source'} tabIndex={-1}>
             <h2 className="sr-only">{tabs[0].label}</h2>
             <SourcePane
+              key={attempt}
               source={source}
               findings={visible}
+              marks={bugs.marks}
+              openRequest={reveal}
               filtered={filtered}
               openedFiles={openedFiles}
               selectedId={selectedId}
@@ -514,7 +573,13 @@ export default function ReviewWorkspace({
             </TabsContent>
           )}
           {model.timeline !== null && (
-            <TabsContent value="activity" tabIndex={-1}>
+            <TabsContent
+              value="activity"
+              tabIndex={-1}
+              // Whoever uses something in here has chosen to be here: the first finding does not take it away.
+              onFocus={() => setTab('activity')}
+              onPointerDown={() => setTab('activity')}
+            >
               <h2 className="sr-only">Activity</h2>
               <ActivityView timeline={model.timeline} running={running} onOpenFinding={openFinding} />
             </TabsContent>
@@ -522,6 +587,8 @@ export default function ReviewWorkspace({
         </Tabs>
       </section>
 
+      {/* In one column the end of the page is here, not between the summary and the code. */}
+      <FooterNote className="border-t border-border px-4 pt-3 pb-3.5 md:px-5 lg:hidden" />
       {visible.length > 0 && (
         <FindingBar
           position={visible.findIndex((view) => view.finding.id === selectedId) + 1}
@@ -540,6 +607,7 @@ export default function ReviewWorkspace({
         open={shortcutsOpen}
         enabled={shortcutsEnabled}
         hasActivity={model.timeline !== null}
+        opener={shortcutsOpener}
         onOpenChange={setShortcutsOpen}
       />
     </div>
@@ -581,7 +649,12 @@ function EmptyList({
         </p>
       );
     case 'done':
-      return <p className={boxClasses}>No issues found.</p>;
+      // Patterns that did not match say nothing about the code.
+      return (
+        <p className={boxClasses}>
+          {model.simulated ? 'The Mock provider reported nothing.' : 'No issues found.'}
+        </p>
+      );
     case 'stopped_early':
       // It did not read everything, so it cannot say that there are none.
       return <p className={boxClasses}>No issues were reported before it stopped.</p>;
@@ -603,7 +676,7 @@ function useStableList<T>(next: readonly T[], same: (a: T, b: T) => boolean): re
 
 const sameItem = (a: FindingView, b: FindingView) => a === b;
 const sameOpenedFile = (a: OpenedFile, b: OpenedFile) =>
-  a.path === b.path && a.startLine === b.startLine && a.endLine === b.endLine;
+  a.path === b.path && a.startLine === b.startLine && a.endLine === b.endLine && a.reading === b.reading;
 
 /* ---- Rows, notes and scrolling ------------------------------------------------------------------------------------ */
 
@@ -635,7 +708,9 @@ function scrollSheetTo(sheet: HTMLElement | null, row: HTMLElement): void {
   if (sheet === null || sheet.scrollHeight <= sheet.clientHeight) return;
   const view = sheet.getBoundingClientRect();
   const box = row.getBoundingClientRect();
-  const top = view.top + (sheet.firstElementChild?.getBoundingClientRect().height ?? 0);
+  // The two bars that stick at the top of it.
+  const bars = [sheet.firstElementChild, sheet.querySelector('[data-filter-bar]')];
+  const top = view.top + bars.reduce((height, bar) => height + (bar?.getBoundingClientRect().height ?? 0), 0);
   if (box.top < top) sheet.scrollTop -= top - box.top;
   else if (box.bottom > view.bottom) sheet.scrollTop += box.bottom - view.bottom;
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useMemo, useState, type ReactNode } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import { ExternalLink } from 'lucide-react';
 
 import type { ReviewTarget } from '@/core/source/types';
@@ -9,7 +9,9 @@ import { BracketLine } from '@/components/source/CodeRow';
 import FileHeader from '@/components/source/FileHeader';
 import FindingNote from '@/components/source/FindingNote';
 import { languageOfPath } from '@/components/source/highlight';
+import { useFileChoices, type OpenRequest } from '@/components/source/use-file-choices';
 import { usePathHash } from '@/components/source/use-path-hash';
+import { RunningDot } from '@/components/ui/running-dot';
 import { formatLines, pluralise } from '@/lib/format';
 import { compareFindings, type FindingView, type OpenedFile } from '@/lib/review-model';
 import { linesHref } from '@/lib/source-links';
@@ -27,6 +29,8 @@ export interface GitHubReportProps {
   findings: readonly FindingView[];
   openedFiles: readonly OpenedFile[];
   selectedId: string | null;
+  /** The finding that somebody just asked to see: its file opens, even if it was closed by hand. */
+  openRequest: OpenRequest | null;
   running: boolean;
   /** A filter is hiding findings, so nothing may say that a file has none. */
   filtered: boolean;
@@ -41,7 +45,7 @@ const REASONS: Readonly<Record<GitHubReportProps['reason'], string | null>> = {
 };
 
 /** Prose of the report, in line with the notes. */
-const PROSE = 'pr-6 pl-[calc(var(--gutter)+2px)] text-sm text-muted-foreground @max-[600px]/pane:px-4';
+const PROSE = 'pr-(--pane-end) pl-(--pane-text) text-sm text-muted-foreground @max-[600px]/pane:pl-4';
 
 /**
  * Findings by file where there is no code to put them in. It keeps the gutter and the brackets, with the line numbers at
@@ -54,11 +58,15 @@ export default function GitHubReport({
   findings,
   openedFiles,
   selectedId,
+  openRequest,
   running,
   filtered,
 }: GitHubReportProps) {
-  // Closed files, each with the finding that was selected when it was closed.
-  const [closed, setClosed] = useState<ReadonlyMap<string, string | null>>(() => new Map());
+  const { choices, choose } = useFileChoices(
+    selectedId,
+    openRequest,
+    (id) => findings.find((view) => view.finding.id === id)?.finding.file,
+  );
 
   const { files, general, rest } = useMemo(() => {
     const files = new Map<string, FindingView[]>();
@@ -79,44 +87,48 @@ export default function GitHubReport({
     };
   }, [findings, openedFiles, running]);
 
-  const toggle = (path: string, open: boolean) =>
-    setClosed((current) => {
-      const next = new Map(current);
-      if (open) next.delete(path);
-      else next.set(path, selectedId);
-      return next;
-    });
-  const renderFinding = (view: FindingView) => (
-    <ReportFinding key={view.finding.id} view={view} target={target} current={view.finding.id === selectedId} />
+  const renderFinding = (view: FindingView, level: 3 | 4) => (
+    <ReportFinding key={view.finding.id} view={view} target={target} current={view.finding.id === selectedId} level={level} />
   );
+  // Before the first finding there is no location to open. The line about the files is in its place then, about as long,
+  // so what stands below does not move when that finding lands.
+  const waiting = running && findings.length === 0;
+  const reasonText = reason === 'github' && findings.length === 0 && !filtered ? null : REASONS[reason];
 
   return (
     <>
-      {REASONS[reason] !== null && <p className={cn('border-b border-border py-2.5', PROSE)}>{REASONS[reason]}</p>}
-      {general.map(renderFinding)}
+      {(waiting || reasonText !== null) && (
+        <p className={cn('border-b border-border py-2.5', PROSE)}>
+          {waiting ? (
+            <>
+              <span>Files are listed here as the reviewer opens them.</span>{' '}
+              <span>Each finding appears under its file.</span>
+            </>
+          ) : (
+            reasonText
+          )}
+        </p>
+      )}
+      {general.map((view) => renderFinding(view, 3))}
       {files.map(([path, views]) => {
         if (views.length === 0) {
           const opened = openedFiles.find((file) => file.path === path);
-          return <FileHeader key={path} path={path} note={opened && readLabel(opened)} />;
+          return <FileHeader key={path} path={path} note={opened && <ReadLabel file={opened} />} />;
         }
-        const selected = views.some((view) => view.finding.id === selectedId);
-        const open = !closed.has(path) || (selected && closed.get(path) !== selectedId);
+        const open = choices.get(path) ?? true;
         return (
           <div key={path} data-file={path}>
             <FileHeader
               path={path}
               open={open}
-              onToggle={() => toggle(path, !open)}
+              onToggle={() => choose(path, !open)}
               link={<FileLink target={target} path={path} />}
               note={pluralise(views.length, 'finding')}
             />
-            {open && views.map(renderFinding)}
+            {open && views.map((view) => renderFinding(view, 4))}
           </div>
         );
       })}
-      {running && files.length === 0 && general.length === 0 && (
-        <p className={cn('py-4', PROSE)}>Files are listed here as the reviewer opens them.</p>
-      )}
       {!running && files.length === 0 && general.length === 0 && rest.length === 0 && (
         <p className={cn('py-4', PROSE)}>{filtered ? 'No findings match the filters.' : 'There are no findings to show.'}</p>
       )}
@@ -141,9 +153,17 @@ function restTitle(hasFindings: boolean, filtered: boolean): string {
   return hasFindings ? 'Also opened, no findings' : 'The agent opened these files and reported nothing in them.';
 }
 
-/** "Read lines 1 to 80": the only thing known about a file here besides its path. */
-function readLabel({ startLine, endLine }: OpenedFile): string | undefined {
-  if (startLine === null || endLine === null) return undefined;
+/** "Reading", then "Read lines 1 to 80": the only thing known about a file here besides its path. */
+function ReadLabel({ file: { startLine, endLine, reading } }: { file: OpenedFile }) {
+  if (reading) {
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <RunningDot />
+        Reading
+      </span>
+    );
+  }
+  if (startLine === null || endLine === null) return 'Read';
   return startLine === endLine ? `Read line ${startLine}` : `Read lines ${startLine} to ${endLine}`;
 }
 
@@ -182,10 +202,12 @@ const ReportFinding = memo(function ReportFinding({
   view,
   target,
   current,
+  level,
 }: {
   view: FindingView;
   target: ReviewTarget | null;
   current: boolean;
+  level: 3 | 4;
 }) {
   const { file, line, endLine, severity } = view.finding;
   const hash = usePathHash(target?.kind === 'github_pr' ? file : null);
@@ -217,6 +239,7 @@ const ReportFinding = memo(function ReportFinding({
       <FindingNote
         view={view}
         variant="plain"
+        level={level}
         current={current}
         language={file === null ? null : languageOfPath(file)}
         location={href === null ? <span>{label}</span> : <GitHubLink href={href}>{label}</GitHubLink>}

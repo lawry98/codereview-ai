@@ -47,7 +47,7 @@ export const METHODOLOGY_PARTS = [
   { id: 'budget', label: 'Budget' },
   { id: 'latency', label: 'Latency and run shape' },
   { id: 'multi-agent', label: 'Multi-agent mode' },
-  { id: 'nothing-made-up', label: 'Nothing is made up' },
+  { id: 'where-results-come-from', label: 'Where the results come from' },
 ] as const;
 
 /**
@@ -253,7 +253,7 @@ export default function EvalMethodology() {
         </div>
       </Block>
 
-      <Block id="nothing-made-up">
+      <Block id="where-results-come-from">
         <p>
           Every result on this page comes from a committed results file of a real run of the full suite against a real
           AI provider. Simulated runs (the Mock provider) and runs over part of the suite are never published here, and

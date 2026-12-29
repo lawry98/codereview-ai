@@ -1,8 +1,10 @@
 'use client';
 
-import { type RefObject } from 'react';
+import { useMemo, type RefObject } from 'react';
 
+import { flaggedLine, sharedIssues } from '@/components/source/flagged-line';
 import FindingRow from '@/components/workspace/FindingRow';
+import type { WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
 import type { FindingView } from '@/lib/review-model';
 
 /** The id of the list: the target of "List" in the bar on small screens. */
@@ -12,6 +14,7 @@ export const FINDINGS_LIST_ID = 'findings';
 export default function FindingsList({
   ref,
   findings,
+  source,
   selectedId,
   landing,
   onOpen,
@@ -19,14 +22,19 @@ export default function FindingsList({
 }: {
   ref: RefObject<HTMLUListElement | null>;
   findings: readonly FindingView[];
+  /** Where the findings are, for the line of those that say the same. */
+  source: WorkspaceSource;
   selectedId: string | null;
   landing: boolean;
   onOpen: (id: string, byKeyboard: boolean) => void;
   onStep: (by: 1 | -1) => void;
 }) {
+  const shared = useMemo(() => sharedIssues(findings), [findings]);
   return (
     <ul
       ref={ref}
+      // Safari takes the role away from a list without markers.
+      role="list"
       id={FINDINGS_LIST_ID}
       aria-label="Findings"
       onKeyDown={(event) => {
@@ -43,6 +51,7 @@ export default function FindingsList({
           view={view}
           selected={view.finding.id === selectedId}
           landing={landing}
+          flagged={shared.has(view.finding.issue) ? flaggedLine(source, view.finding) : null}
           onOpen={onOpen}
         />
       ))}

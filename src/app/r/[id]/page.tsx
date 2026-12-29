@@ -14,7 +14,9 @@ import { notFound } from 'next/navigation';
 
 import RunReplay from '@/components/RunReplay';
 import type { WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
-import { clampReplaySpeed, getConfig, getRun, getStore, type RunRecording } from '@/core';
+import { clampReplaySpeed, getConfig, getRun, getStore, listDemoExamples, type RunRecording } from '@/core';
+import type { DemoExampleSummary } from '@/core/demo/schema';
+import { exampleName } from '@/lib/demo-examples';
 import type { DemoSourceBody } from '@/lib/demo-source';
 import { getDemoSource } from '@/lib/demo-source.server';
 
@@ -36,7 +38,7 @@ export async function generateMetadata({ params }: RunPageProps): Promise<Metada
   const { id } = await params;
   const recording = await loadRun(id);
   return {
-    title: recording ? `Review of ${titleOf(recording, demoSourceOf(recording))}` : 'Review not available',
+    title: recording ? `Review of ${titleOf(recording, exampleOf(recording))}` : 'Review not available',
     robots: ROBOTS,
   };
 }
@@ -46,14 +48,15 @@ export default async function RunPage({ params, searchParams }: RunPageProps) {
   const recording = await loadRun(id);
   if (!recording) notFound();
 
-  const demo = demoSourceOf(recording);
+  const example = exampleOf(recording);
   const speed = firstValue(query.speed);
 
   return (
     <RunReplay
       recording={recording}
-      title={titleOf(recording, demo)}
-      source={sourceOf(recording, demo)}
+      title={titleOf(recording, example)}
+      plantedCount={example?.bugCount}
+      source={sourceOf(recording, demoSourceOf(recording))}
       autoplaySpeed={speed === undefined ? null : clampReplaySpeed(speed)}
     />
   );
@@ -64,8 +67,14 @@ function demoSourceOf({ target }: RunRecording): DemoSourceBody | null {
   return target?.kind === 'demo' ? getDemoSource(target.slug) : null;
 }
 
-function titleOf(recording: RunRecording, demo: DemoSourceBody | null): string {
-  return demo?.pr.title ?? recording.label;
+/** The entry of a demo in the list of examples. Of its planted bugs, only their number may reach the page. */
+function exampleOf({ target }: RunRecording): DemoExampleSummary | null {
+  return target?.kind === 'demo' ? (listDemoExamples().find(({ slug }) => slug === target.slug) ?? null) : null;
+}
+
+/** An example has the same name here as on the start page. */
+function titleOf(recording: RunRecording, example: DemoExampleSummary | null): string {
+  return example === null ? recording.label : exampleName(example);
 }
 
 function sourceOf({ target }: RunRecording, demo: DemoSourceBody | null): WorkspaceSource {

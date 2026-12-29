@@ -91,6 +91,29 @@ describe('ExampleList', () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps "Try again" and its focus while the list loads again, and hands it to the first row', async () => {
+    const user = userEvent.setup();
+    const list = (state: Partial<ExampleListProps>) => (
+      <ExampleList examples={[]} loading={false} error={null} retry={vi.fn()} selectedSlug={null} onSelect={vi.fn()} {...state} />
+    );
+    const failed = { error: DEMO_EXAMPLES_MESSAGES.network };
+    const { rerender } = render(list(failed));
+    const button = screen.getByRole('button', { name: 'Try again' });
+    await user.click(button);
+    rerender(list({ ...failed, loading: true }));
+    expect(button).toHaveFocus();
+    expect(button).toHaveAccessibleName('Loading');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    rerender(list(failed)); // again
+    expect(screen.getByRole('alert')).toHaveTextContent(DEMO_EXAMPLES_MESSAGES.network);
+    expect(button).toHaveFocus();
+    await user.click(button);
+    rerender(list({ ...failed, loading: true }));
+    rerender(list({ examples: [SQL, GO] }));
+    expect(screen.getByRole('button', { name: /^Product search endpoint/ })).toHaveFocus();
+  });
+
   it('says so when there are no examples', () => {
     renderList({ examples: [] });
     expect(screen.getByText(DEMO_EXAMPLES_MESSAGES.empty)).toBeInTheDocument();

@@ -6,8 +6,11 @@
  */
 export const PINNED = 'in-data-[wrap=off]:sticky in-data-[wrap=off]:left-0 in-data-[wrap=off]:z-2 in-data-[wrap=off]:w-[100cqw]';
 
-/** Notes, stubs and prose start where the code starts; in a narrow pane they use the width of the gutter too. */
-export const CODE_INSET = 'pl-[calc(var(--gutter)+2px)] pr-6 @max-[600px]/pane:px-4';
+/**
+ * Notes, stubs and prose start where the code starts and end where the counts in the file headers end; in a narrow pane
+ * they use the width of the gutter too.
+ */
+export const CODE_INSET = 'pl-(--pane-text) pr-(--pane-end) @max-[600px]/pane:pl-4';
 
 /** Interface text between lines of code: the code around it resets the word spacing of the page and keeps its spaces. */
 export const PROSE_IN_CODE = 'font-sans [word-spacing:0.045em] whitespace-normal';

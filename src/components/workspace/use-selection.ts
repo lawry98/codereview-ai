@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { reviewPlace, reviewPlaceState } from '@/lib/history-place';
 import type { FindingView, ReviewModel } from '@/lib/review-model';
 
 /**
@@ -28,6 +29,8 @@ function hashFinding(): string | null {
   return FINDING_HASH.exec(window.location.hash)?.[1] ?? null;
 }
 
+export { hashFinding };
+
 export function useHashFinding(): string | null {
   return useSyncExternalStore(subscribe, hashFinding, () => null);
 }
@@ -35,15 +38,21 @@ export function useHashFinding(): string | null {
 /** Names `id` in the address: `push` adds a history entry (a click, Enter), `replace` does not (j and k). */
 export function setHashFinding(id: string, history: 'push' | 'replace'): void {
   if (!FINDING_HASH.test(`#${id}`) || hashFinding() === id) return;
-  if (history === 'push') window.history.pushState(null, '', `#${id}`);
-  else window.history.replaceState(null, '', `#${id}`);
+  // An entry of the same review: on the start page, Back and Forward tell by its place which screen it belongs to.
+  const state = reviewPlaceState(reviewPlace());
+  if (history === 'push') window.history.pushState(state, '', `#${id}`);
+  else window.history.replaceState(state, '', `#${id}`);
   listeners.forEach((listener) => listener());
 }
 
 /** Takes a finding out of the address, before other findings with the same ids arrive. Leaves other hashes alone. */
 export function clearHashFinding(): void {
   if (hashFinding() === null) return;
-  window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  window.history.replaceState(
+    reviewPlaceState(reviewPlace()),
+    '',
+    `${window.location.pathname}${window.location.search}`,
+  );
   listeners.forEach((listener) => listener());
 }
 

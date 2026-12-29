@@ -1,14 +1,16 @@
 /**
  * The rows of a source view, as data: a file's head text and its patch become numbered lines with their diff state,
- * changed words, folds and the brackets of findings. Pure, no React, client-safe.
+ * folds and the brackets of findings. Pure, no React, client-safe. What changed inside a line comes from
+ * `lib/changed-words.ts`, which the browser loads after the text.
  *
  * Rows come from the full head text, not from the hunks, because a finding may point at a line the change did not
  * touch. Text is untrusted code: nothing here interprets it, and it must only ever render as text.
  */
-import { diffArrays, diffWordsWithSpace } from 'diff';
-
-import { SEVERITIES, type Severity } from '@/core/review/schema';
+import type { Severity } from '@/core/review/schema';
 import type { DemoSourceFile } from '@/lib/demo-source';
+import { splitLines } from '@/lib/split-lines';
+
+export { splitLines };
 
 /** Character offsets in a line: `start` included, `end` not. */
 export interface TextRange {
@@ -22,7 +24,7 @@ export interface SourceRow {
   line: number;
   /** Without its line end, CRLF included. */
   text: string;
-  /** What changed inside the line, when it has a counterpart that is still recognisable. */
+  /** What changed inside the line, once `withWords` has looked, and when its counterpart is still recognisable. */
   words: readonly TextRange[] | null;
   /** The file ends here without a line end. */
   noNewline?: boolean;
@@ -48,22 +50,12 @@ export const MIN_FOLD = 4;
 
 /* ---- Text to lines ------------------------------------------------------------------------------------------------ */
 
-const withoutCarriageReturn = (line: string) => (line.endsWith('\r') ? line.slice(0, -1) : line);
-
-/** The lines of a text, numbered like the reviewer's own view of it (`\n` ends a line, a `\r` before it is dropped). */
-export function splitLines(text: string): string[] {
-  if (text === '') return [];
-  const lines = text.split('\n').map(withoutCarriageReturn);
-  if (lines.at(-1) === '' && text.endsWith('\n')) lines.pop();
-  return lines;
-}
-
 /** A text nobody changed: a pasted snippet, say. */
 export function plainRows(text: string): SourceRows {
   return { rows: splitLines(text).map((line, index) => contextRow(index + 1, line)), mode: 'whole' };
 }
 
-const contextRow = (line: number, text: string): SourceRow => ({ type: 'context', line, text, words: null });
+export const contextRow = (line: number, text: string): SourceRow => ({ type: 'context', line, text, words: null });
 
 /* ---- Files and their patches -------------------------------------------------------------------------------------- */
 
@@ -79,34 +71,6 @@ export function fileRows({ head, patch, status }: Pick<DemoSourceFile, 'head' | 
   // A patch of another revision would put changes on the wrong lines, so then only its own lines are shown.
   return { rows: headRows(lines, hunks) ?? patchOnlyRows(hunks), mode: 'diff' };
 }
-
-/** What a rewritten text changed against its original, both known in full. */
-export function rewriteRows(original: string, improved: string): SourceRows {
-  const before = splitLines(original);
-  const after = splitLines(improved);
-  const changes = diffArrays(before, after, { maxEditLength: MAX_LINE_EDITS }) ?? [
-    { value: before, removed: true, added: false },
-    { value: after, removed: false, added: true },
-  ];
-
-  const rows: SourceRow[] = [];
-  let baseLine = 1;
-  let headLine = 1;
-  for (const { value, added, removed } of changes) {
-    for (const text of value) {
-      if (removed) rows.push({ type: 'del', line: baseLine++, text, words: null });
-      else if (added) rows.push({ type: 'add', line: headLine++, text, words: null });
-      else {
-        rows.push(contextRow(headLine++, text));
-        baseLine += 1;
-      }
-    }
-  }
-  return { rows: withWords(rows), mode: 'diff' };
-}
-
-/** Lines that differ beyond this are shown as one replaced block instead of being compared for seconds. */
-const MAX_LINE_EDITS = 4_000;
 
 interface HunkLine {
   type: SourceRow['type'];
@@ -140,7 +104,7 @@ function parseHunks(patch: string): Hunk[] {
       if (type === undefined) continue;
       if (type !== 'add') baseLeft -= 1;
       if (type !== 'del') headLeft -= 1;
-      hunk.lines.push({ type, text: withoutCarriageReturn(raw.slice(1)), noNewline: false });
+      hunk.lines.push({ type, text: raw.slice(1).replace(/\r$/, ''), noNewline: false });
       continue;
     }
     const header = HUNK_HEADER.exec(raw);
@@ -176,7 +140,7 @@ function headRows(lines: readonly string[], hunks: readonly Hunk[]): SourceRow[]
     }
   }
   for (; next <= lines.length; next += 1) rows.push(contextRow(next, lines[next - 1]));
-  return withWords(rows);
+  return rows;
 }
 
 /** Only the lines of the patch, for a removed file or a patch that does not fit the text. */
@@ -200,123 +164,7 @@ function patchOnlyRows(hunks: readonly Hunk[]): SourceRow[] {
     });
     known = headLine;
   }
-  return withWords(rows);
-}
-
-/* ---- Changed words ------------------------------------------------------------------------------------------------ */
-
-/** Lines longer than this, or blocks with more pairs to compare, only get their line tint. */
-const MAX_WORD_DIFF_CHARS = 1_000;
-const MAX_WORD_DIFF_PAIRS = 2_500;
-/** Two lines are one edited line when they share at least this much of their words. */
-const MIN_SIMILARITY = 0.5;
-
-/** Marks the changed words in each block of removed lines followed by added ones. */
-function withWords(rows: SourceRow[]): SourceRow[] {
-  for (let index = 0; index < rows.length; ) {
-    if (rows[index].type !== 'del') {
-      index += 1;
-      continue;
-    }
-    const firstRemoved = index;
-    while (rows[index]?.type === 'del') index += 1;
-    const firstAdded = index;
-    while (rows[index]?.type === 'add') index += 1;
-    for (const [removed, added] of pairLines(rows.slice(firstRemoved, firstAdded), rows.slice(firstAdded, index))) {
-      const words = changedWords(rows[firstRemoved + removed].text, rows[firstAdded + added].text);
-      if (words === null) continue;
-      rows[firstRemoved + removed] = { ...rows[firstRemoved + removed], words: words.removed };
-      rows[firstAdded + added] = { ...rows[firstAdded + added], words: words.added };
-    }
-  }
   return rows;
-}
-
-/** Which removed line became which added one, in order: the pairing that keeps the most text. */
-function pairLines(removed: readonly SourceRow[], added: readonly SourceRow[]): [number, number][] {
-  if (removed.length === 0 || added.length === 0 || removed.length * added.length > MAX_WORD_DIFF_PAIRS) return [];
-  const removedWords = removed.map((row) => wordCounts(row.text));
-  const addedWords = added.map((row) => wordCounts(row.text));
-  const scores = removedWords.map((a) => addedWords.map((b) => similarity(a, b)));
-
-  // best[i][j]: the most similarity that removed lines from i on and added lines from j on can share.
-  const best = Array.from({ length: removed.length + 1 }, () => new Array<number>(added.length + 1).fill(0));
-  const paired = (i: number, j: number) => (scores[i][j] >= MIN_SIMILARITY ? scores[i][j] + best[i + 1][j + 1] : -1);
-  for (let i = removed.length - 1; i >= 0; i -= 1) {
-    for (let j = added.length - 1; j >= 0; j -= 1) {
-      best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], paired(i, j));
-    }
-  }
-
-  const pairs: [number, number][] = [];
-  for (let i = 0, j = 0; i < removed.length && j < added.length; ) {
-    if (paired(i, j) === best[i][j]) pairs.push([i++, j++]);
-    else if (best[i + 1][j] === best[i][j]) i += 1;
-    else j += 1;
-  }
-  return pairs;
-}
-
-interface WordCounts {
-  counts: Map<string, number>;
-  size: number;
-}
-
-function wordCounts(text: string): WordCounts {
-  const counts = new Map<string, number>();
-  let size = 0;
-  if (text.length > MAX_WORD_DIFF_CHARS) return { counts, size };
-  for (const word of text.match(/[\p{L}\p{N}_$]+|[^\s\p{L}\p{N}_$]/gu) ?? []) {
-    counts.set(word, (counts.get(word) ?? 0) + 1);
-    size += word.length;
-  }
-  return { counts, size };
-}
-
-function similarity(a: WordCounts, b: WordCounts): number {
-  if (a.size === 0 || b.size === 0) return 0;
-  let shared = 0;
-  for (const [word, count] of a.counts) shared += word.length * Math.min(count, b.counts.get(word) ?? 0);
-  const score = (2 * shared) / (a.size + b.size);
-  // `[id]` to `[id, user.id]`: nothing was lost, however much was added. A lone bracket is no evidence of that.
-  const shorter = a.size <= b.size ? a : b;
-  const isContained = shared === shorter.size && [...shorter.counts.keys()].some((word) => /[\p{L}\p{N}]/u.test(word));
-  return isContained ? Math.max(score, MIN_SIMILARITY) : score;
-}
-
-/** The changed parts of an edited line on both sides; null when only its line end changed. */
-function changedWords(before: string, after: string): { removed: TextRange[]; added: TextRange[] } | null {
-  const removed: TextRange[] = [];
-  const added: TextRange[] = [];
-  let atBefore = 0;
-  let atAfter = 0;
-  for (const change of diffWordsWithSpace(before, after)) {
-    const { length } = change.value;
-    if (change.removed) removed.push({ start: atBefore, end: (atBefore += length) });
-    else if (change.added) added.push({ start: atAfter, end: (atAfter += length) });
-    else {
-      atBefore += length;
-      atAfter += length;
-    }
-  }
-  if (removed.length === 0 && added.length === 0) return null;
-  return { removed: joinRanges(before, removed), added: joinRanges(after, added) };
-}
-
-/** Ranges with only a space or a sign or two between them read as one change, so they become one. */
-function joinRanges(text: string, ranges: readonly TextRange[]): TextRange[] {
-  const joined: TextRange[] = [];
-  for (const range of ranges) {
-    const previous = joined.at(-1);
-    if (previous !== undefined && /^[^\p{L}\p{N}_$]{0,2}$/u.test(text.slice(previous.end, range.start))) {
-      previous.end = range.end;
-    } else {
-      joined.push({ ...range });
-    }
-  }
-  // Moved spaces are only worth a highlight when nothing else changed.
-  const visible = joined.filter(({ start, end }) => text.slice(start, end).trim() !== '');
-  return visible.length > 0 ? visible : joined;
 }
 
 /* ---- Findings on lines -------------------------------------------------------------------------------------------- */
@@ -350,10 +198,23 @@ export type LayoutItem =
   /** The notes of the findings whose last line is row `after`. `bar` is the bracket that goes on below them. */
   | { kind: 'notes'; after: number; ids: string[]; bar: Severity | null };
 
+/** What a row shows of the planted bugs it belongs to: they are the answer key, so they never mix with the brackets. */
+export interface PlantedRow {
+  /** A bug starts, or ends, on this row. */
+  first: boolean;
+  last: boolean;
+  /** One goes on below this row, past a note that stands there. */
+  goesOn: boolean;
+  /** Ids of the bugs that start on this row. */
+  starts: readonly string[];
+}
+
 export interface LayoutInput {
   source: SourceRows;
   /** In the order their notes should have when they end on the same line; that is also what settles equal severities. */
   spans: readonly LineSpan[];
+  /** Planted bugs that were revealed: their lines are shown, and they get no note. */
+  planted?: readonly LineSpan[];
   /** Row indexes the reader has unfolded. They stay open when a new finding splits their fold. */
   unfolded: ReadonlySet<number>;
 }
@@ -363,10 +224,13 @@ export interface Layout {
   items: LayoutItem[];
   /** Ids of the spans that name no line, or one that is not here: they are about the file as a whole. */
   unplaced: string[];
+  /** Rows of planted bugs, by row index. */
+  planted: ReadonlyMap<number, PlantedRow>;
 }
 
-export function layoutRows({ source: { rows, mode }, spans, unfolded }: LayoutInput): Layout {
+export function layoutRows({ source: { rows, mode }, spans, planted = [], unfolded }: LayoutInput): Layout {
   const { ranges, unplaced } = placeSpans(rows, spans);
+  const plantedRanges = placeSpans(rows, planted).ranges;
   const brackets = rowBrackets(ranges);
   const notes = new Map<number, string[]>();
   for (const { id, last } of ranges) notes.set(last, [...(notes.get(last) ?? []), id]);
@@ -383,7 +247,7 @@ export function layoutRows({ source: { rows, mode }, spans, unfolded }: LayoutIn
     }
   };
 
-  const visible = mode === 'whole' ? null : visibleRows(rows, ranges);
+  const visible = mode === 'whole' ? null : visibleRows(rows, [...ranges, ...plantedRanges]);
   for (let index = 0; index < rows.length; ) {
     let end = index + 1;
     const shown = visible === null || visible[index];
@@ -397,7 +261,23 @@ export function layoutRows({ source: { rows, mode }, spans, unfolded }: LayoutIn
     }
     index = end;
   }
-  return { items, unplaced };
+  return { items, unplaced, planted: plantedRows(plantedRanges) };
+}
+
+function plantedRows(ranges: readonly RowRange[]): Map<number, PlantedRow> {
+  const rows = new Map<number, PlantedRow>();
+  for (const { id, first, last } of ranges) {
+    for (let index = first; index <= last; index += 1) {
+      const row = rows.get(index);
+      rows.set(index, {
+        first: index === first || (row?.first ?? false),
+        last: index === last || (row?.last ?? false),
+        goesOn: index < last || (row?.goesOn ?? false),
+        starts: index === first ? [...(row?.starts ?? []), id] : (row?.starts ?? []),
+      });
+    }
+  }
+  return rows;
 }
 
 interface RowRange {
@@ -440,9 +320,11 @@ function placeSpans(
   return { ranges, unplaced };
 }
 
+/** Worst first, as core orders them. Not core's own list: that one comes with the schema library. */
+const SEVERITY_RANKS: Readonly<Record<Severity, number>> = { critical: 0, warning: 1, info: 2 };
+
 function severityRank(severity: Severity): number {
-  const rank = SEVERITIES.indexOf(severity);
-  return rank === -1 ? SEVERITIES.length : rank;
+  return SEVERITY_RANKS[severity] ?? Object.keys(SEVERITY_RANKS).length;
 }
 
 function rowBrackets(ranges: readonly RowRange[]): Map<number, RowBracket> {

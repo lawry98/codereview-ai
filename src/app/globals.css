@@ -3,6 +3,8 @@
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
+/* A window about 480px high: a phone in landscape, or a laptop zoomed in to 400%. Bars that stick would fill it. */
+@custom-variant short (@media (max-height: 30rem));
 
 /*
  * CodeReview AI design tokens ("the marked-up listing"). Generated from OKLCH; every text, mark and edge pair passes
@@ -113,6 +115,9 @@
   --gutter-num: 40px;
   --gutter-sign: 18px;
   --gutter: calc(var(--gutter-mark) + var(--gutter-num) + var(--gutter-sign));
+  /* The two edges of everything in the pane: where code starts, and where text and controls end. */
+  --pane-text: calc(var(--gutter) + 2px);
+  --pane-end: 20px;
   --control-h: 32px;
 
   /* Motion */
@@ -274,6 +279,7 @@
     --gutter-mark: 18px;
     --gutter-num: 30px;
     --gutter-sign: 14px;
+    --pane-end: 16px;
     --control-h: 44px;
   }
 }
@@ -347,6 +353,14 @@
   }
 }
 
+/* Only the page header sticks in a short window, so what gets focus is never behind a bar. */
+@media (max-height: 30rem) {
+  :root {
+    --bars: var(--header-h);
+    --toast-bottom: 16px;
+  }
+}
+
 /* Touch screens of any width get full-size controls. */
 @media (pointer: coarse) {
   :root {
@@ -376,6 +390,12 @@
     html {
       /* The bar that walks the findings stands at the bottom of small screens. */
       scroll-padding-bottom: 56px;
+    }
+  }
+
+  @media (max-height: 30rem) {
+    html {
+      scroll-padding-bottom: 0;
     }
   }
 

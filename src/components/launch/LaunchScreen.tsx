@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import type { CreditsSummary } from '@/components/CreditsNotice';
 import BackToReview, { type BackToReviewProps } from '@/components/launch/BackToReview';
@@ -9,7 +9,7 @@ import ExampleList from '@/components/launch/ExampleList';
 import ExamplePane, { ExampleDetails, type ExampleViewProps } from '@/components/launch/ExamplePane';
 import ReviewForm, { type StartState } from '@/components/launch/ReviewForm';
 import RunOptions from '@/components/launch/RunOptions';
-import SnippetEditor from '@/components/launch/SnippetEditor';
+import SnippetEditor, { SNIPPET_EDITOR_ID } from '@/components/launch/SnippetEditor';
 import SnippetForm, { SNIPPET_ERROR_ID } from '@/components/launch/SnippetForm';
 import type { UseDemoExamples } from '@/components/launch/use-demo-examples';
 import type { Refusal, ReviewOrigin, ReviewSession } from '@/components/launch/use-review-session';
@@ -23,7 +23,7 @@ import type { Byok } from '@/core/byok';
 import type { DemoExampleSummary } from '@/core/demo/schema';
 import type { ReviewMode } from '@/core/events';
 import type { ReviewTarget } from '@/core/source/types';
-import { DESKTOP_QUERY, PHONE_QUERY, useMediaQuery } from '@/hooks/use-media-query';
+import { COARSE_POINTER_QUERY, DESKTOP_QUERY, matchesQuery, PHONE_QUERY, useMediaQuery } from '@/hooks/use-media-query';
 import { cn } from '@/lib/utils';
 import type { SupportedLanguage } from '@/types';
 
@@ -57,6 +57,8 @@ export interface LaunchScreenProps {
   credits: CreditsSummary | null;
   /** No free runs are left, by the count or by the latest refusal. */
   creditsExhausted: boolean;
+  /** A new object opens the form for the visitor's own key: a review was asked for that needs one. */
+  keyRequest: object | null;
   /** The review that is starting from here. */
   starting: ReviewSession | null;
   refusal: Refusal | null;
@@ -70,6 +72,10 @@ export interface LaunchScreenProps {
   onRunExample: (example: DemoExampleSummary) => void;
   onStop: () => void;
 }
+
+/** What comes back, for whoever has never seen a review of this app. It holds for a pull request and for pasted code. */
+export const WHAT_YOU_GET =
+  'You get each finding on its exact lines, with a suggested fix. For a pull request, the AI also reads the files around the change.';
 
 /** Beside every control that waits for a running review. One that is only starting says so itself, for a moment. */
 export const BLOCKED_REASON = 'A review is running. Stop it to start another.';
@@ -87,6 +93,7 @@ export default function LaunchScreen({
   source,
   credits,
   creditsExhausted,
+  keyRequest,
   starting,
   refusal,
   busy,
@@ -150,8 +157,30 @@ export default function LaunchScreen({
     setEmptySubmit(false);
     onInputsChange({ code: next });
   };
+  /** From Review and from the editor: Ctrl+Enter there. */
+  const submitCode = () => {
+    if (stateOf('snippet') !== 'ready') return;
+    if (code.trim() === '') {
+      setEmptySubmit(true);
+      document.getElementById(SNIPPET_EDITOR_ID)?.focus();
+      return;
+    }
+    onReviewCode();
+  };
   const snippetRefusal = refusedSubject?.origin === 'snippet' ? (refused?.message ?? null) : null;
   const snippetError = emptySubmit || snippetRefusal !== null ? SNIPPET_ERROR_ID : undefined;
+
+  /** One press of "Paste code" and the visitor can paste. Not on touch, where that would bring up the keyboard. */
+  const focusEditor = useRef(false);
+  useEffect(() => {
+    if (!focusEditor.current) return;
+    focusEditor.current = false;
+    if (snippetMode) document.getElementById(SNIPPET_EDITOR_ID)?.focus({ preventScroll: true });
+  }, [snippetMode]);
+  const chooseMode = (mode: InputMode) => {
+    focusEditor.current = mode === 'snippet' && !snippetMode && !matchesQuery(COARSE_POINTER_QUERY);
+    onInputsChange({ inputMode: mode });
+  };
 
   return (
     <div className="lg:grid lg:grid-cols-[var(--sheet-w)_0_minmax(0,1fr)] lg:items-start" style={sheetWidth.style}>
@@ -161,13 +190,22 @@ export default function LaunchScreen({
         className="flex flex-col lg:sheet-scroll lg:stays-in-view lg:sticky lg:top-(--header-h) lg:h-[calc(100dvh-var(--header-h))] lg:shadow-[inset_-1px_0_0_var(--border)]"
       >
         {back && <BackToReview {...back} />}
-        <h1 id={titleId} className="px-5 pt-[22px] text-xl font-semibold tracking-[-0.01em] max-md:px-4">
+        <h1
+          id={titleId}
+          tabIndex={-1}
+          className="px-5 pt-[22px] text-xl font-semibold tracking-[-0.01em] outline-none max-md:px-4"
+        >
           Start a review
         </h1>
+        <p className="mt-1 px-5 text-base text-foreground-soft max-md:px-4">{WHAT_YOU_GET}</p>
+        {/* Always mounted, so what happens between the press and the first event is announced. */}
+        <p role="status" className="sr-only">
+          {starting !== null && 'Starting the review'}
+        </p>
         <div
           role="group"
           aria-label="Review input"
-          className="mt-2.5 flex h-[34px] gap-4 border-b border-border px-5 max-md:h-11 max-md:px-4 lg:mr-px"
+          className="mt-3.5 flex h-[34px] gap-4 border-b border-border px-5 max-md:h-11 max-md:px-4 lg:mr-px"
         >
           {INPUT_MODES.map(({ value, label }) => (
             <button
@@ -175,8 +213,9 @@ export default function LaunchScreen({
               type="button"
               aria-pressed={inputMode === value}
               data-label={label}
-              onClick={() => onInputsChange({ inputMode: value })}
-              className={cn(tabClasses, '-mb-px h-auto items-start px-0')}
+              onClick={() => chooseMode(value)}
+              // No padding at its sides, so the focus ring stands outside the words.
+              className={cn(tabClasses, '-mb-px h-auto items-start px-0 outline-offset-2')}
             >
               {label}
             </button>
@@ -190,13 +229,12 @@ export default function LaunchScreen({
               onCodeChange={updateCode}
               language={language}
               onLanguageChange={(next) => onInputsChange({ language: next })}
-              onSubmit={onReviewCode}
+              onSubmit={submitCode}
               onStop={onStop}
               state={formState}
               refusal={snippetRefusal}
               describedBy={describedBy}
               empty={emptySubmit}
-              onEmpty={() => setEmptySubmit(true)}
               inlineEditor={!twoColumns}
             />
           ) : (
@@ -230,6 +268,7 @@ export default function LaunchScreen({
             credits={credits}
             exhausted={creditsExhausted}
             byok={byok}
+            keyRequest={keyRequest}
             onByokChange={(next) => onInputsChange({ byok: next })}
             className="mt-4"
           />
@@ -252,7 +291,7 @@ export default function LaunchScreen({
           </section>
         )}
 
-        <FooterNote className="mt-auto px-5 pt-4 pb-3.5 max-md:px-4" />
+        <FooterNote className="mt-auto px-5 pt-4 pb-3.5 max-lg:hidden" />
       </section>
 
       <Splitter controls={sheetId} label="Resize the start panel" />
@@ -266,6 +305,7 @@ export default function LaunchScreen({
               language={language}
               invalid={emptySubmit}
               describedBy={snippetError}
+              onSubmit={submitCode}
             />
           )
         : !phone && (
@@ -273,6 +313,8 @@ export default function LaunchScreen({
               {example ? <ExamplePane key={example.slug} {...exampleView(example)} /> : <NoExample {...examples} />}
             </div>
           )}
+      {/* In one column the page ends here, below the code. */}
+      <FooterNote className="border-t border-border px-5 pt-3 pb-3.5 max-md:px-4 lg:hidden" />
     </div>
   );
 }
@@ -281,7 +323,7 @@ export default function LaunchScreen({
 function NoExample({ loading }: { loading: boolean }) {
   if (loading) {
     return (
-      <div aria-hidden className="space-y-3 pt-[26px] pr-6 pb-6 pl-(--gutter)">
+      <div aria-hidden className="space-y-3 pt-[26px] pr-(--pane-end) pb-6 pl-(--pane-text)">
         <Skeleton className="h-4 w-56" />
         <Skeleton className="h-3 w-full max-w-112" />
         <Skeleton className="h-3 w-64" />
@@ -289,7 +331,7 @@ function NoExample({ loading }: { loading: boolean }) {
     );
   }
   return (
-    <p className="pt-[22px] pr-6 pb-6 pl-(--gutter) text-base text-muted-foreground">
+    <p className="pt-[22px] pr-(--pane-end) pb-6 pl-(--pane-text) text-base text-muted-foreground">
       Enter a pull request or repository URL, or paste code. The review opens here.
     </p>
   );

@@ -137,7 +137,9 @@ export function activitySections(timeline: TimelineView, running: boolean): Acti
     }
     const { step } = entry;
     const working = running && step === lastStep;
-    const rows = stepRows(step, working, context);
+    // Only a step that something followed was finished: the run may have failed or been stopped in its last one.
+    const over = step !== lastStep || timeline.done !== null;
+    const rows = stepRows(step, working, context, over);
     const previous = sections.at(-1);
     if (step.kind === 'sandbox') {
       // One step per proof, each with one row: they share a heading.
@@ -159,10 +161,10 @@ export function activitySections(timeline: TimelineView, running: boolean): Acti
       sections.push({
         type: 'phase',
         key: step.stepId,
-        title: step.label,
+        title: over ? finishedLabel(step) : step.label,
         // The heading already names the step.
         rows: rows.filter((row) => row.type !== 'text'),
-        summary: verdictSummary(rows) ?? proofSummary(rows),
+        summary: verdictSummary(rows) ?? proofSummary(rows) ?? (over && isMerge(step) ? 'None found' : null),
         working,
       });
     } else if (previous?.type === 'steps') {
@@ -179,6 +181,17 @@ interface Context {
   timeline: TimelineView;
   running: boolean;
   findings: ReadonlyMap<string, FindingWithId>;
+}
+
+const isMerge = (step: StepView) => step.label.startsWith('Merging ');
+
+/**
+ * The label of a step that is over. Core writes it when the step starts, so it says "Fetching" for ever. A check is
+ * called a check: "Verified 7 findings" beside "4 verified, 2 dropped" would claim two different things.
+ */
+function finishedLabel(step: StepView): string {
+  if (isMerge(step)) return 'Checked for duplicates';
+  return step.label.replace(/^Fetching /, 'Fetched ').replace(/^Verifying /, 'Checked ');
 }
 
 function isJudgement(item: StepItem): boolean {
@@ -214,8 +227,13 @@ function stripMarks(step: StepView, index: number, running: boolean): StripMark[
   });
 }
 
-/** The rows of one step. `working`: it is the step its reviewer is in right now. */
-function stepRows(step: StepView, working: boolean, { timeline, running, findings }: Context): TraceRow[] {
+/** The rows of one step. `working`: it is the step its reviewer is in right now. `over`: it came to its end. */
+function stepRows(
+  step: StepView,
+  working: boolean,
+  { timeline, running, findings }: Context,
+  over = !working,
+): TraceRow[] {
   const number = STEP_LABEL.exec(step.label)?.[1] ?? null;
   const rows: TraceRow[] = [];
   const add = (row: TraceRow) => rows.push(row);
@@ -226,7 +244,9 @@ function stepRows(step: StepView, working: boolean, { timeline, running, finding
   const verdictOf = (finding: FindingWithId) => timeline.verdicts.get(finding.id) ?? null;
 
   // A label that says more than "Step 4" ("Fetching acme/shop#7") is a row of its own.
-  if (number === null && step.kind !== 'sandbox') add({ ...base('label'), type: 'text', text: step.label, working: false });
+  if (number === null && step.kind !== 'sandbox') {
+    add({ ...base('label'), type: 'text', text: over ? finishedLabel(step) : step.label, working: false });
+  }
 
   step.items.forEach((item, index) => {
     switch (item.type) {

@@ -121,6 +121,25 @@ export function formatUsage(usage: RunEventOf<'done'>['usage']): string {
   return parts.join(', ');
 }
 
+/** The summary core writes for a multi-agent run, with its four counts. */
+const COUNTED_SUMMARY =
+  /^((?:Simulated m|M)ulti-agent review: \d+ specialists? reported \d+ findings?); (\d+ merged as (?:a duplicate|duplicates)); the verifier kept (\d+) and dropped (\d+)\.$/;
+
+/** A run's summary for the page. The counted one leaves out what did not happen ("0 merged as duplicates"). */
+export function summaryText(summary: string): string {
+  const counted = COUNTED_SUMMARY.exec(summary.trim());
+  if (counted === null) return summary.trim();
+  const [, lead, merged, kept, dropped] = counted;
+  const verdicts = [kept !== '0' && `kept ${kept}`, dropped !== '0' && `dropped ${dropped}`].filter(Boolean);
+  return `${[
+    lead,
+    !merged.startsWith('0 ') && merged,
+    verdicts.length > 0 && `the verifier ${verdicts.join(' and ')}`,
+  ]
+    .filter(Boolean)
+    .join('; ')}.`;
+}
+
 /** The word for an overall score: 8 and up is Excellent, 5 and up Good. */
 export function scoreBand(score: number): 'Excellent' | 'Good' | 'Needs improvement' {
   if (score >= 8) return 'Excellent';

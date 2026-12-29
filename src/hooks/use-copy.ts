@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { copyToClipboard } from '@/lib/utils';
 
 /** How long a control says "Copied" before it returns to its normal label. */
-export const COPIED_MS = 2_000;
+export const COPIED_MS = 1_500;
 
 export interface UseCopy {
   /** True for a moment after a successful copy: swap the icon or the label while it lasts. */

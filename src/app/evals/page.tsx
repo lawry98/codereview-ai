@@ -8,7 +8,8 @@
  * cases, not results).
  *
  * The frame is the workspace's: the sheet says what this is and holds the contents, the document lies on the clear
- * plane and scrolls with the window. Below 1024px they stand in one column.
+ * plane and scrolls with the window. Its text starts where code starts, past the gutter, which holds the arrows of what
+ * can be opened. Below 1024px sheet and document stand in one column.
  */
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
@@ -69,11 +70,14 @@ export default function EvalsPage() {
         <Section id="methodology" title="Methodology">
           <EvalMethodology />
         </Section>
-        <FooterNote className="px-4 pt-6 pb-8 md:px-5 lg:px-10" />
+        <FooterNote className={cn(DOCUMENT_EDGES, 'pt-6 pb-8')} />
       </div>
     </div>
   );
 }
+
+/** The edges of the document: on the gutter beside the sheet, those of the page in one column. */
+const DOCUMENT_EDGES = 'px-4 md:px-5 lg:pr-(--pane-end) lg:pl-(--pane-text)';
 
 /** The size of the suite, in the same figures as a review's readout. */
 function SuiteFigures({ suite }: { suite: SuiteSummary }) {
@@ -142,12 +146,15 @@ function Section({ id, title, children }: { id: string; title: string; children:
     <section
       id={id}
       aria-labelledby={headingId}
-      className={cn(ANCHOR_CLASSES, 'border-b border-border px-4 pt-6 pb-10 md:px-5 lg:px-10')}
+      className={cn(ANCHOR_CLASSES, DOCUMENT_EDGES, 'border-b border-border pt-6 pb-10')}
     >
-      <h2 id={headingId} className="mb-4 text-lg font-semibold tracking-[-0.005em]">
-        {title}
-      </h2>
-      {children}
+      {/* No wider than a finding's note: a figure far from its label is hard to read. */}
+      <div className="max-w-[60rem]">
+        <h2 id={headingId} className="mb-4 text-lg font-semibold tracking-[-0.005em]">
+          {title}
+        </h2>
+        {children}
+      </div>
     </section>
   );
 }

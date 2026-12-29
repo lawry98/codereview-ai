@@ -8,6 +8,7 @@ import RunReplay, { type RunReplayProps } from '@/components/RunReplay';
 import { RunRecordingSchema, type RunRecording } from '@/core/runs/recording';
 import { replayDelays } from '@/core/runs/replay';
 import { getDemoSource } from '@/lib/demo-source.server';
+import { makeExample } from '@/test/example-fixture';
 import { done, failure, richRun, RICH_FINDINGS, SINGLE_INPUTS, stampRun } from '@/test/run-fixtures';
 import type { RunEvent } from '@/core/events';
 
@@ -61,6 +62,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
 });
 
@@ -141,10 +143,11 @@ describe('RunReplay', () => {
     expect(screen.queryByText(/^Simulated/)).not.toBeInTheDocument();
   });
 
-  it('opens a finding from Activity', () => {
+  it('opens a finding from Activity', async () => {
     render(replayOf(makeRecording(richRun())));
     const tab = screen.getByRole('tab', { name: 'Activity' });
     fireEvent.mouseDown(tab);
+    await act(() => vi.dynamicImportSettled()); // the tab loads what it shows
     const lanes = screen.getByRole('list', { name: 'Specialist reviewers' });
     fireEvent.click(within(lanes).getByRole('link', { name: 'Reported f4' }));
     expect(window.location.hash).toBe('#f4');
@@ -162,12 +165,13 @@ describe('RunReplay', () => {
     expect(screen.getByText('claude-opus-5-5')).toBeInTheDocument();
   });
 
-  it('does not tell a visitor to set a server variable, in the alert or in Activity', () => {
+  it('does not tell a visitor to set a server variable, in the alert or in Activity', async () => {
     const message = 'GitHub API rate limit reached. Set GITHUB_TOKEN to raise it.';
     const failed = stampRun([...SINGLE_INPUTS.slice(0, 1), failure({ code: 'source_rate_limit', message })]);
     render(replayOf(makeRecording(failed)));
     expect(screen.getByRole('alert')).toHaveTextContent('GitHub is limiting requests from this server right now');
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Activity' }));
+    await act(() => vi.dynamicImportSettled());
     expect(screen.getByText('Run failed')).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('GITHUB_TOKEN');
   });
@@ -210,5 +214,30 @@ describe('RunReplay', () => {
     );
     act(() => root?.unmount());
     container.remove();
+  });
+
+  it('counts the planted bugs of a demo once they are loaded, and says so when they cannot be', async () => {
+    const bug = { ...makeExample().bugs[0], file: RICH_FINDINGS.f1.file!, startLine: 23, endLine: 28 };
+    const example = makeExample({ slug: 'js-jwt-decode', bugCount: 2, bugs: [bug, { ...bug, id: 'b2', startLine: 90, endLine: 91 }] });
+    const fetchMock = vi.fn(async () => Response.json({ examples: [example] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { unmount } = render(replayOf(SIMULATED, { plantedCount: 2 }));
+    const row = () => screen.getByText('Planted bugs').closest('summary')!;
+    expect(row()).toHaveTextContent('Planted bugs 2'); // as in the server's HTML
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.dynamicImportSettled();
+    });
+    expect(row()).toHaveTextContent('1 of 2 found');
+
+    // Not while it is played again.
+    fireEvent.click(screen.getByRole('button', { name: 'Replay' }));
+    expect(screen.queryByText('Planted bugs')).not.toBeInTheDocument();
+    unmount();
+
+    fetchMock.mockResolvedValue(Response.json({}, { status: 500 }));
+    render(replayOf(SIMULATED, { plantedCount: 2 }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(row().parentElement).toHaveTextContent('The list could not be loaded.');
   });
 });

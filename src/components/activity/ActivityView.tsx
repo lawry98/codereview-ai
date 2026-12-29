@@ -67,7 +67,7 @@ export default function ActivityView({ timeline, running, onOpenFinding }: Activ
 
   return (
     <div data-slot="activity" className="min-w-0 bg-surface-code pb-10">
-      <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-4 border-b border-border py-1 pr-3 pl-(--gutter) text-sm text-muted-foreground max-md:pl-4">
+      <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-4 border-b border-border py-1 pr-3 pl-(--pane-text) text-sm text-muted-foreground max-md:pl-4">
         <p>
           {lanes.length > 0 && <>{pluralise(lanes.length, 'specialist')} in parallel, </>}
           {pluralise(calls, 'tool call')}
@@ -116,7 +116,8 @@ export default function ActivityView({ timeline, running, onOpenFinding }: Activ
                             title={lane.label}
                             open={open}
                             onToggle={toggleSection}
-                            middle={<TraceStrip marks={lane.strip} />}
+                            // Open, the rows below say the same, one by one.
+                            middle={!open && <TraceStrip marks={lane.strip} />}
                             meta={<LaneMeta lane={lane} />}
                           />
                           {open && <Panel reserve={running}>{rows(key, lane.rows, true, `${lane.label} steps`)}</Panel>}
@@ -194,7 +195,11 @@ function Working() {
 function LaneMeta({ lane }: { lane: LaneSection }) {
   return (
     <>
-      <span>{pluralise(lane.findings, 'finding')}</span>
+      {lane.findings > 0 ? (
+        <span>{pluralise(lane.findings, 'finding')}</span>
+      ) : (
+        lane.state === 'finished' && <span>No findings</span>
+      )}
       <span className="min-w-24 text-right max-md:min-w-0">
         {lane.state === 'working' ? <Working /> : lane.state === 'finished' ? 'Finished' : 'Stopped early'}
       </span>
@@ -216,15 +221,17 @@ const EndRow = memo(function EndRow({
 }) {
   if (running) return null;
   const stopped = done !== null && done.stopReason !== undefined && done.stopReason !== 'finished';
+  // The Mock provider only matches patterns: a high score for code in which nothing matched would be no judgement.
+  const scored = done !== null && !(done.simulated === true && done.findingCount === 0);
   return (
     <li
       data-run-end={done ? (stopped ? 'stopped' : 'finished') : error ? 'failed' : 'ended'}
-      className="py-2.5 pr-5 pl-(--gutter) text-sm max-md:pl-4"
+      className="py-2.5 pr-(--pane-end) pl-(--pane-text) text-sm max-md:pl-4"
     >
       {done ? (
         <span className="font-semibold">
-          {stopped ? 'Stopped early' : 'Review finished'}: score {done.overallScore}/10,{' '}
-          {pluralise(done.findingCount, 'finding')}
+          {stopped ? 'Stopped early' : 'Review finished'}: {scored && <>score {done.overallScore}/10, </>}
+          {done.findingCount === 0 ? 'no findings' : pluralise(done.findingCount, 'finding')}
         </span>
       ) : error ? (
         <>

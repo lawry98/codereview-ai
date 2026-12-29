@@ -1,8 +1,8 @@
 import { cn } from '@/lib/utils';
 
 const REASONS = {
-  recorded: 'Recorded with the built-in Mock provider, not a real AI model.',
-  live: 'No AI provider is set up on this server, so the built-in Mock provider reviewed this.',
+  recorded: 'Recorded with the built-in Mock provider, not a real AI model. It only matches patterns.',
+  live: 'No AI provider is set up on this server, so the built-in Mock provider reviewed this. It only matches patterns.',
 } as const;
 
 /**

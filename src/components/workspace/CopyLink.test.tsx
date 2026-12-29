@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { CopyStatusRegion } from '@/components/ui/copied';
 import CopyLink, { shareUrl } from '@/components/workspace/CopyLink';
 
 afterEach(() => vi.restoreAllMocks());
@@ -16,13 +17,20 @@ describe('CopyLink', () => {
     expect(shareUrl('a/b?c', 'https://example.com')).toBe('https://example.com/r/a%2Fb%3Fc');
   });
 
-  it('copies the full link and confirms it in a toast', async () => {
+  it('copies the full link and confirms it on the button, once', async () => {
     const user = userEvent.setup();
     const success = vi.spyOn(toast, 'success').mockReturnValue('id');
-    render(<CopyLink shareId="demo-ts-sql-injection" />);
+    render(
+      <>
+        <CopyLink shareId="demo-ts-sql-injection" />
+        <CopyStatusRegion />
+      </>,
+    );
     await user.click(screen.getByRole('button', { name: 'Copy link' }));
     expect(await navigator.clipboard.readText()).toBe(LINK);
-    expect(success).toHaveBeenCalledWith('Link copied');
+    expect(screen.getByRole('button', { name: /Copied/ })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Link copied');
+    expect(success).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 

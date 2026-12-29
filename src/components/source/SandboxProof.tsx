@@ -3,16 +3,16 @@
 import { useId, useState } from 'react';
 import { Check, X } from 'lucide-react';
 
+import type { RunEventOf } from '@/core/events';
+import { sandboxProofStatus, type SandboxProofStatus } from '@/core/sandbox/types';
+import CodeBlock from '@/components/review/CodeBlock';
+import HighlightedCode from '@/components/source/HighlightedCode';
 import {
   MAX_SANDBOX_META_CHARS,
   MAX_SANDBOX_OUTPUT_CHARS,
   MAX_SANDBOX_TEST_CODE_CHARS,
   truncateText,
-  type RunEventOf,
-} from '@/core/events';
-import { sandboxProofStatus, type SandboxProofStatus } from '@/core/sandbox/types';
-import CodeBlock from '@/components/review/CodeBlock';
-import HighlightedCode from '@/components/source/HighlightedCode';
+} from '@/components/source/proof-limits';
 import { Button } from '@/components/ui/button';
 import { RunningDot } from '@/components/ui/running-dot';
 import { formatDuration } from '@/lib/format';
@@ -32,6 +32,8 @@ export interface SandboxProofProps {
   fixPending?: boolean;
   /** Puts the boxes on the frame colour, for a proof that itself sits on the colour of code. */
   onPlainSurface?: boolean;
+  /** Whether long lines of the test and its output go on below. Default true. */
+  wrap?: boolean;
 }
 
 /** What each status means. An unanswered run proves nothing, and says so. */
@@ -65,6 +67,7 @@ export default function SandboxProof({
   fix = null,
   fixPending = false,
   onPlainSurface = false,
+  wrap = true,
 }: SandboxProofProps) {
   const [open, setOpen] = useState<ReadonlySet<Panel>>(() => new Set());
   const id = useId();
@@ -142,6 +145,7 @@ export default function SandboxProof({
                 code={truncateText(run.output, MAX_SANDBOX_OUTPUT_CHARS)}
                 label={output}
                 variant="output"
+                wrap={wrap}
                 className={surface}
               />
             </div>
@@ -161,7 +165,7 @@ export default function SandboxProof({
       )}
       {testCode !== null && open.has('test') && (
         <div id={`${id}-test`} className="mt-2.5 animate-disclose">
-          <CodeBlock code={testCode} label={testPath ?? 'Test'} className={surface}>
+          <CodeBlock code={testCode} label={testPath ?? 'Test'} wrap={wrap} className={surface}>
             <HighlightedCode code={testCode} language={test?.language ?? null} />
           </CodeBlock>
         </div>

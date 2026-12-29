@@ -513,7 +513,28 @@ describe('opened files', () => {
     ).toEqual([
       { path: 'src/b.js', startLine: 1, endLine: 80 },
       { path: 'src/a.js', startLine: 1, endLine: 9 },
+      { path: 'src/open.js', startLine: null, endLine: null, reading: true },
     ]);
+  });
+
+  it('lists a file as soon as its read starts, and keeps its place when parallel reads end in another order', () => {
+    const start = (id: string, path: string) => call('s', id, 'read_file', { path, startLine: null, endLine: null });
+    const end = (id: string, path: string) => result('s', id, 'read_file', `Read ${path} lines 1-9 of 9`);
+    const reading = (path: string) => ({ path, startLine: null, endLine: null, reading: true });
+    const was = (path: string) => ({ path, startLine: 1, endLine: 9 });
+
+    expect(opened(start('1', './a.js'), start('2', 'b.js'))).toEqual([reading('a.js'), reading('b.js')]);
+    expect(opened(start('1', './a.js'), start('2', 'b.js'), end('2', 'b.js'))).toEqual([reading('a.js'), was('b.js')]);
+    // Another read of a file that was read already changes nothing until it ends.
+    expect(opened(start('1', 'a.js'), end('1', 'a.js'), start('2', 'a.js'))).toEqual([was('a.js')]);
+    // Failed: gone again.
+    expect(opened(start('1', 'a.js'), result('s', '1', 'read_file', 'Not found.', false))).toEqual([]);
+  });
+
+  it('says of no file that it is being read once the run is over', () => {
+    const events = [step('s', 'Step 1', 'review'), call('s', '1', 'read_file', { path: 'a.js' })];
+    expect(of(events, 'running').openedFiles).toHaveLength(1);
+    for (const status of ['idle', 'error'] as const) expect(of(events, status).openedFiles).toEqual([]);
   });
 
   it('joins reads that meet, and claims no range when they leave a gap', () => {

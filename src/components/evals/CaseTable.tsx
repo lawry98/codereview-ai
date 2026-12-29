@@ -11,9 +11,6 @@ import type { EvalCaseResult, EvalExpectedBug, EvalFinding } from '@/core/evals/
 import { categoryLabel } from '@/lib/categories';
 import { formatLocation, formatNumber, formatUsage, pluralise } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { SUPPORTED_LANGUAGES } from '@/types';
-
-const LANGUAGE_LABELS = new Map<string, string>(SUPPORTED_LANGUAGES.map(({ value, label }) => [value, label]));
 
 const COLUMNS = ['Result', 'Languages', 'Planted', 'Found', 'Missed', 'False positives', 'Neutral', 'Latency', 'Cost'];
 const FIRST_NUMBER = COLUMNS.indexOf('Planted');
@@ -32,7 +29,16 @@ const FILTERS: readonly { value: Filter; label: string; matches: (result: EvalCa
  * Every case of a run, with what was planted in it and what the reviewer said. Any row opens to the bugs and findings
  * themselves, so a reader can check a number instead of believing it. Finding text comes from a model: plain text only.
  */
-export default function CaseTable({ cases, label }: { cases: readonly EvalCaseResult[]; label: string }) {
+export default function CaseTable({
+  cases,
+  label,
+  languageLabels,
+}: {
+  cases: readonly EvalCaseResult[];
+  label: string;
+  /** Names by language id. The page passes them: their list lives beside a schema, which the browser has no use for. */
+  languageLabels: Readonly<Record<string, string>>;
+}) {
   const [filter, setFilter] = useState<Filter>('all');
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const idPrefix = useId();
@@ -47,8 +53,9 @@ export default function CaseTable({ cases, label }: { cases: readonly EvalCaseRe
     });
 
   return (
-    <div className="space-y-2">
-      <div role="group" aria-label="Show cases" className="-ml-2 flex flex-wrap gap-1">
+    // The arrows of the rows stand in the gutter, like those of files.
+    <div className="space-y-2 lg:-ml-6">
+      <div role="group" aria-label="Show cases" className="-ml-2 flex flex-wrap gap-1 lg:ml-4">
         {options.map(({ value, label: name, count }) => (
           <Button
             key={value}
@@ -58,14 +65,15 @@ export default function CaseTable({ cases, label }: { cases: readonly EvalCaseRe
             aria-pressed={filter === value}
             disabled={count === 0}
             onClick={() => setFilter(value)}
-            className="font-normal text-muted-foreground aria-pressed:bg-surface-selected aria-pressed:font-medium aria-pressed:text-foreground"
+            // Pressed looks as it does for the severity figures of a review.
+            className="font-normal text-muted-foreground aria-pressed:rounded-b-none aria-pressed:bg-surface-selected aria-pressed:text-foreground aria-pressed:shadow-[inset_0_-2px_0_var(--foreground)]"
           >
-            {name} <span className="font-normal">{count}</span>
+            {name} {count}
           </Button>
         ))}
       </div>
       <ScrollTable label={label} hint={`Scroll sideways for all ${COLUMNS.length + 1} columns`} minWidth="wide">
-        <table className="w-full min-w-[60rem] text-left text-sm">
+        <table className="w-full min-w-[56rem] text-left text-sm">
           <caption className="sr-only">Per-case results</caption>
           <thead className="text-muted-foreground">
             <tr>
@@ -76,7 +84,7 @@ export default function CaseTable({ cases, label }: { cases: readonly EvalCaseRe
                 <th
                   key={column}
                   scope="col"
-                  className={cn('px-2.5 py-2 font-normal whitespace-nowrap', index >= FIRST_NUMBER && 'text-right')}
+                  className={cn('px-2.5 py-2 font-normal whitespace-nowrap last:pr-0', index >= FIRST_NUMBER && 'text-right', index === 0 && 'min-w-26')}
                 >
                   {column}
                 </th>
@@ -84,15 +92,23 @@ export default function CaseTable({ cases, label }: { cases: readonly EvalCaseRe
             </tr>
           </thead>
           <tbody>
-            {shown.map((result, index) => {
+            {shown.map((result) => {
               const expanded = open.has(result.id);
               const detailsId = `${idPrefix}-${result.id}`;
-              const band = index % 2 === 0 ? 'bg-background' : 'bg-surface-code';
               const ran = result.status !== 'skipped';
               return (
                 <Fragment key={result.id}>
-                  <tr className={cn('group/row align-top', band)} data-testid={`eval-case-${result.id}`}>
-                    <th scope="row" className={cn('sticky left-0 z-1 py-1.5 pr-4 font-normal', band)}>
+                  <tr
+                    className={cn('group/row border-t border-border align-top hover:bg-background', expanded && 'bg-background')}
+                    data-testid={`eval-case-${result.id}`}
+                  >
+                    <th
+                      scope="row"
+                      className={cn(
+                        'sticky left-0 z-1 py-1.5 pr-4 font-normal group-hover/row:bg-background',
+                        expanded ? 'bg-background' : 'bg-surface-code',
+                      )}
+                    >
                       <button
                         type="button"
                         aria-expanded={expanded}
@@ -113,8 +129,8 @@ export default function CaseTable({ cases, label }: { cases: readonly EvalCaseRe
                         </span>
                       </button>
                     </th>
-                    <Cell strong={result.status !== 'done' || result.fn > 0 || result.fp > 0}>{caseOutcome(result)}</Cell>
-                    <Cell>{result.languages.map((language) => LANGUAGE_LABELS.get(language) ?? language).join(', ')}</Cell>
+                    <Cell strong={result.status !== 'done' || result.fn > 0 || (result.clean && result.fp > 0)}>{caseOutcome(result)}</Cell>
+                    <Cell>{result.languages.map((language) => languageLabels[language] ?? language).join(', ')}</Cell>
                     <Count value={result.expected.length} />
                     <Count value={ran ? result.tp : null} />
                     <Count value={ran ? result.fn : null} strong />
@@ -124,7 +140,7 @@ export default function CaseTable({ cases, label }: { cases: readonly EvalCaseRe
                     <Cell number>{ran ? formatUsd(result.costUsd) : '-'}</Cell>
                   </tr>
                   {expanded && (
-                    <tr className={band}>
+                    <tr className="bg-background">
                       <td id={detailsId} colSpan={COLUMNS.length + 1} className="p-0">
                         {/* As wide as the frame, not the table, so it can be read without scrolling sideways. */}
                         <div className="sticky left-0 w-[100cqw] max-w-[60rem] px-6 pt-1 pb-4 max-md:px-5">
@@ -148,7 +164,7 @@ export default function CaseTable({ cases, label }: { cases: readonly EvalCaseRe
 
 function Cell({ number = false, strong = false, children }: { number?: boolean; strong?: boolean; children: ReactNode }) {
   return (
-    <td className={cn('px-2.5 py-1.5', number && 'text-right whitespace-nowrap', strong && 'font-medium')}>{children}</td>
+    <td className={cn('px-2.5 py-1.5 last:pr-0', number && 'text-right whitespace-nowrap', strong && 'font-medium')}>{children}</td>
   );
 }
 
@@ -212,8 +228,15 @@ function CaseDetails({ result }: { result: EvalCaseResult }) {
       )}
       {verification && (
         <p className="text-muted-foreground">
-          Verifier: {pluralise(verification.reported, 'finding')} reported, {verification.merged} merged,{' '}
-          {verification.dropped} dropped. Before it: {verification.before.tp} found, {verification.before.fn} missed,{' '}
+          Verifier:{' '}
+          {[
+            `${pluralise(verification.reported, 'finding')} reported`,
+            verification.merged > 0 && `${verification.merged} merged`,
+            verification.dropped > 0 && `${verification.dropped} dropped`,
+          ]
+            .filter(Boolean)
+            .join(', ')}
+          . Before it: {verification.before.tp} found, {verification.before.fn} missed,{' '}
           {pluralise(verification.before.fp, 'false positive')}.
         </p>
       )}

@@ -1,15 +1,16 @@
 'use client';
 
 import { useMemo } from 'react';
-import { Check, Copy } from 'lucide-react';
+import { Copy } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { STICKY_TOP } from '@/components/source/FileHeader';
 import LineCounts from '@/components/source/LineCounts';
 import SourceCode from '@/components/source/SourceCode';
 import { Button } from '@/components/ui/button';
+import { CopiedStatus, CopyLabel } from '@/components/ui/copied';
 import { useCopy } from '@/hooks/use-copy';
-import { rewriteRows } from '@/lib/source-rows';
+import { rewriteRows } from '@/lib/changed-words';
 import { cn } from '@/lib/utils';
 import type { SupportedLanguage } from '@/types';
 
@@ -30,15 +31,14 @@ export default function ImprovedCode({ original, improved, language, wrap = true
   const removed = source.rows.filter((row) => row.type === 'del').length;
 
   const copyImproved = async () => {
-    if (await copy(improved)) toast.success('Improved code copied');
-    else toast.error('Your browser blocked copying. Select the code and copy it by hand.');
+    if (!(await copy(improved))) toast.error('Your browser blocked copying. Select the code and copy it by hand.');
   };
 
   return (
     <div data-improved-code className="@container/pane min-w-0 bg-surface-code">
       <div
         className={cn(
-          'sticky z-5 flex min-h-11 items-center gap-3 border-b border-border bg-surface-code pr-3 pl-[calc(var(--gutter)+2px)] text-sm text-muted-foreground @max-[600px]/pane:pl-4',
+          'z-5 flex min-h-11 items-center gap-3 border-b border-border bg-surface-code pr-3 pl-(--pane-text) text-sm text-muted-foreground @max-[600px]/pane:pl-4',
           STICKY_TOP,
         )}
       >
@@ -52,9 +52,10 @@ export default function ImprovedCode({ original, improved, language, wrap = true
           )}
         </p>
         <Button type="button" variant="quiet" size="sm" className="ml-auto" onClick={() => void copyImproved()}>
-          {copied ? <Check aria-hidden className="text-pass" /> : <Copy aria-hidden />}
-          Copy improved code
+          <Copy aria-hidden />
+          <CopyLabel copied={copied}>Copy improved code</CopyLabel>
         </Button>
+        <CopiedStatus copied={copied}>Improved code copied</CopiedStatus>
       </div>
       <SourceCode source={source} language={language} label="Improved version" wrap={wrap} />
     </div>

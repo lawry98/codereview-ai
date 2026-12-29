@@ -17,7 +17,31 @@ import {
   reportedBy,
   scoreBand,
   stopReasonNote,
+  summaryText,
 } from '@/lib/format';
+import { multiAgentSummary } from '@/core/agent/multi-agent';
+
+describe('summaryText', () => {
+  /** The sentence as core writes it. */
+  const summary = (merged: number, kept: number, dropped: number) =>
+    multiAgentSummary({ simulated: true, specialists: 4, reported: 5, merged, kept, dropped });
+
+  it.each([
+    [0, 0, 0, ''],
+    [0, 5, 0, '; the verifier kept 5'],
+    [1, 0, 4, '; 1 merged as a duplicate; the verifier dropped 4'],
+    [10, 3, 1, '; 10 merged as duplicates; the verifier kept 3 and dropped 1'],
+  ])('leaves out what did not happen: %i merged, %i kept, %i dropped', (merged, kept, dropped, rest) => {
+    expect(summaryText(summary(merged, kept, dropped))).toBe(
+      `Simulated multi-agent review: 4 specialists reported 5 findings${rest}.`,
+    );
+  });
+
+  it('leaves every other summary as the reviewer wrote it', () => {
+    const own = 'Two problems:\n\n0 merged as duplicates; the verifier kept 0 and dropped 0.';
+    expect(summaryText(own)).toBe(own);
+  });
+});
 
 describe('counts and words', () => {
   it('groups digits and picks the plural', () => {

@@ -6,8 +6,9 @@ import { formatTargetLabel, targetUrl } from '@/core/github/url';
 import type { ReviewTarget } from '@/core/source/types';
 import SimulatedNote from '@/components/review/SimulatedNote';
 import { Button } from '@/components/ui/button';
+import ReviewSummary from '@/components/workspace/ReviewSummary';
 import type { ReviewWorkspaceProps, WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
-import { formatDate, formatDateTime, stopReasonNote } from '@/lib/format';
+import { formatDate, stopReasonNote } from '@/lib/format';
 import type { ReviewModel } from '@/lib/review-model';
 import { SUPPORTED_LANGUAGES } from '@/types';
 
@@ -29,24 +30,25 @@ export function ReviewIdentity({
       >
         {title}
       </h1>
-      <TargetLine title={title} target={target} source={source} />
-      {saved && <SavedLine saved={saved} />}
+      <p className="mt-0.5 flex flex-wrap gap-x-3 text-sm text-muted-foreground empty:hidden">
+        <Target title={title} target={target} source={source} />
+        {saved && <span>{savedText(saved)}</span>}
+      </p>
       {model.simulated && <SimulatedNote kind={playback === 'live' ? 'live' : 'recorded'} className="mt-2.5" />}
-      {model.summary !== null && <p className="mt-2.5 [overflow-wrap:anywhere]">{model.summary}</p>}
+      {model.summary !== null && <ReviewSummary summary={model.summary} />}
     </header>
   );
 }
 
-function TargetLine({ title, target, source }: { title: string; target: ReviewTarget | null; source: WorkspaceSource }) {
-  const lineClasses = 'mt-0.5 text-sm text-muted-foreground';
+function Target({ title, target, source }: { title: string; target: ReviewTarget | null; source: WorkspaceSource }) {
   if (target === null) {
     if (source.kind !== 'snippet') return null;
     const language = SUPPORTED_LANGUAGES.find(({ value }) => value === source.language);
-    return <p className={lineClasses}>{language?.label ?? source.language}</p>;
+    return <span>{language?.label ?? source.language}</span>;
   }
   const label = formatTargetLabel(target);
   return (
-    <p className={`${lineClasses} flex flex-wrap gap-x-3`}>
+    <>
       {/* The title already is the label for a GitHub review: say it once. */}
       {label !== title && <code className="font-mono text-[0.96em] [overflow-wrap:anywhere]">{label}</code>}
       {target.kind !== 'demo' && (
@@ -58,27 +60,29 @@ function TargetLine({ title, target, source }: { title: string; target: ReviewTa
           </a>
         </Button>
       )}
-    </p>
+    </>
   );
 }
 
-function SavedLine({ saved }: { saved: NonNullable<ReviewWorkspaceProps['saved']> }) {
-  return (
-    <p className="mt-0.5 text-sm text-muted-foreground">
-      {saved.kind === 'demo'
-        ? `Demo recording, ${formatDate(saved.createdAt)}`
-        : `Shared run, created ${formatDateTime(saved.createdAt)}.${
-            saved.expiresAt === null ? '' : ` Link expires ${formatDate(saved.expiresAt)}.`
-          }`}
-    </p>
-  );
+/** The day it was made. The exact time is in the run details. */
+function savedText({ kind, createdAt, expiresAt }: NonNullable<ReviewWorkspaceProps['saved']>): string {
+  if (kind === 'demo') return `Demo recording, ${formatDate(createdAt)}`;
+  return `Shared run, ${formatDate(createdAt)}${expiresAt === null ? '' : `, link expires ${formatDate(expiresAt)}`}`;
 }
 
 /**
  * How a review ended when it did not simply finish: a limit, a failure, a lost connection or the visitor's own Stop.
  * Only a failure interrupts a screen reader, and there is one alert for it.
  */
-export function EndNote({ model, onRunAgain }: { model: ReviewModel; onRunAgain: (() => void) | undefined }) {
+export function EndNote({
+  model,
+  playback,
+  onRunAgain,
+}: {
+  model: ReviewModel;
+  playback: ReviewWorkspaceProps['playback'];
+  onRunAgain: (() => void) | undefined;
+}) {
   const boxClasses = 'mx-4 mt-3.5 shrink-0 border-y border-border py-3 text-sm [overflow-wrap:anywhere] md:mx-5';
   const runAgain = onRunAgain && (
     <Button type="button" size="sm" className="mt-2.5" onClick={onRunAgain}>
@@ -94,7 +98,12 @@ export function EndNote({ model, onRunAgain }: { model: ReviewModel; onRunAgain:
     case 'cancelled':
       return (
         <div className={boxClasses}>
-          <p>You stopped this review. There is no final result.</p>
+          {/* By Stop, or because the visitor went to another page. */}
+          <p>
+            {playback === 'live'
+              ? 'This review was stopped before it finished. There is no final result.'
+              : 'The replay stopped before its end. Replay plays all of it again.'}
+          </p>
           {runAgain}
         </div>
       );

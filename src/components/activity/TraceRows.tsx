@@ -116,7 +116,7 @@ export function SectionHeader({
 }) {
   const Heading = level === 3 ? 'h3' : 'h4';
   return (
-    <div className="stays-in-view sticky top-[calc(var(--header-h)+var(--panebar-h))] z-5 flex min-h-9 items-center gap-x-4 border-b border-border bg-surface-code pr-5 text-sm max-md:min-h-11 max-md:flex-wrap max-md:pr-4">
+    <div className="stays-in-view sticky top-[calc(var(--header-h)+var(--panebar-h))] z-5 flex min-h-9 items-center gap-x-4 border-b border-border bg-surface-code pr-(--pane-end) text-sm max-md:min-h-11 max-md:flex-wrap pointer-coarse:min-h-11 short:static">
       <Heading className="flex min-w-0 md:min-w-36">
         {empty ? (
           <span className="flex h-9 items-center truncate pl-(--gutter-mark) font-semibold max-md:h-11">{title}</span>
@@ -150,7 +150,7 @@ export function SectionHeader({
  */
 export const TraceStrip = memo(function TraceStrip({ marks }: { marks: readonly StripMark[] }) {
   return (
-    <div aria-hidden className="flex h-3 min-w-0 flex-1 items-center gap-[3px] overflow-hidden max-md:hidden">
+    <div aria-hidden data-trace-strip className="flex h-3 min-w-0 flex-1 items-center gap-[3px] overflow-hidden max-md:hidden">
       {marks.map((mark, index) => {
         const newStep = index > 0 && marks[index - 1].step !== mark.step;
         const space = newStep && 'ml-1';
@@ -177,17 +177,17 @@ function Line({
   number,
   children,
   below,
-  className,
   ...props
-}: Omit<React.ComponentProps<'li'>, 'children'> & {
+}: Omit<React.ComponentProps<'li'>, 'children' | 'className'> & {
   mark?: ReactNode;
   number?: ReactNode;
   children: ReactNode;
   below?: ReactNode;
 }) {
   return (
-    <li className={cn('group/line relative text-sm', className)} {...props}>
-      <div className="grid min-h-7 grid-cols-[var(--gutter-mark)_var(--gutter-num)_var(--gutter-sign)_minmax(0,1fr)] py-[5px] pr-3 group-hover/line:bg-background max-md:min-h-11 max-md:py-1.5 max-md:pr-2">
+    <li className="group/line text-sm" {...props}>
+      {/* The arrow of `DetailsToggle` ends where the counts in the headings end; it has 7px of its own beside it. */}
+      <div className="relative grid min-h-7 grid-cols-[var(--gutter-mark)_var(--gutter-num)_calc(var(--gutter-sign)+2px)_minmax(0,1fr)] py-[5px] pr-[calc(var(--pane-end)-7px)] group-hover/line:bg-background max-md:min-h-11 max-md:py-1.5 pointer-coarse:min-h-11 pointer-coarse:md:py-[13px]">
         <span className="flex h-(--lh-sm) items-center justify-center">{mark}</span>
         <span className="h-(--lh-sm) pr-1.5 text-right font-mono text-xs leading-(--lh-sm) text-line-number">
           {number}
@@ -212,6 +212,8 @@ function StepNumber({ step }: { step: string | null }) {
 
 const COLUMNS =
   'grid min-w-0 gap-x-6 md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)_1.75rem] max-md:grid-cols-[minmax(0,1fr)_1.75rem] max-md:gap-x-2';
+/** A finding needs its words more than a column: they take the row, and what else there is to say follows them. */
+const FINDING_COLUMNS = 'grid min-w-0 grid-cols-[minmax(0,1fr)_1.75rem] gap-x-2';
 const RESULT_CELL = 'min-w-0 text-muted-foreground max-md:col-start-1 max-md:row-start-2 [overflow-wrap:anywhere]';
 
 const CallItem = memo(function CallItem({
@@ -245,28 +247,28 @@ const CallItem = memo(function CallItem({
       }
       below={open && <CallDetails name={name} input={input} result={result} pending={pending} finding={finding} />}
     >
-      <div className={COLUMNS}>
+      <div className={finding ? FINDING_COLUMNS : COLUMNS}>
         {finding ? (
-          <ReportedFinding finding={finding} onOpenFinding={onOpenFinding} />
+          <ReportedFinding finding={finding} verdict={verdict} onOpenFinding={onOpenFinding} />
         ) : (
-          <span className="flex min-w-0 whitespace-nowrap">
-            <span className={cn('shrink-0', pending && 'text-muted-foreground')}>{text.action}</span>{' '}
-            {text.target !== null && <Target text={text.target} isPath={text.isPath} />}{' '}
-            {text.rest !== null && <span className="min-w-0 truncate pl-1.5 text-muted-foreground">{text.rest}</span>}
-          </span>
+          <>
+            <span className="flex min-w-0 whitespace-nowrap">
+              <span className={cn('shrink-0', pending && 'text-muted-foreground')}>{text.action}</span>{' '}
+              {text.target !== null && <Target text={text.target} isPath={text.isPath} />}{' '}
+              {text.rest !== null && <span className="min-w-0 truncate pl-1.5 text-muted-foreground">{text.rest}</span>}
+            </span>
+            <span className={RESULT_CELL}>
+              {result ? (
+                <>
+                  <span className="sr-only">{result.ok ? 'Succeeded: ' : 'Failed: '}</span>
+                  <span className={cn(failed ? 'text-fail' : 'block truncate')}>{resultText(name, input, result)}</span>
+                </>
+              ) : pending ? null : (
+                'No result, the run ended first'
+              )}
+            </span>
+          </>
         )}
-        <span className={RESULT_CELL}>
-          {finding ? (
-            <FindingFacts finding={finding} verdict={verdict} />
-          ) : result ? (
-            <>
-              <span className="sr-only">{result.ok ? 'Succeeded: ' : 'Failed: '}</span>
-              <span className={cn(failed ? 'text-fail' : 'block truncate')}>{resultText(name, input, result)}</span>
-            </>
-          ) : pending ? null : (
-            'No result, the run ended first'
-          )}
-        </span>
         <DetailsToggle open={open} onToggle={() => setOpen(!open)} label={`Details: ${spoken}`} />
       </div>
     </Line>
@@ -286,7 +288,7 @@ function Target({ text, isPath }: { text: string; isPath: boolean }) {
   );
 }
 
-/** The arrow at the end of a row. Its hit area is the whole row; links in the row lie above it. */
+/** The arrow at the end of a row, 24px high at least. Its hit area is the whole row; links in the row lie above it. */
 function DetailsToggle({ open, onToggle, label }: { open: boolean; onToggle: () => void; label: string }) {
   return (
     <button
@@ -294,7 +296,7 @@ function DetailsToggle({ open, onToggle, label }: { open: boolean; onToggle: () 
       aria-expanded={open}
       aria-label={label}
       onClick={onToggle}
-      className="flex h-(--lh-sm) items-center justify-center rounded-sm text-border-strong group-hover/line:text-foreground after:absolute after:inset-x-0 after:top-0 after:h-7 after:content-[''] focus-visible:text-foreground max-md:col-start-2 max-md:row-start-1 max-md:after:h-12"
+      className="-my-[3px] flex h-[calc(var(--lh-sm)+6px)] items-center justify-center rounded-sm text-border-strong group-hover/line:text-foreground after:absolute after:inset-0 after:content-[''] focus-visible:text-foreground max-md:col-start-2 max-md:row-start-1"
     >
       <ChevronRight aria-hidden className={cn('size-3.5', open && 'rotate-90')} />
     </button>
@@ -313,7 +315,7 @@ function CallDetails({
 }: Pick<CallRow, 'name' | 'input' | 'result' | 'pending' | 'finding'>) {
   const json = input === undefined ? null : inputJson(input);
   return (
-    <div className="animate-disclose pt-1 pr-5 pb-3 pl-(--gutter) max-md:pr-4">
+    <div className="animate-disclose pt-1 pr-(--pane-end) pb-3 pl-(--pane-text)">
       <dl className="grid grid-cols-[4rem_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm max-md:gap-x-2">
         <dt className="text-muted-foreground">Tool</dt>
         <dd>
@@ -366,25 +368,34 @@ const FindingItem = memo(function FindingItem({
       number={<StepNumber step={step} />}
       mark={<SeverityMark severity={finding.severity} />}
     >
-      <div className={COLUMNS}>
-        <ReportedFinding finding={finding} onOpenFinding={onOpenFinding} />
-        <span className={RESULT_CELL}>
-          <FindingFacts finding={finding} verdict={verdict} />
-        </span>
+      <div className={FINDING_COLUMNS}>
+        <ReportedFinding finding={finding} verdict={verdict} onOpenFinding={onOpenFinding} />
       </div>
     </Line>
   );
 });
 
-/** "Reported f1", a link to the finding, and the start of what it says. */
-function ReportedFinding({ finding, onOpenFinding }: { finding: FindingWithId; onOpenFinding: OpenFinding }) {
+/** "Reported f1", a link to the finding, what it says as far as there is room, and right after it where it is. */
+function ReportedFinding({
+  finding,
+  verdict,
+  onOpenFinding,
+}: {
+  finding: FindingWithId;
+  verdict: VerdictEvent | null;
+  onOpenFinding: OpenFinding;
+}) {
   return (
-    <span className="min-w-0 truncate max-md:whitespace-normal">
-      <FindingLink id={finding.id} onOpenFinding={onOpenFinding}>
-        Reported {finding.id}
-      </FindingLink>
-      <span className="sr-only">, {SEVERITY_LABELS[finding.severity] ?? finding.severity}</span>{' '}
-      <span className="pl-1.5 max-md:line-clamp-2 max-md:pl-0">{finding.issue}</span>
+    <span className="flex min-w-0 gap-x-3 max-md:flex-wrap">
+      {/* Only the text is cut: a box that cuts the link would cut its focus ring too. */}
+      <span className="shrink-0">
+        <FindingLink id={finding.id} onOpenFinding={onOpenFinding}>
+          Reported {finding.id}
+        </FindingLink>
+        <span className="sr-only">, {SEVERITY_LABELS[finding.severity] ?? finding.severity}</span>
+      </span>{' '}
+      <span className="min-w-0 max-md:line-clamp-2 max-md:basis-full md:truncate">{finding.issue}</span>{' '}
+      <FindingFacts finding={finding} verdict={verdict} />
     </span>
   );
 }
@@ -393,7 +404,7 @@ function ReportedFinding({ finding, onOpenFinding }: { finding: FindingWithId; o
 function FindingFacts({ finding, verdict }: { finding: FindingWithId; verdict: VerdictEvent | null }) {
   const { file, line, endLine } = finding;
   return (
-    <span className="flex flex-wrap gap-x-3">
+    <span className="flex shrink-0 flex-wrap gap-x-3 text-muted-foreground max-md:shrink">
       {file !== null && (
         <code className="inline-block font-mono text-[0.95em] leading-(--lh-sm)" title={formatLocation(file, line, endLine)}>
           {formatShortLocation(file, line)}
@@ -496,8 +507,10 @@ const ProofItem = memo(function ProofItem({
       number={<FindingId id={findingId} known={finding !== null} onOpenFinding={onOpenFinding} />}
       below={
         open && (
-          <div className="animate-disclose pt-1 pr-5 pb-4 pl-(--gutter) max-md:pr-4">
-            <SandboxProof findingId={findingId} repro={repro} fix={fix} />
+          <div className="animate-disclose pt-1 pr-(--pane-end) pb-4 pl-(--pane-text)">
+            <div className="max-w-[60rem]">
+              <SandboxProof findingId={findingId} repro={repro} fix={fix} />
+            </div>
           </div>
         )
       }
@@ -541,7 +554,7 @@ function Fold({ fold, open, onToggle }: { fold: FoldRow; open: boolean; onToggle
         type="button"
         aria-expanded={open}
         onClick={() => onToggle(fold.id)}
-        className="grid min-h-7 w-full grid-cols-[calc(var(--gutter-mark)+var(--gutter-num))_var(--gutter-sign)_minmax(0,1fr)] items-center pr-5 text-left text-xs text-muted-foreground outline-offset-[-2px] hover:bg-background hover:text-foreground max-md:min-h-11"
+        className="grid min-h-7 w-full grid-cols-[calc(var(--gutter-mark)+var(--gutter-num))_calc(var(--gutter-sign)+2px)_minmax(0,1fr)] items-center pr-(--pane-end) text-left text-xs text-muted-foreground outline-offset-[-2px] hover:bg-background hover:text-foreground max-md:min-h-11 pointer-coarse:min-h-11"
       >
         <span className="flex justify-end pr-1.5">
           <ChevronRight aria-hidden className={cn('size-3.5', open && 'rotate-90')} />

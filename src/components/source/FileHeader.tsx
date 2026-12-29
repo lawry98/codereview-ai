@@ -3,8 +3,12 @@ import type { ReactNode } from 'react';
 
 import { cn } from '@/lib/utils';
 
-/** Below the header and the bar above the pane. A page whose bar has another height says so in `--source-bar-h`. */
-export const STICKY_TOP = 'top-[calc(var(--header-h)+var(--source-bar-h,var(--panebar-h)))]';
+/**
+ * Sticks below the header and the bar above the pane. A page whose bar has another height says so in `--source-bar-h`.
+ * In a short window (a page at 400%) it scrolls away: three bars would leave no room for the code.
+ */
+export const STICKY_TOP =
+  'sticky top-[calc(var(--header-h)+var(--source-bar-h,var(--panebar-h)))] short:relative short:top-auto';
 
 /**
  * The bar of one file. It stays in view while its lines scroll by, and the whole bar opens and closes the file. Without
@@ -31,8 +35,8 @@ export default function FileHeader({
   return (
     <div
       className={cn(
-        'stays-in-view sticky z-5 flex h-9 items-center gap-3.5 border-b border-border bg-surface-code pr-5 font-sans text-sm text-muted-foreground max-md:h-11 pointer-coarse:h-11',
-        '@max-[600px]/pane:gap-2.5 @max-[600px]/pane:pr-3',
+        'stays-in-view z-5 flex h-9 items-center gap-3.5 border-b border-border bg-surface-code pr-(--pane-end) font-sans text-sm text-muted-foreground max-md:h-11 pointer-coarse:h-11',
+        '@max-[600px]/pane:gap-2.5',
         STICKY_TOP,
       )}
     >

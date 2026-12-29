@@ -4,7 +4,7 @@ import { useId, useState, type FormEvent } from 'react';
 
 import FieldError from '@/components/launch/FieldError';
 import type { StartState } from '@/components/launch/ReviewForm';
-import SnippetEditor, { SNIPPET_EDITOR_ID } from '@/components/launch/SnippetEditor';
+import SnippetEditor from '@/components/launch/SnippetEditor';
 import { SNIPPET_SAMPLE } from '@/components/launch/snippet-sample';
 import LanguageSelector from '@/components/LanguageSelector';
 import { Button } from '@/components/ui/button';
@@ -22,14 +22,14 @@ export interface SnippetFormProps {
   onCodeChange: (code: string) => void;
   language: SupportedLanguage;
   onLanguageChange: (language: SupportedLanguage) => void;
+  /** Called with an empty editor too: the parent keeps that message, because the editor may be in the other column. */
   onSubmit: () => void;
   onStop: () => void;
   state: StartState;
   refusal?: string | null;
   describedBy?: string;
-  /** Review was pressed with nothing to review; kept by the parent because the editor may be in the other column. */
+  /** Review was pressed with nothing to review. */
   empty: boolean;
-  onEmpty: () => void;
   /** One column: the editor belongs between the language and Review. */
   inlineEditor: boolean;
 }
@@ -46,7 +46,6 @@ export default function SnippetForm({
   refusal = null,
   describedBy,
   empty,
-  onEmpty,
   inlineEditor,
 }: SnippetFormProps) {
   const languageId = useId();
@@ -57,12 +56,6 @@ export default function SnippetForm({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (state !== 'ready') return;
-    if (code.trim() === '') {
-      onEmpty();
-      document.getElementById(SNIPPET_EDITOR_ID)?.focus();
-      return;
-    }
     onSubmit();
   };
 
@@ -125,6 +118,7 @@ export default function SnippetForm({
               language={language}
               invalid={empty}
               describedBy={message === null ? undefined : SNIPPET_ERROR_ID}
+              onSubmit={onSubmit}
             />
           </div>
           <div className="mt-2">{count}</div>

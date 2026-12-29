@@ -1,7 +1,8 @@
-import { memo, type CSSProperties } from 'react';
+import { memo } from 'react';
 
 import type { Severity } from '@/core/review/schema';
 import SeverityMark from '@/components/review/SeverityMark';
+import { hangingIndent } from '@/components/source/hanging-indent';
 import { MAX_LINE_CHARS, renderLine, type LineTokens } from '@/components/source/highlight';
 import { PROSE_IN_CODE } from '@/components/source/layout-classes';
 import { formatNumber, pluralise } from '@/lib/format';
@@ -13,9 +14,15 @@ export interface CodeRowProps extends Partial<RowBracket> {
   tokens: LineTokens | null;
   /** A click on the gutter selects `owner`. */
   selectable?: boolean;
-  /** Says what the mark means where no note follows it (a planted bug); a note says it itself. */
-  markLabel?: string;
+  /** Off for a removed line beside lines that are still there: two rows would have the same number. Default true. */
+  numbered?: boolean;
+  /** What starts on this line, in words: the gutter with its number and its marks is hidden from screen readers. */
+  label?: string;
+  /** The row's place in the lines of a planted bug. */
+  planted?: PlantedPlace | null;
 }
+
+export type PlantedPlace = 'only' | 'first' | 'inside' | 'last';
 
 const LINE_TINTS = { context: '', add: 'bg-diff-add', del: 'bg-diff-del' } as const;
 const GUTTER_TINTS = { context: 'bg-surface-code', add: 'bg-diff-add-gutter', del: 'bg-diff-del-gutter' } as const;
@@ -37,7 +44,9 @@ function CodeRow({
   row,
   tokens,
   selectable = false,
-  markLabel,
+  numbered = true,
+  label,
+  planted = null,
   bar = null,
   barStart = false,
   barEnd = false,
@@ -52,8 +61,9 @@ function CodeRow({
       data-line={row.line}
       data-row={row.type}
       data-finding-start={starts || undefined}
-      className={cn('grid scroll-mt-24 grid-cols-[var(--gutter)_minmax(0,1fr)]', LINE_TINTS[row.type])}
+      className={cn('relative grid scroll-mt-24 grid-cols-[var(--gutter)_minmax(0,1fr)]', LINE_TINTS[row.type])}
     >
+      {label !== undefined && <span className="sr-only select-none">{label}</span>}
       <div
         aria-hidden
         data-select={selectable && owner !== null ? owner : undefined}
@@ -65,25 +75,21 @@ function CodeRow({
         )}
       >
         {bar !== null && <BracketLine severity={bar} start={barStart} end={barEnd} crossed={mark !== null} />}
+        {planted !== null && <PlantedLine place={planted} />}
         {mark !== null && (
           <SeverityMark
             severity={mark}
             className="absolute top-[calc((var(--lh-code)-12px)/2)] left-[calc((var(--gutter-mark)-12px)/2)]"
           />
         )}
-        <span className="col-start-2 pr-1.5 text-right text-[12px] text-line-number">{row.line}</span>
+        <span className="col-start-2 pr-1.5 text-right text-[12px] text-line-number">{numbered && row.line}</span>
         {sign !== null && <span className={cn('text-center font-semibold', sign.className)}>{sign.sign}</span>}
       </div>
       <code
         style={hangingIndent(row.text)}
-        className="relative block pr-5 pl-[calc(var(--hang)+2px)] font-[inherit] [text-indent:calc(var(--hang)*-1)]"
+        className="relative block pr-(--pane-end) pl-[calc(var(--hang)+2px)] font-[inherit] [text-indent:calc(var(--hang)*-1)]"
       >
-        {(sign !== null || markLabel !== undefined) && (
-          <span className="sr-only select-none">
-            {markLabel}
-            {sign?.label}
-          </span>
-        )}
+        {sign !== null && <span className="sr-only select-none">{sign.label}</span>}
         {/* An empty line needs a character to have a height and to survive a copy. */}
         {row.text === '' ? '\n' : renderLine(row.text, tokens, row.words, sign?.words)}
         {cut > 0 && (
@@ -91,6 +97,11 @@ function CodeRow({
         )}
         {row.noNewline && (
           <span className={ROW_REMARK}>No line end at the end of the file</span>
+        )}
+        {(planted === 'first' || planted === 'only') && (
+          <span aria-hidden className={cn(ROW_REMARK, 'ml-3 font-medium text-foreground')}>
+            Planted bug
+          </span>
         )}
       </code>
     </div>
@@ -130,29 +141,27 @@ export function BracketLine({
   );
 }
 
-const TAB = 4;
-/** Deep code would leave no room for its own continuation on a phone. */
-const MAX_HANG = 12;
-
 /**
- * Where a wrapped line goes on: two characters past the line's own indentation, so it never reads as less nested than
- * it is. Lines with tabs hang by a multiple of the tab size, because tab stops count from there.
+ * One row's part of a planted bug, the answer key of a demo: a dotted bracket in ink at the edge of the gutter, with a
+ * foot at both ends. A finding on the same lines keeps its own bracket beside it, solid, in the colour of its severity.
  */
-function hangingIndent(text: string): CSSProperties | undefined {
-  let columns = 0;
-  for (const character of text) {
-    if (character === ' ') columns += 1;
-    else if (character === '\t') columns += TAB - (columns % TAB);
-    else break;
-  }
-  const hang = text.includes('\t') ? (Math.floor(columns / TAB) + 1) * TAB : columns + 2;
-  return hang === 2 ? undefined : ({ '--hang': `${Math.min(hang, MAX_HANG)}ch` } as CSSProperties);
+export function PlantedLine({ place }: { place: PlantedPlace }) {
+  return (
+    <span
+      data-planted={place}
+      className={cn(
+        'absolute left-px w-[5px] border-l-2 border-dotted border-foreground',
+        place === 'first' || place === 'only' ? 'top-0.5 border-t-2' : 'top-0',
+        place === 'last' || place === 'only' ? 'bottom-0.5 border-b-2' : 'bottom-0',
+      )}
+    />
+  );
 }
 
 /** Lines that are missing from a patch without its file: nothing to open, so it only says so. */
 export function GapRow({ count }: { count: number }) {
   return (
-    <p className={cn('py-1 pl-[calc(var(--gutter)+2px)] text-xs text-muted-foreground', PROSE_IN_CODE)}>
+    <p className={cn('py-1 pl-(--pane-text) text-xs text-muted-foreground', PROSE_IN_CODE)}>
       {count === 1 ? '1 line' : `${formatNumber(count)} lines`} not shown
     </p>
   );

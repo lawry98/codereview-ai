@@ -15,14 +15,18 @@ import {
   rateDifference,
 } from '@/components/evals/eval-format';
 import { MODE_LABELS } from '@/components/evals/ModeComparison';
-import { Meter, Note } from '@/components/evals/parts';
+import { GUTTER_SUMMARY, Meter, Note } from '@/components/evals/parts';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/disclosure';
 import { LINE_TOLERANCE, MATCHING_RULE_VERSION } from '@/core/evals/rules';
 import type { EvalGroupRecall, EvalVerificationTotals, PublishedEvalResults } from '@/core/evals/schema';
 import { FINDING_CATEGORIES, SEVERITIES } from '@/core/review/schema';
 import { CATEGORY_CONFIG, SEVERITY_LABELS } from '@/lib/categories';
-import { formatDate, formatNumber, pluralise, PROVIDER_NAMES } from '@/lib/format';
+import { capitalise, formatDate, formatNumber, pluralise, PROVIDER_NAMES } from '@/lib/format';
+import { cn } from '@/lib/utils';
+import { SUPPORTED_LANGUAGES } from '@/types';
+
+const LANGUAGE_LABELS = Object.fromEntries(SUPPORTED_LANGUAGES.map(({ value, label }) => [value, label]));
 
 const RESULTS_URL = 'https://github.com/lawry98/codereview-ai/blob/HEAD/evals/results';
 
@@ -166,12 +170,13 @@ export default function ResultRun({ result, suiteDigest }: { result: PublishedEv
 
       <Disclosure
         summary={`Per-case results (${result.cases.length} cases)`}
-        summaryClassName="-ml-1.5 w-fit pr-2.5 text-foreground"
+        summaryClassName={cn(GUTTER_SUMMARY, 'w-fit pr-2.5 text-foreground')}
         contentClassName="pt-2"
       >
         <CaseTable
           cases={result.cases}
           label={`Per-case results of ${provider} ${config.model}, ${config.mode}`}
+          languageLabels={LANGUAGE_LABELS}
         />
       </Disclosure>
     </article>
@@ -227,9 +232,7 @@ function VerifierEffect({
     <section aria-label="What the verifier changed" className="space-y-2">
       <h4 className="text-sm font-semibold">What the verifier changed</h4>
       <p className="max-w-[74ch] text-sm text-muted-foreground" data-testid="eval-verification">
-        The specialists reported {pluralise(verification.reported, 'finding')}. {formatNumber(verification.merged)}{' '}
-        {verification.merged === 1 ? 'was' : 'were'} merged as {verification.merged === 1 ? 'a duplicate' : 'duplicates'}{' '}
-        and the verifier dropped {formatNumber(verification.dropped)}. The rates before it are over the same cases.
+        The specialists reported {pluralise(verification.reported, 'finding')}. {leftOutSentence(verification)} The rates before it are over the same cases.
       </p>
       <table className="w-full max-w-[38rem] text-left text-sm">
         <caption className="sr-only">Rates before and after the verifier</caption>
@@ -264,6 +267,15 @@ function VerifierEffect({
       </table>
     </section>
   );
+}
+
+/** "2 were merged as duplicates and the verifier dropped 1.", without the half that did not happen. */
+function leftOutSentence({ merged, dropped }: EvalVerificationTotals): string {
+  const mergedPart = `${formatNumber(merged)} ${merged === 1 ? 'was merged as a duplicate' : 'were merged as duplicates'}`;
+  const droppedPart = `the verifier dropped ${formatNumber(dropped)}`;
+  if (merged > 0 && dropped > 0) return `${mergedPart} and ${droppedPart}.`;
+  if (merged > 0) return `${mergedPart}, and the verifier dropped none.`;
+  return dropped > 0 ? `${capitalise(droppedPart)}.` : 'None was a duplicate, and the verifier dropped none.';
 }
 
 interface RecallRow {

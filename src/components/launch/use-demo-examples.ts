@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 
 import { DemoExampleSummarySchema, type DemoExampleSummary } from '@/core/demo/schema';
+import type { PlantedBugs } from '@/lib/planted-bugs';
 import { DEMO_EXAMPLES_ENDPOINT } from '@/lib/run-protocol';
 import { SUPPORTED_LANGUAGES } from '@/types';
 
@@ -24,7 +25,7 @@ export const DEFAULT_EXAMPLE_SLUG = 'ts-sql-injection';
 export interface DemoExamplesState {
   examples: DemoExampleSummary[];
   loading: boolean;
-  /** Why the list could not be loaded, as a user-facing message; null when it loaded (or is loading). */
+  /** Why the list could not be loaded, as a user-facing message; null when it loaded. It stays while it loads again. */
   error: string | null;
 }
 
@@ -34,6 +35,12 @@ export interface UseDemoExamples extends DemoExamplesState {
 }
 
 const LOADING: DemoExamplesState = { examples: [], loading: true, error: null };
+
+/** The example that is open at first is the first of the list; the others keep their order. */
+function defaultFirst(examples: DemoExampleSummary[]): DemoExampleSummary[] {
+  const rank = ({ slug }: DemoExampleSummary) => (slug === DEFAULT_EXAMPLE_SLUG ? 0 : 1);
+  return [...examples].sort((a, b) => rank(a) - rank(b));
+}
 
 /** Loads and validates the bundled demo examples on mount, and again on `retry()`; aborted on unmount. */
 export function useDemoExamples(): UseDemoExamples {
@@ -55,7 +62,8 @@ export function useDemoExamples(): UseDemoExamples {
   }, [load]);
 
   const retry = useCallback(() => {
-    setState(LOADING);
+    // The message stays until there is another answer: the button beside it must not go while it has focus.
+    setState((current) => ({ ...current, loading: true }));
     load();
   }, [load]);
 
@@ -79,12 +87,26 @@ async function loadDemoExamples(signal: AbortSignal): Promise<Omit<DemoExamplesS
   }
   const parsed = DemoExamplesResponseSchema.safeParse(data);
   if (!parsed.success) return { examples: [], error: DEMO_EXAMPLES_MESSAGES.invalid };
-  return { examples: parsed.data.examples, error: null };
+  return { examples: defaultFirst(parsed.data.examples), error: null };
 }
 
-/** The example's title without its closing "(TypeScript, Express)": the list has a column for the language. */
-export function exampleName(example: Pick<DemoExampleSummary, 'title'>): string {
-  return example.title.replace(/\s*\([^()]*\)$/, '') || example.title;
+/**
+ * The planted bugs of one example, for the page of a saved review: its HTML never holds them, only how many there are.
+ * Null loads nothing.
+ */
+export function usePlantedBugList(slug: string | null): Pick<PlantedBugs, 'bugs' | 'failed'> {
+  const [list, setList] = useState<Pick<PlantedBugs, 'bugs' | 'failed'>>({ bugs: null });
+  useEffect(() => {
+    if (slug === null) return;
+    const controller = new AbortController();
+    void loadDemoExamples(controller.signal).then(({ examples }) => {
+      if (controller.signal.aborted) return;
+      const bugs = examples.find((example) => example.slug === slug)?.bugs ?? null;
+      setList({ bugs, failed: bugs === null });
+    });
+    return () => controller.abort();
+  }, [slug]);
+  return list;
 }
 
 /** "TypeScript", or "TypeScript, SQL" for an example in more than one language. */

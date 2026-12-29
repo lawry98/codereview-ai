@@ -88,13 +88,15 @@ const STOPPED: Readonly<Record<string, string>> = {
   no_tool_call: 'ended without finishing',
 };
 
-/** What came out of a case, in words: the numbers beside it say how many, this says whether that is good. */
+/**
+ * What came out of a case, in words: found or missed, and for a clean case whether it was left alone. How many false
+ * positives there were stands in their own column.
+ */
 export function caseOutcome(result: EvalCaseResult): string {
   if (result.status === 'skipped') return `Not run (${result.skipReason ?? 'unknown reason'})`;
   if (result.status === 'error') return `Review failed (${result.errorCode ?? 'unknown error'})`;
   const parts = [
-    result.clean ? null : result.fn === 0 ? `Found ${result.tp === 1 ? 'it' : `all ${result.tp}`}` : `Missed ${result.fn} of ${result.expected.length}`,
-    result.fp > 0 ? `${result.fp} false ${result.fp === 1 ? 'positive' : 'positives'}` : result.clean ? 'No false positives' : null,
+    result.clean ? (result.fp > 0 ? 'Flagged' : 'Clean') : result.fn === 0 ? `Found ${result.tp === 1 ? 'it' : `all ${result.tp}`}` : `Missed ${result.fn} of ${result.expected.length}`,
     result.stopReason && result.stopReason !== 'finished' ? (STOPPED[result.stopReason] ?? result.stopReason) : null,
   ].filter((part) => part !== null);
   return parts.join(', ');

@@ -57,8 +57,8 @@ diff**.
 - **Run live** reviews the example's pull request now, exactly like a GitHub PR (`POST /api/review` with
   `{ "demo": "<slug>" }`). Without an AI key on the server the live run is simulated too. Turn on the **Multi-agent
   review** switch first to run it in [multi-agent mode](#multi-agent-review-and-verification).
-- **Reveal planted bugs** shows the example's answer key and brackets the lines in the diff, to compare against what
-  the reviewer found.
+- **Reveal planted bugs** shows the example's answer key and brackets the lines in the diff. A finished review of an
+  example says how many of them it found, by the rule of the evals, and lists them under **Planted bugs**.
 
 **Free-run credits.** Live runs on the server's AI key (examples, GitHub URLs and snippets alike) draw on one daily
 budget: `RATE_LIMIT_PER_DAY` runs per visitor (default 3, tracked by a signed `cr_vid` cookie), three times that per IP
@@ -66,7 +66,7 @@ address (stored only as an HMAC hash) and `DEMO_DAILY_LIMIT` across all visitors
 run starts and is not refunded; counters reset at UTC midnight. When a cap is reached the API answers `429` with
 `code: "credits_exhausted"`. `GET /api/credits` reports what is left without using a credit, and replays never use one.
 Capped free live runs per visitor, per IP and per day keep API costs predictable; visitors with their own key skip the
-cap.
+cap. With none left, **Review** and **Run live** open the form for a key instead of sending a request.
 
 **Bring your own key.** **Use your own API key** takes an Anthropic or OpenAI key for your runs: they skip the free-run
 cap. The key is kept in the browser tab's memory only (never Web Storage, cookies or the URL), sent only with your
@@ -109,8 +109,11 @@ bottom that walks the findings.
 
 Paste a pull request or repository URL on the start page and press **Review**, or press **a pull request** or
 **a repository** below the field to review this repository in one click. Findings, tool calls and results appear as they
-happen, followed by the summary and score. **Stop** ends a run and keeps what it found so far; **New review** goes back
-to the start page while the run goes on. For a snippet, switch to **Paste code**.
+happen, followed by the summary and score. A GitHub review opens on **Activity** and changes to the findings when the
+first one arrives. **Stop** ends a run and keeps what it found so far; **New review** and the browser's Back go to the
+start page while the run goes on, with **Back to ...** as the way to it. Another page of the app ends a run that is still
+going, but the last review is there on return, from the tab's memory, until the page is reloaded. For a snippet, switch
+to **Paste code**; Ctrl+Enter starts the review from the editor.
 
 - **Input:** `https://github.com/owner/repo/pull/123` (also `/files` and `/commits`), `https://github.com/owner/repo`,
   `https://github.com/owner/repo/tree/<branch>`, or the shorthands `owner/repo` and `owner/repo#123`. Only `github.com`

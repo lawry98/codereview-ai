@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -12,8 +12,8 @@ import HighlightedCode from '@/components/source/HighlightedCode';
 import type { CodeLanguage } from '@/components/source/highlight';
 import { CODE_INSET } from '@/components/source/layout-classes';
 import SandboxProof from '@/components/source/SandboxProof';
-import { useHydrated } from '@/components/source/use-hydrated';
 import { Button } from '@/components/ui/button';
+import { CopiedStatus } from '@/components/ui/copied';
 import { useCopy } from '@/hooks/use-copy';
 import { categoryLabel, SEVERITY_LABELS } from '@/lib/categories';
 import { asSentence, reportedBy } from '@/lib/format';
@@ -31,6 +31,12 @@ export interface FindingNoteProps {
   showMark?: boolean;
   /** `plain` only: the note the list has selected. */
   current?: boolean;
+  /** The level of the note's heading, one below the heading over it. Its parts are one deeper. Default 4. */
+  level?: 3 | 4;
+  /** Whether long lines of the suggested code and the proof go on below. Default true. */
+  wrap?: boolean;
+  /** It was just opened where it stands. */
+  fades?: boolean;
   className?: string;
 }
 
@@ -42,14 +48,15 @@ export default function FindingNote({
   variant = 'inline',
   showMark = false,
   current = false,
+  level = 4,
+  wrap = true,
+  fades = false,
   className,
 }: FindingNoteProps) {
   const { id, severity, category, issue, suggestion, fixedCode } = view.finding;
-  // Only a note that opens in front of the reader fades in, not one the page came with.
-  const hydrated = useHydrated();
-  const [fades] = useState(hydrated);
   const plain = variant === 'plain';
   const hasFix = suggestion.trim() !== '' || Boolean(fixedCode);
+  const Heading = level === 3 ? 'h3' : 'h4';
 
   return (
     <section
@@ -61,9 +68,9 @@ export default function FindingNote({
       className={cn(
         'relative scroll-mt-24 text-base text-foreground [overflow-wrap:anywhere]',
         plain
-          ? 'min-w-0 pt-3 pr-6 pb-5 pl-[calc(var(--gutter-sign)+2px)] @max-[600px]/pane:pt-2.5 @max-[600px]/pane:pr-4 @max-[600px]/pane:pb-4 @max-[600px]/pane:pl-2'
+          ? 'min-w-0 pt-3 pr-(--pane-end) pb-5 pl-[calc(var(--gutter-sign)+2px)] @max-[600px]/pane:pt-2.5 @max-[600px]/pane:pb-4 @max-[600px]/pane:pl-2'
           : ['border-y border-border bg-background pt-3.5 pb-[18px] @max-[600px]/pane:pt-2.5 @max-[600px]/pane:pb-4', CODE_INSET],
-        fades && !plain && 'animate-disclose',
+        fades && 'animate-disclose',
         className,
       )}
     >
@@ -73,15 +80,15 @@ export default function FindingNote({
           className="absolute top-[22px] left-[calc((var(--gutter-mark)-12px)/2)] @max-[600px]/pane:hidden"
         />
       )}
-      <div className="flex min-h-7 items-center gap-3.5 text-sm text-muted-foreground @max-[600px]/pane:gap-2.5">
+      <div className="flex min-h-7 max-w-[60rem] items-center gap-3.5 text-sm text-muted-foreground @max-[600px]/pane:gap-2.5">
         {/* Enter on the finding's row in the list moves the focus here. */}
-        <h4
+        <Heading
           data-finding-heading
           tabIndex={-1}
           className="flex min-w-0 flex-wrap items-center gap-x-3.5 rounded-sm @max-[600px]/pane:gap-x-2.5"
         >
           <SeverityLabel severity={severity} /> <span>{categoryLabel(category)}</span> {location}
-        </h4>
+        </Heading>
         <span className="ml-auto shrink-0" aria-hidden>
           {id}
         </span>
@@ -89,14 +96,15 @@ export default function FindingNote({
       </div>
       <p className="mt-1 max-w-[74ch] text-md font-medium whitespace-pre-line">{issue}</p>
 
-      <div className="mt-4">
+      <div className="mt-4 max-w-[60rem]">
         {hasFix && (
-          <NoteRow title="Suggested fix">
+          <NoteRow level={level} title="Suggested fix">
             {suggestion.trim() !== '' && <p className="max-w-[74ch] whitespace-pre-line">{suggestion}</p>}
             {fixedCode && (
               <CodeBlock
                 code={fixedCode}
                 label="Suggested code, not applied"
+                wrap={wrap}
                 className={cn('not-first:mt-2.5', plain && !current && 'bg-background')}
               >
                 <HighlightedCode code={fixedCode} language={language} />
@@ -105,37 +113,39 @@ export default function FindingNote({
           </NoteRow>
         )}
         {view.proof !== null && (
-          <NoteRow title="Proof">
+          <NoteRow level={level} title="Proof">
             <SandboxProof
               findingId={id}
               repro={view.proof.repro}
               fix={view.proof.fix}
               fixPending={view.proof.fixPending}
               onPlainSurface={plain && !current}
+              wrap={wrap}
             />
           </NoteRow>
         )}
-        <Verifier view={view} />
+        <Verifier view={view} level={level} />
       </div>
     </section>
   );
 }
 
-function NoteRow({ title, children }: { title: string; children: ReactNode }) {
+function NoteRow({ level, title, children }: { level: 3 | 4; title: string; children: ReactNode }) {
+  const Heading = level === 3 ? 'h4' : 'h5';
   return (
     <div className="grid grid-cols-[112px_minmax(0,1fr)] border-t border-border py-3 last:pb-0 @max-[600px]/pane:grid-cols-[minmax(0,1fr)] @max-[600px]/pane:gap-y-1">
-      <h5 className="text-sm leading-(--lh-base) font-semibold">{title}</h5>
+      <Heading className="text-sm leading-(--lh-base) font-semibold">{title}</Heading>
       <div className="min-w-0">{children}</div>
     </div>
   );
 }
 
 /** What the verifier said and who reported the finding. Runs without a verification step have no such row. */
-function Verifier({ view }: { view: FindingView }) {
+function Verifier({ view, level }: { view: FindingView; level: 3 | 4 }) {
   const { verification, mergedInto, reason, agentLabel } = view;
   if (verification === 'none') return null;
   return (
-    <NoteRow title="Verifier">
+    <NoteRow level={level} title="Verifier">
       <p
         data-verdict={VERDICT_HOOKS[verification]}
         className="max-w-[74ch] pt-0.5 text-sm whitespace-pre-line text-muted-foreground"
@@ -184,20 +194,25 @@ const VERDICT_HOOKS = {
 function CopyFinding({ view }: { view: FindingView }) {
   const { copied, copy } = useCopy();
   const copyFinding = async () => {
-    if (await copy(findingMarkdown(view.finding))) toast.success('Finding copied');
-    else toast.error('Your browser blocked copying. Select the text and copy it by hand.');
+    if (!(await copy(findingMarkdown(view.finding)))) {
+      toast.error('Your browser blocked copying. Select the text and copy it by hand.');
+    }
   };
   return (
-    <Button
-      type="button"
-      variant="icon"
-      size="sm"
-      aria-label="Copy finding"
-      title="Copy finding"
-      className="-ml-2 [&_svg]:size-3.5 max-md:-my-2 max-md:-mr-3.5 max-md:size-11"
-      onClick={() => void copyFinding()}
-    >
-      {copied ? <Check aria-hidden className="text-pass" /> : <Copy aria-hidden />}
-    </Button>
+    <>
+      <Button
+        type="button"
+        variant="icon"
+        size="sm"
+        aria-label="Copy finding"
+        title="Copy finding"
+        // The icon, not the button around it, ends where the code below it does.
+        className="-mr-1.5 -ml-2 max-md:-my-2 max-md:-mr-3.5 max-md:size-11"
+        onClick={() => void copyFinding()}
+      >
+        {copied ? <Check aria-hidden className="text-pass" /> : <Copy aria-hidden />}
+      </Button>
+      <CopiedStatus copied={copied}>Finding copied</CopiedStatus>
+    </>
   );
 }

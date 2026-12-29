@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
+import { SEVERITIES } from '@/core/review/schema';
+import { rewriteRows, withWords } from '@/lib/changed-words';
 import { getDemoSource } from '@/lib/demo-source.server';
 import {
   fileRows,
   layoutRows,
   plainRows,
-  rewriteRows,
   splitLines,
   type LayoutItem,
   type LineSpan,
@@ -84,7 +85,7 @@ describe('fileRows', () => {
   it('notes the side without a line end at the end of the file', () => {
     const { rows } = modified('a\nb\n', '@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+b');
     expect(rows.map((row) => [gutter(row), row.noNewline ?? false])).toEqual([[' 1', false], ['-2', true], ['+2', false]]);
-    expect(rows[1].words).toBeNull();
+    expect(withWords(rows)[1].words).toBeNull();
   });
 
   it('is not misled by code that looks like a patch', () => {
@@ -123,6 +124,17 @@ describe('changed words', () => {
     expect(rows.map((row) => [gutter(row), words(row)])).toEqual([
       ['-1', ['load']], ['-2', ['load']], ['+1', []], ['+2', ['read']], ['+3', ['read']],
     ]);
+  });
+
+  it('marks the lines of a patch in place and hands every other row back as it was', () => {
+    const { rows } = modified('a\nconst b = read(x);\nc\n', '@@ -1,3 +1,3 @@\n a\n-const b = load(x);\n+const b = read(x);\n c');
+    expect(rows.every((row) => row.words === null)).toBe(true);
+    const marked = withWords(rows);
+    expect(marked.map(words)).toEqual([[], ['load'], ['read'], []]);
+    expect(marked[0]).toBe(rows[0]);
+    expect(marked[3]).toBe(rows[3]);
+    // The rows it was given are shared with whoever built them.
+    expect(rows[1].words).toBeNull();
   });
 
   it('leaves lines that have nothing in common to their line colour', () => {
@@ -198,6 +210,14 @@ describe('layoutRows: findings', () => {
     expect(bracketAt(source, items, ' 5')).toBeNull();
   });
 
+  it('ranks severities as core does', () => {
+    const plain = plainRows(numbered(3));
+    const { items } = layout(plain, [...SEVERITIES].reverse().map((severity) => span(severity, 2, 3, severity)));
+    expect(bracketAt(plain, items, ' 2')).toMatchObject({ bar: SEVERITIES[0], mark: SEVERITIES[0], owner: SEVERITIES[0] });
+    const milder = layout(plain, SEVERITIES.slice(1).reverse().map((severity) => span(severity, 2, 3, severity)));
+    expect(bracketAt(plain, milder.items, ' 2')).toMatchObject({ bar: SEVERITIES[1] });
+  });
+
   it('gives a finding on one line a mark and no line', () => {
     const { items } = layout(source, [span('f1', 5), span('f2', 6, 6)]);
     expect(bracketAt(source, items, ' 5')).toMatchObject({ bar: null, mark: 'warning', starts: 'f1' });
@@ -242,5 +262,33 @@ describe('layoutRows: findings', () => {
     expect(layout(shrunk, [span('f1', 3)]).unplaced).toEqual(['f1']);
     const removed = fileRows({ head: null, patch: '@@ -1,2 +0,0 @@\n-a\n-b', status: 'removed' });
     expect(layout(removed, [span('f1', 2)]).unplaced).toEqual([]);
+  });
+});
+
+describe('layoutRows: planted bugs', () => {
+  const source = plainRows(numbered(12));
+
+  it('keeps them apart from the findings on the same lines: a lane of their own, no note, nothing to select', () => {
+    const findings = [span('f1', 3, 5, 'critical')];
+    const { items, planted, unplaced } = layoutRows({
+      source,
+      spans: findings,
+      planted: [span('b1', 4, 7), span('b2', 7)],
+      unfolded: new Set(),
+    });
+    expect(items).toEqual(layout(source, findings).items);
+    expect(unplaced).toEqual([]);
+    expect([...planted.keys()]).toEqual([3, 4, 5, 6]);
+    expect(planted.get(3)).toEqual({ first: true, last: false, goesOn: true, starts: ['b1'] });
+    // The note of f1 stands below line 5, inside the lines of b1.
+    expect(planted.get(4)).toEqual({ first: false, last: false, goesOn: true, starts: [] });
+    expect(planted.get(6)).toEqual({ first: true, last: true, goesOn: false, starts: ['b2'] });
+  });
+
+  it('unfolds the lines of a bug the change did not touch', () => {
+    const changed = modified(numbered(40), '@@ -1 +1 @@\n-line 0\n+line 1');
+    const { items } = layoutRows({ source: changed, spans: [], planted: [span('b1', 20, 21)], unfolded: new Set() });
+    expect(outline(changed, items)).toEqual(expect.arrayContaining([' 17', ' 20', ' 21', ' 24']));
+    expect(items.some((item) => item.kind === 'notes')).toBe(false);
   });
 });

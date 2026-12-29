@@ -10,8 +10,8 @@ import { cn } from '@/lib/utils';
 
 /** What the multi-agent switch does, without a measured claim. */
 export const MULTI_AGENT_NOTE =
-  'Four specialists review in parallel, then a verifier checks each finding. Slower, still one free run. Proofs need a ' +
-  'sandbox on the server.';
+  'Four specialists review in parallel, then a verifier checks each finding. Slower, still one free run. On some ' +
+  'servers it also runs a test to prove a bug.';
 /** The same with the visitor's own key, which uses no free runs. */
 export const MULTI_AGENT_NOTE_BYOK = MULTI_AGENT_NOTE.replace('Slower, still one free run.', 'Slower.');
 
@@ -21,6 +21,8 @@ export interface RunOptionsProps {
   credits: CreditsSummary | null;
   exhausted: boolean;
   byok: Byok | null;
+  /** A new object opens the form for the key. */
+  keyRequest: object | null;
   onByokChange: (byok: Byok | null) => void;
   className?: string;
 }
@@ -31,6 +33,7 @@ export default function RunOptions({
   credits,
   exhausted,
   byok,
+  keyRequest,
   onByokChange,
   className,
 }: RunOptionsProps) {
@@ -64,7 +67,12 @@ export default function RunOptions({
           {...status}
           className={cn(tone === 'exhausted' && 'basis-full', tone === 'byok' && '-mt-1 order-1 basis-full')}
         />
-        <ByokPanel value={byok} onChange={onByokChange} prominent={tone === 'exhausted'} />
+        <ByokPanel
+          value={byok}
+          onChange={onByokChange}
+          prominent={tone === 'exhausted'}
+          openRequest={keyRequest}
+        />
       </div>
     </section>
   );

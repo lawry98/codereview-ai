@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import { Spline_Sans, Spline_Sans_Mono } from "next/font/google";
 import "./globals.css";
 import Header from "@/components/shell/Header";
+import SkipLink from "@/components/shell/SkipLink";
 import ThemeProvider from "@/components/ThemeProvider";
+import { CopyStatusRegion } from "@/components/ui/copied";
 import { Toaster } from "@/components/ui/sonner";
 
 const splineSans = Spline_Sans({
@@ -42,17 +44,13 @@ export default function RootLayout({
     >
       <body className="flex min-h-dvh flex-col antialiased">
         <ThemeProvider>
-          <a
-            href="#main"
-            className="fixed top-1.5 left-2 z-(--z-toast) -translate-y-16 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground focus:translate-y-0"
-          >
-            Skip to content
-          </a>
+          <SkipLink />
           <Header />
           {/* The page's own layout sits in here; min-w-0 keeps long code from widening the page. */}
           <main id="main" tabIndex={-1} className="min-w-0 flex-1 outline-none">
             {children}
           </main>
+          <CopyStatusRegion />
           <Toaster position="bottom-right" />
         </ThemeProvider>
       </body>

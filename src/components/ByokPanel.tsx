@@ -6,6 +6,7 @@ import { ChevronDown } from 'lucide-react';
 import {
   BYOK_INVALID_MESSAGE,
   BYOK_KEY_MAX_LENGTH,
+  BYOK_KEY_MIN_LENGTH,
   BYOK_PROVIDERS,
   ByokSchema,
   type Byok,
@@ -13,7 +14,8 @@ import {
 } from '@/core/byok';
 import FieldError from '@/components/launch/FieldError';
 import { Button } from '@/components/ui/button';
-import { fieldClasses, Input } from '@/components/ui/input';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, selectFieldClasses, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 
 /**
@@ -49,25 +51,35 @@ export interface ByokPanelProps {
   disabled?: boolean;
   /** Free runs are used up, so a key is the way on: the link becomes a button. */
   prominent?: boolean;
+  /** A new object opens the form and goes to its key field: the visitor asked for a review that needs a key. */
+  openRequest?: object | null;
 }
 
-type Invalid = { message: string; reason: string | null };
+/** One sentence per rule of `ByokSchema`, by the code of its issue. Fixed text: the value is never part of it. */
+const KEY_RULES: Readonly<Record<string, string>> = {
+  too_small: `An API key has at least ${BYOK_KEY_MIN_LENGTH} characters.`,
+  too_big: `An API key has at most ${BYOK_KEY_MAX_LENGTH} characters.`,
+  invalid_format: 'An API key has only plain letters, digits and signs, without spaces.',
+};
 
-function validate(provider: ByokProvider, apiKey: string): { ok: true; value: Byok } | ({ ok: false } & Invalid) {
-  if (apiKey.trim() === '') {
-    return { ok: false, message: 'Enter your API key.', reason: null };
-  }
+function validate(provider: ByokProvider, apiKey: string): { ok: true; value: Byok } | { ok: false; message: string } {
+  if (apiKey.trim() === '') return { ok: false, message: 'Enter your API key.' };
   const result = ByokSchema.safeParse({ provider, apiKey });
   if (result.success) return { ok: true, value: result.data };
-  // Schema messages are fixed strings (byok.ts); the received value is never part of them.
-  return { ok: false, message: BYOK_INVALID_MESSAGE, reason: result.error.issues[0]?.message ?? null };
+  return { ok: false, message: KEY_RULES[result.error.issues[0]?.code ?? ''] ?? BYOK_INVALID_MESSAGE };
 }
 
-export default function ByokPanel({ value, onChange, disabled = false, prominent = false }: ByokPanelProps) {
+export default function ByokPanel({
+  value,
+  onChange,
+  disabled = false,
+  prominent = false,
+  openRequest = null,
+}: ByokPanelProps) {
   const [expanded, setExpanded] = useState(false);
   const [provider, setProvider] = useState<ByokProvider>('anthropic');
   const [draft, setDraft] = useState('');
-  const [invalid, setInvalid] = useState<Invalid | null>(null);
+  const [invalid, setInvalid] = useState<string | null>(null);
 
   const id = useId();
   const contentId = `${id}-content`;
@@ -80,6 +92,15 @@ export default function ByokPanel({ value, onChange, disabled = false, prominent
   const toggleRef = useRef<HTMLButtonElement>(null);
   const forgetRef = useRef<HTMLButtonElement>(null);
   const keyRef = useRef<HTMLInputElement>(null);
+  const [answered, setAnswered] = useState(openRequest);
+  if (openRequest !== answered) {
+    setAnswered(openRequest);
+    setExpanded(true);
+  }
+  useEffect(() => {
+    if (openRequest !== null) keyRef.current?.focus();
+  }, [openRequest]);
+
   const moveFocus = useRef(false);
   const applied = value !== null;
   useEffect(() => {
@@ -101,7 +122,7 @@ export default function ByokPanel({ value, onChange, disabled = false, prominent
     if (disabled) return;
     const result = validate(provider, draft);
     if (!result.ok) {
-      setInvalid({ message: result.message, reason: result.reason });
+      setInvalid(result.message);
       keyRef.current?.focus();
       return;
     }
@@ -176,22 +197,25 @@ export default function ByokPanel({ value, onChange, disabled = false, prominent
               <label htmlFor={providerId} className="mb-1.5 block font-medium">
                 Provider
               </label>
-              <select
-                id={providerId}
+              <Select
                 value={provider}
                 disabled={disabled}
-                onChange={(event) => {
-                  setProvider(event.target.value as ByokProvider);
+                onValueChange={(next: ByokProvider) => {
+                  setProvider(next);
                   setInvalid(null);
                 }}
-                className={fieldClasses}
               >
-                {BYOK_PROVIDERS.map((option) => (
-                  <option key={option} value={option}>
-                    {BYOK_PROVIDER_LABELS[option]}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id={providerId} className={cn(selectFieldClasses, 'min-w-28 max-md:w-full')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {BYOK_PROVIDERS.map((option) => (
+                    <SelectItem key={option} value={option}>
+                      {BYOK_PROVIDER_LABELS[option]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div className="min-w-32 flex-1">
               <label htmlFor={keyId} className="mb-1.5 block font-medium">
@@ -228,9 +252,7 @@ export default function ByokPanel({ value, onChange, disabled = false, prominent
             </Button>
           </div>
           {invalid && (
-            <FieldError id={errorId} reason={invalid.reason}>
-              {invalid.message}
-            </FieldError>
+            <FieldError id={errorId}>{invalid}</FieldError>
           )}
         </div>
       )}
