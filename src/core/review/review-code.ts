@@ -10,7 +10,7 @@ import { createRunEmitter, type RunEventSink } from "../events";
 import { generateStructured } from "../llm/structured";
 import type { LLMProvider, ProviderId, TokenUsage } from "../llm/types";
 import { buildReviewSystemPrompt, buildReviewUserPrompt } from "./prompt";
-import { type FindingWithId, type ReviewResult, ReviewInputSchema, ReviewResultSchema } from "./schema";
+import { type FindingWithId, type ReviewResult, ReviewInputSchema, ReviewResultSchema, toFinding } from "./schema";
 
 /** Name of the structured-output schema sent to providers. */
 export const REVIEW_RESULT_FORMAT_NAME = "review_result";
@@ -82,7 +82,10 @@ export async function reviewCode(input: unknown, options: ReviewCodeOptions): Pr
       signal,
     });
 
-    const findings: FindingWithId[] = value.findings.map((finding, index) => ({ ...finding, id: `f${index + 1}` }));
+    const findings: FindingWithId[] = value.findings.map((finding, index) => ({
+      ...toFinding(finding),
+      id: `f${index + 1}`,
+    }));
     for (const finding of findings) emit({ type: "finding", finding });
 
     const outcome: ReviewOutcome = {

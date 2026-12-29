@@ -10,6 +10,7 @@ import {
   outputRatePerToken,
   PRICE_TABLE,
   PriceTableSchema,
+  runCostUsd,
   type ModelPrice,
 } from "./pricing";
 
@@ -211,6 +212,40 @@ describe("costUsd", () => {
   it("charges nothing on the mock", () => {
     const usage = { inputTokens: 5 * MTOK, outputTokens: MTOK, cacheReadTokens: MTOK, cacheWriteTokens: MTOK };
     expect(costUsd(usage, price("mock", "mock-1"))).toBe(0);
+  });
+});
+
+describe("runCostUsd", () => {
+  const usage = { inputTokens: 84_210, outputTokens: 6_120, cacheReadTokens: 41_200, cacheWriteTokens: 1_000 };
+  const run = (overrides: Partial<Parameters<typeof runCostUsd>[0]> = {}) =>
+    runCostUsd({ provider: "anthropic", simulated: false, usage, models: ["claude-opus-5-5"], ...overrides });
+
+  it("prices all tokens of a run, rounded to 6 decimals", () => {
+    // 84,210 x 4 + 6,120 x 20 + 41,200 x 0.2 + 1,000 x 5, per million
+    expect(run()).toBe(0.47248);
+    expect(run({ usage: { inputTokens: 1, outputTokens: 0, cacheReadTokens: 3 } })).toBe(0.000005);
+    expect(run({ usage: { inputTokens: 100, outputTokens: 0 }, provider: "openai", models: ["gpt-5"] })).toBe(0.000125);
+  });
+
+  it("counts every model that answered, and snapshots of one model as one", () => {
+    const models = ["claude-opus-5-5", "claude-opus-5-5-20261001", "claude-opus-5-5-2026-10-01", "claude-opus-5-5"];
+    expect(run({ models })).toBe(run());
+  });
+
+  it.each([
+    ["a simulated run", { simulated: true }],
+    ["the Mock provider", { provider: "mock", models: ["mock-1"] }],
+    ["no model", { models: [] }],
+    ["an unknown model", { models: ["claude-next"] }],
+    ["an unknown model next to a known one", { models: ["claude-opus-5-5", "claude-next"] }],
+    ["another provider's model", { models: ["gpt-5"] }],
+    ["a model that only starts like a known one", { provider: "openai", models: ["gpt-5-mini"] }],
+    ["two models with different prices", { models: ["claude-opus-5-5", "claude-sonnet-5-6"] }],
+    ["two models with their own price rows", { models: ["claude-opus-5-5", "claude-opus-5-6"] }],
+    ["no tokens", { usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 10 } }],
+    ["tokens that are no number", { usage: { inputTokens: Number.NaN, outputTokens: 1 } }],
+  ] as const)("is unknown for %s", (_name, overrides) => {
+    expect(run(overrides)).toBeUndefined();
   });
 });
 

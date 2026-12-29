@@ -92,7 +92,7 @@ function titleOf(recording: RunRecording, example: DemoExampleSummary | null): s
 
 function sourceOf({ target }: RunRecording, demo: DemoSourceBody | null): WorkspaceSource {
   if (demo !== null) return { kind: 'files', files: demo.files };
-  return target === null || target.kind === 'demo' ? { kind: 'none' } : { kind: 'github', target };
+  return target === null || target.kind === 'demo' ? { kind: 'none' } : { kind: 'github', target, reviewed: null };
 }
 
 function firstValue(value: string | string[] | undefined): string | undefined {

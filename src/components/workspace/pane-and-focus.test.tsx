@@ -26,7 +26,7 @@ function workspace(events: RunEvent[], status: 'running' | 'done', overrides: Pa
       model={buildReviewModel({ events, status, error: null })}
       title="acme/projects-api#42"
       target={PR}
-      source={{ kind: 'github', target: PR }}
+      source={{ kind: 'github', target: PR, reviewed: null }}
       playback="live"
       shareId={null}
       actions={{ newReview: { label: 'New review' } }}

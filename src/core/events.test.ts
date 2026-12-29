@@ -378,6 +378,28 @@ describe("P4 event fields", () => {
   });
 });
 
+describe("fields added after the first recordings", () => {
+  it("accepts a cost on a done event, from 0 up", () => {
+    const base = { ...envelope, ...samples.done };
+    for (const costUsd of [0, 0.000001, 12.5]) {
+      expect(RunEventSchema.parse({ ...base, costUsd })).toMatchObject({ costUsd });
+    }
+    for (const costUsd of [-1, Number.POSITIVE_INFINITY, Number.NaN, null, "1"]) {
+      expect(RunEventSchema.safeParse({ ...base, costUsd }).success).toBe(false);
+    }
+    expect("costUsd" in RunEventSchema.parse(base)).toBe(false);
+  });
+
+  it("accepts a title on a finding, and leaves the key out without one", () => {
+    const base = { ...envelope, type: "finding" };
+    const titled = { ...finding, title: "SQL built from input" };
+    expect(RunEventSchema.parse({ ...base, finding: titled })).toMatchObject({ finding: titled });
+    const parsed = RunEventSchema.parse({ ...base, finding });
+    expect(parsed.type === "finding" && "title" in parsed.finding).toBe(false);
+    expect(RunEventSchema.safeParse({ ...base, finding: { ...finding, title: "x".repeat(81) } }).success).toBe(false);
+  });
+});
+
 describe("older recordings keep parsing (P4 adds optional fields only)", () => {
   /** A hand-written v1 recording as a pre-P4 build stored it: none of the P4 fields on any event. */
   const legacyEvents = [
@@ -409,7 +431,7 @@ describe("older recordings keep parsing (P4 adds optional fields only)", () => {
     finding: ["callId"],
     verdict: ["stage"],
     sandbox_result: ["language", "command", "testPath", "testCode", "timedOut", "error"],
-    done: ["mode", "sandbox"],
+    done: ["mode", "sandbox", "costUsd"],
   };
 
   it("parses a hand-written v1 recording without the new fields to an identical object", () => {

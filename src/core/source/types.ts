@@ -143,10 +143,18 @@ export interface SourceInfo {
   baseRef: string | null;
   /** Canonical web URL of the target, when there is one. */
   url: string | null;
+  /**
+   * Whether everyone can read the target on GitHub. Only GitHub sources set it, and `public` needs proof: anything that
+   * is not known to be public is `private` (`internal` repositories too). Absent for every other source.
+   */
+  visibility?: "public" | "private";
 }
 
 export const CHANGED_FILE_STATUSES = ["added", "modified", "removed", "renamed", "other"] as const;
 export type ChangedFileStatus = (typeof CHANGED_FILE_STATUSES)[number];
+
+/** Last line of a `ChangedFile.patch` that a source cut because it was too long. */
+export const PATCH_TRUNCATED_MARKER = "... (patch truncated)";
 
 /** One file changed by a pull request. */
 export interface ChangedFile {
@@ -157,7 +165,10 @@ export interface ChangedFile {
   status: ChangedFileStatus;
   additions: number;
   deletions: number;
-  /** Unified diff hunk text; null when the file is binary or the diff is too large. Untrusted. */
+  /**
+   * Unified diff hunk text, ending with a `PATCH_TRUNCATED_MARKER` line when it was cut; null when the file is binary or
+   * the diff is too large. Untrusted.
+   */
   patch: string | null;
 }
 

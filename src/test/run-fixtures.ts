@@ -5,6 +5,7 @@
  */
 import { createRunEmitter, type RunEvent, type RunEventInput, type RunEventOf } from '@/core/events';
 import type { FindingWithId } from '@/core/review/schema';
+import type { ReviewedFile, ReviewedSource } from '@/core/source/reviewed';
 
 type InputOf<T extends RunEventInput['type']> = Extract<RunEventInput, { type: T }>;
 
@@ -181,6 +182,112 @@ export const RICH_FINDINGS = {
     suggestion: 'Validate the required variables when the process starts.',
   }),
 } as const;
+
+/** A finding with a title. The rich run has none, like every run saved before titles existed. */
+export function titledFinding(overrides: Partial<FindingWithId> = {}): FindingWithId {
+  return { ...RICH_FINDINGS.f1, title: 'Token signatures are never checked', ...overrides };
+}
+
+/** One hunk with the counts in its header worked out from its lines, which start with `+`, `-` or a space. */
+export function hunk(oldStart: number, newStart: number, lines: readonly string[]): string {
+  const count = (side: string) => lines.filter((line) => line[0] === side || line[0] === ' ').length;
+  return [`@@ -${oldStart},${count('-')} +${newStart},${count('+')} @@`, ...lines].join('\n');
+}
+
+function reviewedFile(path: string, overrides: Partial<ReviewedFile> = {}): ReviewedFile {
+  const { patch = null } = overrides;
+  const count = (sign: string) => (patch ?? '').split('\n').filter((line) => line[0] === sign).length;
+  return {
+    path,
+    previousPath: null,
+    status: 'modified',
+    additions: count('+'),
+    deletions: count('-'),
+    patch,
+    omitted: patch === null ? 'unavailable' : null,
+    truncated: false,
+    ...overrides,
+  };
+}
+
+/**
+ * The commit and diff of the pull request that the rich run could have reviewed. f1, f3, f4 and f7 lie inside the hunks,
+ * f2 and f5 in a changed file but outside of them, f8 has no line, and the file of f6 did not change. Next to them: a file
+ * whose diff is cut, a removed one, a renamed one, an image and a diff that did not fit.
+ */
+export function reviewedSource(overrides: Partial<ReviewedSource> = {}): ReviewedSource {
+  return {
+    headSha: '3f2a9c41d0b7e6583a1c4d9e2f70b8865d1ac394',
+    title: 'Sign users in with a JWT instead of a session',
+    files: [
+      reviewedFile('package-lock.json', { additions: 1_204, deletions: 318, omitted: 'budget' }),
+      reviewedFile('public/logo.png', { status: 'added' }),
+      reviewedFile('src/config.js', {
+        patch: hunk(3, 3, [
+          ' module.exports = {',
+          '-  port: 3000,',
+          '+  port: Number(process.env.PORT ?? 3000),',
+          '+  jwtSecret: process.env.JWT_SECRET,',
+          '   databaseUrl: process.env.DATABASE_URL,',
+          ' };',
+        ]),
+        truncated: true,
+      }),
+      reviewedFile('src/lib/session.js', {
+        status: 'removed',
+        patch: hunk(1, 0, ['-const sessions = new Map();', '-', '-module.exports = { sessions };']),
+      }),
+      reviewedFile(AUTH, {
+        patch: hunk(20, 20, [
+          ' function requireUser(req, res, next) {',
+          '   const token = readToken(req);',
+          '   if (!token) return res.status(401).end();',
+          '-  const session = sessions.get(token);',
+          '-  if (!session) return res.status(401).end();',
+          '+  const payload = jwt.decode(token);',
+          '+  if (payload.exp < Date.now() / 1000) {',
+          '+    return res.status(401).end();',
+          '+  }',
+          '+  req.user = { id: payload.sub, role: payload.role };',
+          '   next();',
+          ' }',
+        ]),
+      }),
+      reviewedFile(PROJECTS, {
+        patch: [
+          hunk(6, 6, [
+            ' const router = Router();',
+            ' ',
+            '-const parseId = (value) => value;',
+            '+/** The id of a project, or null when it is not one. */',
+            '+function parseId(value) {',
+            '+  const id = Number(value);',
+            '+  return Number.isInteger(id) && id > 0 ? id : null;',
+            '+}',
+            ' ',
+            " router.get('/', async (req, res) => {",
+          ]),
+          hunk(70, 74, [
+            " router.delete('/:id', async (req, res) => {",
+            '-  const id = req.params.id;',
+            '+  // The same check as in the handler above.',
+            '+  // An id that is not one is a project that is not there.',
+            '+  const id = parseId(req.params.id);',
+            '+  if (id === null) {',
+            "+    return res.status(404).json({ error: 'not found' });",
+            '+  }',
+            '   await db.projects.remove(id, req.user.id);',
+            '   res.status(204).end();',
+            ' });',
+          ]),
+        ].join('\n'),
+      }),
+      reviewedFile('src/server.js', { status: 'renamed', previousPath: 'src/index.js' }),
+    ],
+    moreFiles: false,
+    ...overrides,
+  };
+}
 
 const AGENTS = ['security', 'correctness', 'performance', 'maintainability'] as const;
 

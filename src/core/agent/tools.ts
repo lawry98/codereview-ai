@@ -20,7 +20,7 @@ import { z } from "zod";
 import { formatIssues, InputError, SourceError } from "../errors";
 import { MAX_TOOL_RESULT_SUMMARY_CHARS } from "../events";
 import type { ToolCall, ToolDef } from "../llm/types";
-import { FindingSchema, type FindingWithId } from "../review/schema";
+import { ModelFindingSchema, toFinding, type FindingWithId } from "../review/schema";
 import { isPathWithin, isProbablyBinary, normaliseSourcePath } from "../source/paths";
 import { MAX_SEARCH_QUERY_CHARS, MIN_SEARCH_QUERY_CHARS, searchSource } from "../source/search";
 import type { ChangedFile, CodeSource } from "../source/types";
@@ -82,8 +82,8 @@ export const SearchCodeInputSchema = z.object({
     .describe("Directory or file to search under, relative to the repository root; null searches everything."),
 });
 
-/** `report_finding` takes exactly a `Finding`. */
-export const ReportFindingInputSchema = FindingSchema;
+/** `report_finding` takes exactly a finding as models write it. */
+export const ReportFindingInputSchema = ModelFindingSchema;
 
 export const FinishInputSchema = z.object({
   summary: z
@@ -516,7 +516,7 @@ async function runReportFinding(
   input: z.output<typeof ReportFindingInputSchema>,
   ctx: AgentToolContext,
 ): Promise<AgentToolResult> {
-  const added = await ctx.collector.add(input);
+  const added = await ctx.collector.add(toFinding(input));
   if (!added.ok) {
     return failure(
       `The finding was not recorded:\n${added.reasons.map((reason) => `- ${reason}`).join("\n")}\nFix the problem and call report_finding again, or move on.`,

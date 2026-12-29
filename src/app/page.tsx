@@ -294,7 +294,7 @@ function sourceOf(
 ): WorkspaceSource {
   switch (subject.origin) {
     case 'url':
-      return { kind: 'github', target: subject.target };
+      return { kind: 'github', target: subject.target, reviewed: null };
     case 'snippet':
       return { kind: 'snippet', code: subject.code, language: subject.language, improvedCode };
     default:

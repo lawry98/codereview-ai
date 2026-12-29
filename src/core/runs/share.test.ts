@@ -3,13 +3,21 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getBundledRecording } from "../demo/catalog";
 import { InputError } from "../errors";
 import { createRunEmitter, type RunEvent, type RunEventInput } from "../events";
+import { MAX_REVIEWED_SOURCE_BYTES, omitPatch, type ReviewedFile, type ReviewedSource } from "../source/reviewed";
 import { createMemoryStore } from "../store/memory";
 import type { KeyValueStore } from "../store/types";
-import { MAX_RECORDING_BYTES, parseRecording, RUN_RECORDING_VERSION, type RunRecording } from "./recording";
+import {
+  MAX_RECORDING_BYTES,
+  parseRecording,
+  recordingByteLength,
+  RUN_RECORDING_VERSION,
+  type RunRecording,
+} from "./recording";
 import { REDACTED } from "./sanitize";
 import {
   BUNDLED_RECORDING_PREFIX,
   createShareId,
+  fitRecording,
   getRun,
   isShareId,
   loadRun,
@@ -162,7 +170,7 @@ describe("saveRun / loadRun", () => {
     const run = recording(id);
     const result = await saveRun(store, run, { ttlSeconds: 3600, secrets: [], now: new Date(T0) });
     const expiresAt = new Date(T0 + 3600 * 1000).toISOString();
-    expect(result).toEqual({ saved: true, expiresAt });
+    expect(result).toEqual({ saved: true, expiresAt, recording: { ...run, expiresAt } });
     expect(await loadRun(store, id, { now: new Date(T0) })).toEqual({ ...run, expiresAt });
   });
 
@@ -177,7 +185,7 @@ describe("saveRun / loadRun", () => {
     expect(shared.set).toHaveBeenCalledWith(runKey(sharedId), expect.objectContaining({ id: sharedId }), {
       ttlSeconds: THIRTY_DAYS,
     });
-    expect(sharedResult).toEqual({ saved: true, expiresAt: new Date(T0 + THIRTY_DAYS * 1000).toISOString() });
+    expect(sharedResult).toMatchObject({ saved: true, expiresAt: new Date(T0 + THIRTY_DAYS * 1000).toISOString() });
 
     const memory = spyStore("memory");
     const memoryId = createShareId();
@@ -189,7 +197,7 @@ describe("saveRun / loadRun", () => {
     expect(memory.set).toHaveBeenCalledWith(runKey(memoryId), expect.anything(), {
       ttlSeconds: MEMORY_STORE_MAX_TTL_SECONDS,
     });
-    expect(memoryResult).toEqual({ saved: true, expiresAt: new Date(T0 + DAY * 1000).toISOString() });
+    expect(memoryResult).toMatchObject({ saved: true, expiresAt: new Date(T0 + DAY * 1000).toISOString() });
 
     const short = spyStore("memory");
     await saveRun(short, recording(createShareId()), { ttlSeconds: 60, secrets: [] });
@@ -340,5 +348,125 @@ describe("getRun", () => {
     }
     expectUntouched(store);
     expect(getBundledRecording).not.toHaveBeenCalled();
+  });
+});
+
+describe("fitRecording", () => {
+  const file = (path: string, chars: number): ReviewedFile => ({
+    path,
+    previousPath: null,
+    status: "modified",
+    additions: 1,
+    deletions: 0,
+    patch: "+".repeat(chars),
+    omitted: null,
+    truncated: false,
+  });
+  const source: ReviewedSource = {
+    headSha: "3f2a9c41d0b7e6583a1c4d9e2f70b8865d1ac394",
+    title: "Sign users in with a JWT",
+    files: [file("small.ts", 100), file("found.ts", 5_000), file("big.ts", 3_000), file("middle.ts", 1_000)],
+    moreFiles: false,
+  };
+  const found: RunEventInput = {
+    type: "finding",
+    finding: {
+      id: "f1",
+      category: "bug",
+      severity: "warning",
+      file: "found.ts",
+      line: 1,
+      endLine: null,
+      issue: "Wrong",
+      suggestion: "Right",
+      fixedCode: null,
+    },
+  };
+  const failed: RunEventInput = { type: "error", code: "provider_auth", message: "Rejected", retryable: false };
+  const run = recording("rec_1", [found], { source });
+  const size = recordingByteLength(run);
+  /** Paths that still have a patch. */
+  const kept = (fitted: RunRecording | null) =>
+    fitted?.source?.files.flatMap(({ path, patch }) => (patch === null ? [] : [path]));
+
+  it("returns a run that fits as it is", () => {
+    expect(fitRecording(run, size)).toBe(run);
+    const plain = recording("rec_1");
+    expect(fitRecording(plain)).toEqual(plain);
+  });
+
+  it("gives up patches, the largest first and that of a file with a finding last", () => {
+    expect(kept(fitRecording(run, size - 1))).toEqual(["small.ts", "found.ts", "middle.ts"]);
+    expect(kept(fitRecording(run, size - 3_100))).toEqual(["small.ts", "found.ts"]);
+    expect(kept(fitRecording(run, size - 4_050))).toEqual(["found.ts"]);
+    expect(kept(fitRecording(run, size - 4_200))).toEqual([]);
+  });
+
+  it("keeps everything else, in order, and never goes over the limit", () => {
+    for (let maxBytes = size; maxBytes > size - 9_000; maxBytes -= 97) {
+      const fitted = fitRecording(run, maxBytes);
+      expect(fitted && parseRecording(fitted)).toEqual(fitted);
+      expect(recordingByteLength(fitted!)).toBeLessThanOrEqual(maxBytes);
+      expect(fitted).toMatchObject({ events: run.events, source: { headSha: source.headSha, title: source.title } });
+      expect(fitted?.source?.files).toEqual(
+        source.files.map((entry, index) =>
+          fitted?.source?.files[index].patch === null ? omitPatch(entry, "budget") : entry,
+        ),
+      );
+    }
+    expect(run.source).toEqual(source);
+  });
+
+  it("then gives up the list of files, then the source, and then the run", () => {
+    const bare = recording("rec_1", [found]);
+    const listless = { ...source, files: [], moreFiles: true };
+    const withoutPatches = recordingByteLength({ ...run, source: { ...source, files: source.files.map((f) => omitPatch(f, "budget")) } });
+    expect(fitRecording(run, withoutPatches)?.source?.files).toHaveLength(4);
+    expect(fitRecording(run, withoutPatches - 1)).toEqual({ ...bare, source: listless });
+    const listlessSize = recordingByteLength({ ...bare, source: listless });
+    expect(fitRecording(run, listlessSize)?.source).toEqual(listless);
+    expect(fitRecording(run, listlessSize - 1)).toEqual(bare);
+    expect("source" in fitRecording(run, listlessSize - 1)!).toBe(false);
+    expect(fitRecording(run, recordingByteLength(bare) - 1)).toBeNull();
+  });
+
+  it("does not claim missing files for a repository", () => {
+    const repository = recording("rec_1", [], { source: { ...source, title: null, files: [] } });
+    const fitted = fitRecording(repository, recordingByteLength(repository) - 1);
+    expect(fitted).toEqual(recording("rec_1"));
+  });
+
+  it("never keeps the source of a failed run", () => {
+    const body = { events: events([found, failed]) };
+    expect(fitRecording(recording("rec_1", [], { ...body, source }))).toEqual(recording("rec_1", [], body));
+  });
+
+  it("stores a failed run without its source, and a finished one with it", async () => {
+    const store = createMemoryStore({ now: () => T0 });
+    const options = { ttlSeconds: 3600, secrets: [], now: new Date(T0) };
+    const failedId = createShareId();
+    const failedResult = await saveRun(store, recording(failedId, [], { events: events([failed]), source }), options);
+    expect(failedResult.saved && "source" in failedResult.recording).toBe(false);
+    expect(JSON.stringify(await store.get(runKey(failedId)))).not.toContain(source.headSha);
+
+    const id = createShareId();
+    const result = await saveRun(store, recording(id, [found], { source }), options);
+    expect(result.saved && result.recording.source).toEqual(source);
+    expect((await loadRun(store, id, { now: new Date(T0) }))?.source).toEqual(source);
+  });
+
+  it("saves the findings of a run whose patches do not fit next to its events", async () => {
+    const store = createMemoryStore({ now: () => T0 });
+    const large = { ...source, files: Array.from({ length: 12 }, (_, i) => file(`f${i}.ts`, 20_000)).concat(file("found.ts", 20_000)) };
+    expect(large.files.length * 20_000).toBeLessThan(MAX_REVIEWED_SOURCE_BYTES);
+    const blob: RunEventInput = { type: "tool_call", stepId: "s", callId: "c", name: "x", input: "x".repeat(MAX_RECORDING_BYTES - 60_000) };
+    const id = createShareId();
+    const result = await saveRun(store, recording(id, [blob, found], { source: large }), { ttlSeconds: 60, secrets: [] });
+    if (!result.saved) throw new Error("expected the run to be saved");
+    expect(recordingByteLength(result.recording)).toBeLessThanOrEqual(MAX_RECORDING_BYTES);
+    expect(kept(result.recording)).toContain("found.ts");
+    expect(kept(result.recording)!.length).toBeLessThan(13);
+    expect(result.recording.events.some((event) => event.type === "finding")).toBe(true);
+    expect(await store.get(runKey(id))).toEqual(result.recording);
   });
 });

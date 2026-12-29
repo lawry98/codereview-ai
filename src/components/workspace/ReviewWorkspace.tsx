@@ -36,7 +36,6 @@ import { useSheetWidth } from '@/components/workspace/use-sheet-width';
 import { useShortcuts, useShortcutsEnabled } from '@/components/workspace/use-shortcuts';
 import { DESKTOP_QUERY } from '@/hooks/use-media-query';
 import { SEVERITY_LABELS } from '@/lib/categories';
-import type { DemoSourceFile } from '@/lib/demo-source';
 import { formatShortLocation, pluralise } from '@/lib/format';
 import { notify } from '@/lib/notify';
 import type { PlantedBugs } from '@/lib/planted-bugs';
@@ -51,17 +50,9 @@ import {
   type ReviewModel,
 } from '@/lib/review-model';
 import { cn, copyToClipboard } from '@/lib/utils';
-import type { SupportedLanguage } from '@/types';
+import type { WorkspaceSource } from '@/lib/workspace-source';
 
-/** What the source pane has to show. */
-export type WorkspaceSource =
-  | { kind: 'files'; files: readonly DemoSourceFile[] }
-  | { kind: 'files-loading' }
-  | { kind: 'files-error' }
-  /** The code as it was submitted, never the live editor value. */
-  | { kind: 'snippet'; code: string; language: SupportedLanguage; improvedCode: string | null }
-  | { kind: 'github'; target: ReviewTarget }
-  | { kind: 'none' };
+export type { WorkspaceSource };
 
 export interface ReviewWorkspaceProps {
   model: ReviewModel;

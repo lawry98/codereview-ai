@@ -15,6 +15,7 @@ import {
 } from "../events";
 import { createMockProvider } from "../llm/mock";
 import { reviewCode } from "../review/review-code";
+import type { ReviewedSource } from "../source/reviewed";
 import { createRunRecorder, parseRecording, type RunRecording } from "./recording";
 import {
   createRedactingSink,
@@ -667,5 +668,119 @@ describe("redaction and guesses of a configured secret", () => {
     for (const secret of SECRETS) {
       expect(redactText(`x${secret}${TRUNCATION_MARKER}`, SECRETS)).toBe(`x${REDACTED}${TRUNCATION_MARKER}`);
     }
+  });
+});
+
+describe("names: labels, refs, paths and titles", () => {
+  const finding = (overrides: { file?: string; title?: string }): RunEventInput => ({
+    type: "finding",
+    finding: {
+      id: "f1",
+      category: "bug",
+      severity: "warning",
+      file: "src/a.ts",
+      line: 1,
+      endLine: null,
+      issue: "Wrong",
+      suggestion: "Right",
+      fixedCode: null,
+      ...overrides,
+    },
+  });
+  /** A run whose names all end with `text`. */
+  const namedRun = (text: string) =>
+    toRecording(
+      stamp([
+        { type: "step_started", stepId: "source", label: `Fetching o/r@${text}`, kind: "tool" },
+        finding({ file: `src/${text}`, title: text }),
+        ...errorRun("no-secret").slice(1),
+      ]),
+      { target: { kind: "github_repo", owner: "o", repo: "r", ref: text }, label: `o/r@${text}` },
+    );
+
+  it("never tell whether they hold the start of a server secret: such a run is saved as it is", () => {
+    for (const secret of [SERVER_SECRET, `${ANTHROPIC_KEY.slice(0, 13)}Q-w-E-r-T-y`]) {
+      for (let length = MIN_CUT_PREFIX_LENGTH; length < 19; length += 1) {
+        for (const start of [secret.slice(0, length), `x${secret.slice(0, length)}`]) {
+          const run = namedRun(start);
+          expect(sanitizeRecording(run, { secrets: [secret] }), start).toEqual(run);
+          // A wrong guess gives the same answer.
+          const wrong = namedRun(`${start.slice(0, -1)}_`);
+          expect(sanitizeRecording(wrong, { secrets: [secret] })).toEqual(wrong);
+        }
+      }
+    }
+  });
+
+  it("do not use cutSecrets either, only the texts of the events do", () => {
+    const run = namedRun(CUT_KEY.slice(0, 12));
+    expect(sanitizeRecording(run, { secrets: [], cutSecrets: [CUT_KEY] })).toEqual(run);
+    const forwarded: RunEvent[] = [];
+    run.events.forEach(createRedactingSink((event) => forwarded.push(event), [], { cutSecrets: [CUT_KEY] }));
+    expect(forwarded).toEqual(run.events);
+  });
+
+  it("are redacted when they hold a whole secret", () => {
+    const run = { ...namedRun("main"), label: `o/r ${CUT_KEY}` };
+    const [step, reported] = stamp([
+      { type: "step_started", stepId: "source", label: `Fetching ${CUT_KEY}`, kind: "tool" },
+      finding({ file: `src/${CUT_KEY}.ts`, title: `Key ${CUT_KEY} is logged` }),
+    ]);
+    const events = [step, reported, ...run.events.slice(2)];
+    for (const options of [{ secrets: [CUT_KEY] }, { secrets: [], cutSecrets: [CUT_KEY] }]) {
+      const sanitized = sanitizeRecording({ ...run, events }, options);
+      expect(JSON.stringify(sanitized)).not.toContain(CUT_KEY);
+      expect(sanitized.label).toBe(`o/r ${REDACTED}`);
+      expect(sanitized.events[1]).toMatchObject({
+        finding: { file: `src/${REDACTED}.ts`, title: `Key ${REDACTED} is logged` },
+      });
+    }
+  });
+
+  it("keeps a title within its cap when redaction makes it longer, instead of dropping the finding", () => {
+    const short = "pw-12345";
+    const title = `${"t".repeat(80 - short.length)}${short}`;
+    const run = { ...namedRun("main"), events: stamp([finding({ title }), ...errorRun("x").slice(1)]) };
+    const sanitized = sanitizeRecording(run, { secrets: [short] });
+    expect(sanitized.events[0]).toMatchObject({ finding: { title: `${"t".repeat(70)}${REDACTED}` } });
+    const forwarded: RunEvent[] = [];
+    run.events.forEach(createRedactingSink((event) => forwarded.push(event), [short]));
+    expect(forwarded).toEqual(sanitized.events);
+  });
+
+  it("gives a finding without a title none", () => {
+    const run = { ...namedRun("main"), events: stamp([finding({}), ...errorRun("x").slice(1)]) };
+    expect(JSON.stringify(sanitizeRecording(run, { secrets: [] }))).toBe(JSON.stringify(run));
+  });
+});
+
+describe("the reviewed source of a recording", () => {
+  it("keeps every line of its patches in place", () => {
+    const patch = ["@@ -1,1 +1,6 @@", ...pem("").split("\n").map((line) => `+${line}`), "+const after = 1;", " end"].join("\n");
+    const source: ReviewedSource = {
+      headSha: "3f2a9c41d0b7e6583a1c4d9e2f70b8865d1ac394",
+      title: `Add ${GITHUB_TOKEN}`,
+      files: [
+        {
+          path: `src/${SERVER_SECRET}.ts`,
+          previousPath: null,
+          status: "added",
+          additions: 6,
+          deletions: 0,
+          patch,
+          omitted: null,
+          truncated: false,
+        },
+      ],
+      moreFiles: false,
+    };
+    const sanitized = sanitizeRecording(toRecording(stamp(errorRun("x")), { source }), { secrets: [SERVER_SECRET] });
+    const lines = sanitized.source?.files[0].patch?.split("\n") ?? [];
+    expect(lines).toHaveLength(patch.split("\n").length);
+    expect(lines.slice(1, -2)).toEqual(pem("").split("\n").map(() => `+${REDACTED}`));
+    expect(lines.slice(-2)).toEqual(["+const after = 1;", " end"]);
+    expect(sanitized.source).toMatchObject({ headSha: source.headSha, title: `Add ${REDACTED}` });
+    expect(sanitized.source?.files[0].path).toBe(`src/${REDACTED}.ts`);
+    expect(sanitizeRecording(sanitized, { secrets: [SERVER_SECRET] })).toEqual(sanitized);
   });
 });

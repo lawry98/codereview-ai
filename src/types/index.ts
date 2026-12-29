@@ -5,7 +5,7 @@
  * This module is imported by client components of every page, so all of core is `import type` here: the `@/core` barrel
  * pulls in the provider SDKs, and `@/core/review/schema` the schema library.
  */
-import type { Byok, ProviderId, ReviewResultWithIds } from '@/core';
+import type { Byok, ProviderId, ReviewResultWithIds, TokenUsage } from '@/core';
 import type { FindingWithId, LanguageId } from '@/core/review/schema';
 
 // Core analysis types
@@ -38,6 +38,10 @@ export interface RateLimitInfo {
 export interface AnalyzeResponse extends AnalysisResponse {
   /** Demo credits left today after this review; absent for BYOK reviews, which are not capped. */
   rateLimit?: RateLimitInfo;
+  /** Tokens of every provider call for this review. */
+  usage?: TokenUsage;
+  /** What they cost in USD at list price; absent when that is not known, and for simulated reviews. */
+  costUsd?: number;
 }
 
 // UI types

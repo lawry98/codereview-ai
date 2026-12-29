@@ -19,26 +19,26 @@
 import { SourceError } from "../errors";
 import { utf8ByteLength } from "../source/memory";
 import { BINARY_SNIFF_CHARS, isProbablyBinary, normaliseSourcePath } from "../source/paths";
-import type {
-  ChangedFile,
-  ChangedFileStatus,
-  CodeSource,
-  FileContent,
-  GitHubPrTarget,
-  GitHubRepoTarget,
-  GitHubTarget,
-  SourceCallOptions,
-  SourceFile,
-  SourceInfo,
+import {
+  PATCH_TRUNCATED_MARKER,
+  type ChangedFile,
+  type ChangedFileStatus,
+  type CodeSource,
+  type FileContent,
+  type GitHubPrTarget,
+  type GitHubRepoTarget,
+  type GitHubTarget,
+  type SourceCallOptions,
+  type SourceFile,
+  type SourceInfo,
 } from "../source/types";
 import { type GitHubClient, toSourceError } from "./client";
 import { formatTargetLabel } from "./url";
 
+export { PATCH_TRUNCATED_MARKER };
+
 /** Longest patch kept per changed file, in characters (truncation marker included). */
 export const MAX_PATCH_CHARS = 20_000;
-
-/** Last line of a patch cut at `MAX_PATCH_CHARS`. */
-export const PATCH_TRUNCATED_MARKER = "... (patch truncated)";
 
 /** Default cap on the changed files read from a pull request (GitHub itself lists at most 3,000). */
 export const DEFAULT_MAX_CHANGED_FILES = 300;

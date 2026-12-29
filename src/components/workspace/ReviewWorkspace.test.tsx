@@ -30,7 +30,7 @@ function props(model: ReviewModel, overrides: Partial<ReviewWorkspaceProps> = {}
     model,
     title: 'acme/projects-api#42',
     target: PR,
-    source: { kind: 'github', target: PR },
+    source: { kind: 'github', target: PR, reviewed: null },
     playback: 'live',
     shareId: null,
     actions: { newReview: { label: 'New review', onClick: () => {} } },

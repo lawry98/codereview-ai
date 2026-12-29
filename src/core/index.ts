@@ -12,10 +12,10 @@
  * sandbox adapters (`node:child_process` for Docker; the Vercel Sandbox SDK is only ever loaded lazily, when that
  * adapter is used): server code (Node runtime) only. Client components that need schemas or constants (e.g.
  * `LANGUAGE_IDS`, `MAX_CODE_LENGTH`, `RUN_STOP_REASONS`) should import the SDK-free modules directly
- * (`@/core/review/schema`, `@/core/events`,
- * `@/core/source/types`, `@/core/agent/types`, `@/core/agent/specialists`, `@/core/agent/report`,
- * `@/core/sandbox/types`, `@/core/runs/recording`, `@/core/byok`, `@/core/runs/replay`,
- * `@/core/evals/{published,schema,rules}`, `@/core/llm/pricing`), and use `import type` for types.
+ * (`@/core/review/schema`, `@/core/review/title`, `@/core/events`, `@/core/source/types`, `@/core/source/reviewed`,
+ * `@/core/agent/types`, `@/core/agent/specialists`, `@/core/agent/report`, `@/core/sandbox/types`,
+ * `@/core/runs/recording`, `@/core/byok`, `@/core/runs/replay`, `@/core/evals/{published,schema,rules}`,
+ * `@/core/llm/pricing`), and use `import type` for types.
  */
 
 // Review engine
@@ -29,7 +29,7 @@ export {
 } from "./review/review-code";
 export { buildReviewSystemPrompt, buildReviewUserPrompt, neutraliseFenceTags } from "./review/prompt";
 
-// Review schemas
+// Review schemas and finding titles
 export {
   FINDING_CATEGORIES,
   FindingSchema,
@@ -37,17 +37,21 @@ export {
   groupFindingsByCategory,
   LANGUAGE_IDS,
   MAX_CODE_LENGTH,
+  ModelFindingSchema,
   ReviewInputSchema,
   ReviewResultSchema,
   SEVERITIES,
+  toFinding,
   type Finding,
   type FindingCategory,
   type FindingWithId,
   type LanguageId,
+  type ModelFinding,
   type ReviewInput,
   type ReviewResult,
   type Severity,
 } from "./review/schema";
+export { findingHeadline, MAX_FINDING_TITLE_CHARS, normaliseTitle, shortLine } from "./review/title";
 
 // Agent review of a GitHub pull request or repository (P1) or a demo example (P2), in either review mode (P4), and of
 // a source the surface built itself (P5 `reviewSource`). The local directory source (`source/local`, Node fs) is
@@ -205,6 +209,7 @@ export {
   DemoTargetSchema,
   GitHubTargetSchema,
   MAX_DEMO_SLUG_LENGTH,
+  PATCH_TRUNCATED_MARKER,
   ReviewTargetSchema,
   SOURCE_KINDS,
   type ChangedFile,
@@ -222,6 +227,25 @@ export {
   type SourceInfo,
   type SourceKind,
 } from "./source/types";
+// The commit and the diff a review of a public GitHub target looked at; never part of the run events
+export {
+  buildReviewedSource,
+  fitPatches,
+  jsonByteLength,
+  MAX_REVIEWED_FILES,
+  MAX_REVIEWED_LIST_BYTES,
+  MAX_REVIEWED_PATCH_CHARS,
+  MAX_REVIEWED_SOURCE_BYTES,
+  MAX_REVIEWED_TITLE_CHARS,
+  observeReviewedSource,
+  omitPatch,
+  PATCH_OMISSIONS,
+  ReviewedFileSchema,
+  ReviewedSourceSchema,
+  type PatchOmission,
+  type ReviewedFile,
+  type ReviewedSource,
+} from "./source/reviewed";
 
 // GitHub (P1)
 export {
@@ -334,7 +358,15 @@ export {
 // Providers
 export { createProvider, type CreateProviderOptions } from "./llm";
 export { createMockProvider, MOCK_MODEL, type MockProvider, type MockProviderOptions } from "./llm/mock";
-export { ANY_MODEL, costUsd, getModelPrice, ModelPriceSchema, PRICE_TABLE, type ModelPrice } from "./llm/pricing";
+export {
+  ANY_MODEL,
+  costUsd,
+  getModelPrice,
+  ModelPriceSchema,
+  PRICE_TABLE,
+  runCostUsd,
+  type ModelPrice,
+} from "./llm/pricing";
 export type {
   AssistantMessage,
   AssistantPart,
@@ -441,15 +473,18 @@ export {
   SECRET_PATTERNS,
   TRUNCATION_MARKER,
   type RedactOptions,
+  type SanitizeRecordingOptions,
   type SecretList,
   type SecretPattern,
 } from "./runs/sanitize";
+export { redactPatch, redactReviewedSource } from "./runs/redact-patch";
 export { recordRun, type RecordRunOptions } from "./runs/record";
 
 // Share links and replay pacing (P2)
 export {
   BUNDLED_RECORDING_PREFIX,
   createShareId,
+  fitRecording,
   getRun,
   isShareId,
   loadRun,

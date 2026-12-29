@@ -1,9 +1,13 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { InputError } from "../errors";
 import { createRunEmitter, RunEventSchema, type RunEvent, type RunEventInput } from "../events";
+import { DEFAULT_DEMO_RECORDINGS_ROOT } from "../demo/fs";
 import { createMockProvider } from "../llm/mock";
 import { reviewCode } from "../review/review-code";
+import type { ReviewedSource } from "../source/reviewed";
 import {
   createRunRecorder,
   MAX_RECORDING_BYTES,
@@ -81,6 +85,68 @@ function issuesOf(value: unknown): string[] {
   expect(result.success).toBe(false);
   return result.success ? [] : result.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
 }
+
+describe("the reviewed source and finding titles", () => {
+  const source: ReviewedSource = {
+    headSha: "3f2a9c41d0b7e6583a1c4d9e2f70b8865d1ac394",
+    title: "Sign users in with a JWT",
+    files: [
+      {
+        path: "src/a.ts",
+        previousPath: null,
+        status: "modified",
+        additions: 1,
+        deletions: 1,
+        patch: "@@ -1 +1 @@\n-a\n+b",
+        omitted: null,
+        truncated: false,
+      },
+    ],
+    moreFiles: false,
+  };
+  const meta = {
+    id: "rec_1",
+    target: { kind: "github_pr", owner: "o", repo: "r", number: 1 },
+    label: "o/r#1",
+    provider: "mock",
+    model: "mock-1",
+    simulated: true,
+  } as const;
+
+  it("keeps recordings from before byte for byte", async () => {
+    const old = JSON.stringify(recording(stamp([...body, done])));
+    expect(JSON.stringify(parseRecording(JSON.parse(old)))).toBe(old);
+
+    const names = (await readdir(DEFAULT_DEMO_RECORDINGS_ROOT)).filter((name) => name.endsWith(".json"));
+    expect(names.length).toBeGreaterThanOrEqual(6);
+    for (const name of names) {
+      const raw: unknown = JSON.parse(await readFile(join(DEFAULT_DEMO_RECORDINGS_ROOT, name), "utf8"));
+      expect(JSON.stringify(parseRecording(raw)), name).toBe(JSON.stringify(raw));
+    }
+  });
+
+  it("holds the source next to the events", () => {
+    const valid = recording(stamp([...body, done]), { source });
+    expect(parseRecording(valid)).toEqual(valid);
+    expect(JSON.stringify(parseRecording(JSON.parse(JSON.stringify(valid))))).toBe(JSON.stringify(valid));
+    expect(parseRecording({ ...valid, source: { ...source, headSha: "main" } })).toBeNull();
+    expect(parseRecording({ ...valid, source: null })).toBeNull();
+  });
+
+  it("is written by the recorder only when there is one", () => {
+    const recorder = createRunRecorder();
+    for (const event of stamp([...body, done])) recorder.sink(event);
+    expect(recorder.toRecording({ ...meta, source }).source).toEqual(source);
+    expect("source" in recorder.toRecording(meta)).toBe(false);
+    expect("source" in recorder.toRecording({ ...meta, source: null })).toBe(false);
+    expect("source" in recorder.toRecording({ ...meta, source: undefined })).toBe(false);
+  });
+
+  it("is dropped by a server that does not know it yet, and the rest still loads", () => {
+    const older = RunRecordingSchema.safeParse({ ...recording(stamp([...body, done])), later: { any: 1 } });
+    expect(older.success && "later" in older.data).toBe(false);
+  });
+});
 
 describe("RunRecordingSchema", () => {
   it("accepts a complete, consistent run", () => {

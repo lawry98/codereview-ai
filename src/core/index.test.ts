@@ -171,6 +171,31 @@ describe("core public API", () => {
     expect(core.redactText(`key ${secret}`, core.secretValues(config))).toBe("key [REDACTED]");
   });
 
+  it("exposes finding titles, the reviewed source, patch redaction and the cost of a run", () => {
+    for (const name of [
+      "normaliseTitle",
+      "findingHeadline",
+      "shortLine",
+      "toFinding",
+      "buildReviewedSource",
+      "observeReviewedSource",
+      "omitPatch",
+      "redactPatch",
+      "redactReviewedSource",
+      "fitRecording",
+      "runCostUsd",
+    ]) {
+      expect(typeof core[name as keyof typeof core], name).toBe("function");
+    }
+    expect(core.MAX_FINDING_TITLE_CHARS).toBe(80);
+    expect(core.MAX_REVIEWED_SOURCE_BYTES).toBe(256 * 1024);
+    expect(core.MAX_REVIEWED_PATCH_CHARS).toBe(24_000);
+    expect(core.PATCH_OMISSIONS).toEqual(["unavailable", "budget", "redacted"]);
+    expect(core.PATCH_TRUNCATED_MARKER).toBe("... (patch truncated)");
+    expect(core.ModelFindingSchema.shape.title.parse(undefined)).toBeNull();
+    expect(core.ReviewedSourceSchema.safeParse({}).success).toBe(false);
+  });
+
   it("exposes demo credits, BYOK, share links and replay pacing (P2)", async () => {
     for (const name of [
       "consumeCredit",

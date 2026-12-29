@@ -400,7 +400,7 @@ describe('SourcePane with the files of a demo', () => {
 
 describe('SourcePane without code', () => {
   const github = (target: ReviewTarget, props: Partial<SourcePaneProps> = {}) =>
-    setup({ source: { kind: 'github', target }, openedFiles: rich().openedFiles, ...props });
+    setup({ source: { kind: 'github', target, reviewed: null }, openedFiles: rich().openedFiles, ...props });
 
   it('is a report by file with every note open, and never shows a diff or a line of the source', () => {
     const { container } = github(REPO);
@@ -445,7 +445,7 @@ describe('SourcePane without code', () => {
     const { rerender } = github(REPO, { findings: [], selectedId: null, openedFiles: [], running: true });
     expect(screen.getByText('Files are listed here as the reviewer opens them.')).toBeInTheDocument();
     expect(screen.queryByText(aboutCode)).not.toBeInTheDocument();
-    const running = { source: { kind: 'github', target: REPO }, openedFiles, running: true } as const;
+    const running = { source: { kind: 'github', target: REPO, reviewed: null }, openedFiles, running: true } as const;
     rerender(pane({ ...running, findings: [], selectedId: null }));
     expect(paths()).toEqual([AUTH, PROJECTS, 'src/config.js']);
     expect(screen.getByText('Read lines 1 to 92')).toBeInTheDocument();
@@ -474,7 +474,7 @@ describe('SourcePane without code', () => {
     const { rerender } = github(REPO);
     await user.click(screen.getByRole('button', { name: AUTH }));
     expect(note('f1')).toBeNull();
-    const again = { source: { kind: 'github', target: REPO }, openedFiles: rich().openedFiles } as const;
+    const again = { source: { kind: 'github', target: REPO, reviewed: null }, openedFiles: rich().openedFiles } as const;
     rerender(pane({ ...again, openRequest: { id: 'f1' } }));
     expect(note('f1')).toBeInTheDocument();
   });
@@ -491,16 +491,16 @@ describe('SourcePane without code', () => {
     const onlyAuth = KEPT.filter((view) => view.finding.file === AUTH);
     const { rerender } = github(REPO, { findings: onlyAuth });
     expect(screen.getByRole('heading', { name: 'Also opened, no findings' }).nextElementSibling).toHaveTextContent(PROJECTS);
-    rerender(pane({ source: { kind: 'github', target: REPO }, openedFiles: rich().openedFiles, findings: onlyAuth, filtered: true }));
+    rerender(pane({ source: { kind: 'github', target: REPO, reviewed: null }, openedFiles: rich().openedFiles, findings: onlyAuth, filtered: true }));
     expect(screen.getByRole('heading', { name: 'Also opened' })).toBeInTheDocument();
-    rerender(pane({ source: { kind: 'github', target: REPO }, openedFiles: rich().openedFiles, findings: [], selectedId: null }));
+    rerender(pane({ source: { kind: 'github', target: REPO, reviewed: null }, openedFiles: rich().openedFiles, findings: [], selectedId: null }));
     expect(screen.getByRole('heading', { name: 'The agent opened these files and reported nothing in them.' })).toBeInTheDocument();
   });
 
   it('says so when there is nothing to list', () => {
-    const { rerender } = setup({ source: { kind: 'github', target: PR }, findings: [], openedFiles: [], selectedId: null });
+    const { rerender } = setup({ source: { kind: 'github', target: PR, reviewed: null }, findings: [], openedFiles: [], selectedId: null });
     expect(screen.getByText('There are no findings to show.')).toBeInTheDocument();
-    rerender(pane({ source: { kind: 'github', target: PR }, findings: [], openedFiles: [], selectedId: null, filtered: true }));
+    rerender(pane({ source: { kind: 'github', target: PR, reviewed: null }, findings: [], openedFiles: [], selectedId: null, filtered: true }));
     expect(screen.getByText('No findings match the filters.')).toBeInTheDocument();
   });
 

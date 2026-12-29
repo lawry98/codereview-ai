@@ -164,6 +164,29 @@ export function costUsd(usage: TokenUsage, price: ModelPrice): number {
   );
 }
 
+/**
+ * What one finished run cost in USD at list price, rounded to 6 decimals. Undefined when that is not fully known: for a
+ * simulated run (its tokens are estimates and cost nothing), without tokens, and unless one price applies to every model
+ * that answered. `models` names all of them, as the provider reported them; snapshots of one model count as one.
+ *
+ * Store the result with the run. A price can change later, and then this is no longer what the run cost.
+ */
+export function runCostUsd(input: {
+  provider: ProviderId;
+  simulated: boolean;
+  usage: TokenUsage;
+  models: readonly string[];
+}): number | undefined {
+  const { provider, simulated, usage, models } = input;
+  if (simulated || provider === "mock") return undefined;
+  if (usage.inputTokens === 0 && usage.outputTokens === 0) return undefined;
+  const prices = new Set(models.map((model) => getModelPrice(provider, model)));
+  const [price] = prices;
+  if (prices.size !== 1 || !price) return undefined;
+  const cost = Math.round(costUsd(usage, price) * 1e6) / 1e6;
+  return Number.isFinite(cost) && cost >= 0 ? cost : undefined;
+}
+
 /** Highest USD rate per single input-side token (plain input, cache read or cache write): the worst case for a request. */
 export function maxInputRatePerToken(price: ModelPrice): number {
   return Math.max(price.inputPerMTok, price.cacheReadPerMTok, price.cacheWritePerMTok) / TOKENS_PER_MTOK;
