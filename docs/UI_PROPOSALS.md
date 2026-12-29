@@ -7,7 +7,7 @@ interface does not hint at them. Each one names what it would need, so it can be
 
 | Proposal | Why | What it needs |
 | --- | --- | --- |
-| Record the demo examples with a real model | The bundled recordings come from the Mock provider, which only matches patterns, so they miss most of the planted bugs. The demo undersells the reviewer | A provider key and `npm run record`. No interface work |
+| Record the demo examples with a real model | The bundled recordings come from the Mock provider, which only matches patterns, so they miss most of the planted bugs. The demo undersells the reviewer | A provider key and `npm run record -- --live`. No interface work |
 | Show the diff for GitHub reviews | GitHub runs list each finding with a link to its lines, because the browser never receives the source. Demo and pasted code already show findings in the code | The changed files' patches in the event stream, or a read-only route that fetches them |
 | Keep a finished review after a reload | Reloading `/` loses the review, although its share link still works | Replacing the address with `/r/<id>` when a run finishes. It puts the share id in the browser history, which is a product decision |
 
