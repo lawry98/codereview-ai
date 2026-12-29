@@ -3,9 +3,10 @@
  * recordings, and BYOK event streams (`createRedactingSink`). Two layers:
  *
  * 1. exact values the server knows: the request's BYOK key and `secretValues(config)` (each trimmed, >= 8 chars,
- *    longest first, so a key that contains another is replaced whole). Core cuts event texts at their caps before
- *    they reach this module, so the start of such a value that a cut left behind is redacted too (see
- *    `redactCutSecrets`);
+ *    longest first, so a key that contains another is replaced whole). They are matched whole only: whoever writes the
+ *    text also sees the result, so hiding a part of a server secret would confirm a guess of that part. Core cuts
+ *    event texts at their caps before they reach this module, so for the requester's own key only (`cutSecrets`) the
+ *    start that a cut left behind is redacted too (see `redactCutSecrets`);
  * 2. key-shaped patterns (`SECRET_PATTERNS`), so a credential that appears in reviewed code or a model's output is
  *    not republished through a share link either.
  *
@@ -32,7 +33,7 @@ export const REDACTED = "[REDACTED]";
 /** Exact secret values shorter than this (after trimming) are ignored: too short to replace safely. */
 export const MIN_SECRET_LENGTH = 8;
 
-/** Exact secret values at least this long (after trimming) are also redacted when a cut kept only their start. */
+/** `cutSecrets` values at least this long (after trimming) are also redacted when a cut kept only their start. */
 export const MIN_CUT_SECRET_LENGTH = 12;
 
 /** Shortest start of such a secret that is redacted at a cut; shorter overlaps are too likely to be accidental. */
@@ -43,6 +44,14 @@ export const TRUNCATION_MARKER = "\u2026";
 
 /** Exact secret values to redact. Empty, short and missing (`null`/`undefined`) entries are ignored. */
 export type SecretList = readonly (string | null | undefined)[];
+
+export interface RedactOptions {
+  /**
+   * Secrets whose start is also redacted where a cut left only that. Only values the requester supplied (their own
+   * BYOK key), never a server secret: the output would tell the requester whether they guessed its start.
+   */
+  cutSecrets?: SecretList;
+}
 
 export interface SecretPattern {
   readonly name: string;
@@ -61,8 +70,8 @@ export const SECRET_PATTERNS: readonly SecretPattern[] = Object.freeze([
   { name: "github_fine_grained_pat", regex: new RegExp(`${START}github_pat_[A-Za-z0-9_]{20,}`, "g") },
   { name: "aws_access_key_id", regex: new RegExp(`${START}AKIA[0-9A-Z]{16}`, "g") },
   { name: "slack_token", regex: new RegExp(`${START}xox[abposr]-[A-Za-z0-9-]{10,}`, "g") },
-  // The token only: "Authorization: Bearer [REDACTED]" stays readable.
-  { name: "bearer_token", regex: /(?<=\b[Bb]earer\s+)[A-Za-z0-9._~+/=-]{20,}/g },
+  // The token only: "Authorization: Bearer [REDACTED]" stays readable. Bounded: `\s+` is quadratic on long blanks.
+  { name: "bearer_token", regex: /(?<=\b[Bb]earer\s{1,8})[A-Za-z0-9._~+/=-]{20,}/g },
   // A whole PEM private-key block; an unterminated one (cut by truncation) is redacted up to its last base64 line.
   {
     name: "private_key_block",
@@ -135,9 +144,9 @@ function redactCutSecrets(text: string, cuttable: readonly string[]): string {
   return out + text.slice(copied);
 }
 
-function createRedactor(secrets: SecretList): Redactor {
-  const exact = exactSecrets(secrets);
-  const cuttable = exact.filter((secret) => secret.length >= MIN_CUT_SECRET_LENGTH);
+function createRedactor(secrets: SecretList, { cutSecrets = [] }: RedactOptions = {}): Redactor {
+  const exact = exactSecrets([...secrets, ...cutSecrets]);
+  const cuttable = exactSecrets(cutSecrets).filter((secret) => secret.length >= MIN_CUT_SECRET_LENGTH);
   return (text) => {
     // Before the exact pass, so a shorter secret inside a cut start cannot split it into unrecognisable pieces.
     let out = cuttable.length > 0 ? redactCutSecrets(text, cuttable) : text;
@@ -150,12 +159,12 @@ function createRedactor(secrets: SecretList): Redactor {
 }
 
 /**
- * Replaces the start of an exact secret (>= 12 chars) that a cut left behind (>= 8 chars, ending the text or followed
- * by `TRUNCATION_MARKER`), then the exact `secrets` (trimmed, >= 8 chars, longest first) and then every
- * `SECRET_PATTERNS` match.
+ * Replaces the start of an `options.cutSecrets` value (>= 12 chars) that a cut left behind (>= 8 chars, ending the text
+ * or followed by `TRUNCATION_MARKER`), then every whole `secrets` and `cutSecrets` value (trimmed, >= 8 chars, longest
+ * first) and then every `SECRET_PATTERNS` match.
  */
-export function redactText(text: string, secrets: SecretList): string {
-  return createRedactor(secrets)(text);
+export function redactText(text: string, secrets: SecretList, options?: RedactOptions): string {
+  return createRedactor(secrets, options)(text);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -195,8 +204,8 @@ function redactValue(value: unknown, redact: Redactor, seen: WeakMap<object, unk
  * Deep copy of `value` with every string value passed through `redactText`. Object keys, numbers, booleans and
  * `null` are kept as they are; `value` is not mutated.
  */
-export function redactSecrets<T>(value: T, secrets: SecretList): T {
-  return redactValue(value, createRedactor(secrets), new WeakMap()) as T;
+export function redactSecrets<T>(value: T, secrets: SecretList, options?: RedactOptions): T {
+  return redactValue(value, createRedactor(secrets, options), new WeakMap()) as T;
 }
 
 /**
@@ -240,8 +249,8 @@ function redactEvent(event: RunEvent, redact: Redactor): unknown {
  * Wraps `sink` so each event is redacted and re-validated with `RunEventSchema` before it is forwarded (used for
  * BYOK streams). An event that redaction made invalid is dropped rather than forwarded unredacted or malformed.
  */
-export function createRedactingSink(sink: RunEventSink, secrets: SecretList): RunEventSink {
-  const redact = createRedactor(secrets);
+export function createRedactingSink(sink: RunEventSink, secrets: SecretList, options?: RedactOptions): RunEventSink {
+  const redact = createRedactor(secrets, options);
   return (event) => {
     const result = RunEventSchema.safeParse(redactEvent(event, redact));
     if (result.success) sink(result.data);
@@ -252,8 +261,11 @@ export function createRedactingSink(sink: RunEventSink, secrets: SecretList): Ru
  * Redacted copy of `recording` (metadata, target and every event), re-validated with `RunRecordingSchema`. Every
  * stored or shared run goes through this. Throws `InputError` (with `issues`) if redaction leaves an invalid run.
  */
-export function sanitizeRecording(recording: RunRecording, options: { secrets: SecretList }): RunRecording {
-  const redact = createRedactor(options.secrets);
+export function sanitizeRecording(
+  recording: RunRecording,
+  options: { secrets: SecretList } & RedactOptions,
+): RunRecording {
+  const redact = createRedactor(options.secrets, options);
   const copy = redactValue({ ...recording, events: [] }, redact, new WeakMap()) as Record<string, unknown>;
   const label = typeof copy.label === "string" ? fitCap(copy.label, MAX_RECORDING_LABEL_LENGTH) : copy.label;
   const result = RunRecordingSchema.safeParse({

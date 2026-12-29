@@ -17,13 +17,14 @@ import {
   MAX_SHARE_TTL_DAYS,
   MIN_DEMO_SIGNING_SECRET_LENGTH,
   MIN_MCP_AUTH_TOKEN_LENGTH,
+  MIN_REDACTED_SECRET_LENGTH,
   SANDBOX_PROVIDER_SETTINGS,
   secretValues,
   type Env,
 } from "./config";
 import { ConfigError } from "./errors";
 
-const ANTHROPIC_KEY = "sk-ant-test-secret";
+const ANTHROPIC_KEY = "sk-ant-test-secret-key";
 const OPENAI_KEY = "sk-openai-test-secret";
 const GITHUB_TOKEN = "ghp_test-secret-token";
 const UPSTASH_TOKEN = "upstash-test-secret-token";
@@ -611,6 +612,12 @@ describe("secretValues", () => {
 
   it("ignores the Upstash token when the memory store is used", () => {
     expect(secretValues(getConfig({ UPSTASH_REDIS_REST_TOKEN: UPSTASH_TOKEN }))).toEqual([]);
+  });
+
+  it("leaves out values short enough to be guessed", () => {
+    const secret = "w".repeat(MIN_REDACTED_SECRET_LENGTH);
+    expect(secretValues(getConfig({ GITHUB_APP_WEBHOOK_SECRET: secret }))).toEqual([secret]);
+    expect(secretValues(getConfig({ GITHUB_APP_WEBHOOK_SECRET: secret.slice(1) }))).toEqual([]);
   });
 
   it("deduplicates values shared by several variables", () => {

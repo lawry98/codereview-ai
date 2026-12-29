@@ -66,7 +66,7 @@ export async function POST(request: NextRequest) {
   return sseResponse(
     async (send, signal) => {
       const recorder = createRunRecorder();
-      const live: RunEventSink = byokKey ? createRedactingSink(send, [byokKey]) : send;
+      const live: RunEventSink = byokKey ? createRedactingSink(send, [byokKey], { cutSecrets: [byokKey] }) : send;
       const emit: RunEventSink = (event) => {
         recorder.sink(event);
         live(event);
@@ -92,6 +92,7 @@ export async function POST(request: NextRequest) {
         provider,
         config,
         secrets: [byokKey, ...secretValues(config)],
+        cutSecrets: [byokKey],
       });
     },
     { signal: request.signal, headers: { ...headers, [SHARE_ID_HEADER]: shareId } }
@@ -162,6 +163,8 @@ interface ShareLinkMeta {
   config: Pick<CoreConfig, 'share'>;
   /** The BYOK key (if any) and every configured secret: redacted from the stored run. */
   secrets: readonly (string | null)[];
+  /** The BYOK key only, never a configured secret (see `RedactOptions`): its cut starts are redacted too. */
+  cutSecrets: readonly (string | null)[];
 }
 
 /**
@@ -185,7 +188,11 @@ async function saveShareLink(store: KeyValueStore, recorder: RunRecorder, meta: 
       model: runBy.model,
       simulated: runBy.simulated,
     });
-    const result = await saveRun(store, recording, { ttlSeconds: meta.config.share.ttlSeconds, secrets: meta.secrets });
+    const result = await saveRun(store, recording, {
+      ttlSeconds: meta.config.share.ttlSeconds,
+      secrets: meta.secrets,
+      cutSecrets: meta.cutSecrets,
+    });
     if (!result.saved) console.warn('Review run not saved as a share link:', result.reason);
   } catch (error) {
     console.error('Failed to save the review run:', error instanceof Error ? error.name : 'non-Error value thrown');

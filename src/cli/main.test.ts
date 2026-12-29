@@ -473,6 +473,18 @@ describe("runCli: run errors, redaction and cancellation", () => {
     }
   });
 
+  it("prints the same whether or not a text ends in the start of a configured secret", async () => {
+    const printed = async (text: string) => {
+      const env = { ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY };
+      const run = await cli(["--demo", DEMO_SLUG, "--json"], { env, createProvider: () => echoingProvider(text) });
+      return JSON.stringify(jsonReport(run.stdout).summary).replaceAll(text, "<text>");
+    };
+    for (const length of [8, 13, 20, FAKE_ANTHROPIC_KEY.length - 1]) {
+      const start = `x${FAKE_ANTHROPIC_KEY.slice(0, length)}`;
+      expect(await printed(start), `${length} characters`).toBe(await printed(`${start.slice(0, -1)}0`));
+    }
+  });
+
   it("exits 130 without a report when the signal is already aborted", async () => {
     const controller = new AbortController();
     controller.abort();

@@ -736,6 +736,46 @@ describe('POST /api/review with a personal API key (BYOK)', () => {
   });
 });
 
+describe('POST /api/review with configured server secrets', () => {
+  const SERVER_KEY = ['sk', 'ant', 'api03', 'Qz7Lm4Xp9Rt2Vb6'.repeat(3)].join('-');
+  const SERVER_TOKEN = ['github', 'pat', '11Hq4Zt8Lm2Vb6Nc0Xs5'.repeat(2)].join('_');
+  const SHORT_SECRET = 'webhook-secret';
+
+  /** What the visitor sees of a run on branch `ref`: the run's text with `ref` blanked, or null when none is saved. */
+  async function visibleRun(ref: string): Promise<string | null> {
+    const byok = { provider: 'anthropic', apiKey: BYOK_KEY };
+    const response = await post({ url: `https://github.com/octo/hello/tree/${ref}`, byok });
+    expect(response.status).toBe(200);
+    await readStream(response);
+    const run = await storedRun(shareIdOf(response));
+    return run && JSON.stringify({ target: run.target, label: run.label }).replaceAll(ref, '<ref>');
+  }
+
+  it.each([
+    ['ANTHROPIC_API_KEY', SERVER_KEY],
+    ['GITHUB_TOKEN', SERVER_TOKEN],
+  ])('answers the same whether or not a branch name is the start of %s', async (name, secret) => {
+    vi.stubEnv(name, secret);
+    for (const lead of ['', 'x']) {
+      for (const length of [8, 13, 14, 20, 30, secret.length - 1]) {
+        const start = secret.slice(0, length);
+        const other = `${start.slice(0, -1)}${start.endsWith('0') ? '1' : '0'}`;
+        const seen = await visibleRun(`${lead}${start}`);
+        expect(seen, `${lead}, ${length} characters`).toBe(await visibleRun(`${lead}${other}`));
+        // Without a letter in front, a longer start is key-shaped and hidden whatever the server's key is.
+        if (lead) expect(seen).toContain('<ref>');
+      }
+    }
+  });
+
+  it('answers the same whether or not a branch name is a short configured secret', async () => {
+    vi.stubEnv('GITHUB_APP_WEBHOOK_SECRET', SHORT_SECRET);
+    const seen = await visibleRun(SHORT_SECRET);
+    expect(seen).toContain('<ref>');
+    expect(seen).toBe(await visibleRun('webhook-secreT'));
+  });
+});
+
 describe('POST /api/review review modes', () => {
   it.each([
     ['no mode', {}],

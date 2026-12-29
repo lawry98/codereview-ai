@@ -534,4 +534,21 @@ describe("secret redaction", () => {
     expect(JSON.stringify(fetched)).not.toContain(SECRET);
     expect(reportOf(fetched)).toEqual(report);
   });
+
+  it("answers the same whether or not a text ends in the start of a configured secret", async () => {
+    const answer = async (text: string) => {
+      const store = createMemoryStore();
+      const createProvider = () => secretEchoingProvider(text);
+      const { client } = await connect({ config: SECRET_CONFIG, store, createProvider });
+      const result = await call(client, "review_pr", { url: PR_URL });
+      const { shareId, findings, summary } = reportOf(result);
+      const stored = (await store.get(runKey(shareId ?? ""))) as { events: { finding?: unknown }[] };
+      const saved = stored.events.map((event) => event.finding);
+      return JSON.stringify({ findings, summary, saved }).replaceAll(text, "<text>");
+    };
+    for (const length of [8, 20, SECRET.length - 1]) {
+      const start = SECRET.slice(0, length);
+      expect(await answer(start), `${length} characters`).toBe(await answer(`${start.slice(0, -1)}#`));
+    }
+  });
 });

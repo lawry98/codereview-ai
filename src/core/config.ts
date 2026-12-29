@@ -46,6 +46,12 @@ export interface SandboxConfig {
 export const DEFAULT_GITHUB_APP_REVIEW_MODE = "single-agent" satisfies ReviewMode;
 /** Default `GITHUB_APP_DAILY_LIMIT`: App reviews per installation per UTC day (P5-plan-11). */
 export const DEFAULT_GITHUB_APP_DAILY_LIMIT = 20;
+/**
+ * Configured secrets shorter than this (after trimming) are not in `secretValues`: short enough to be guessed, and
+ * redacting a right guess in text an outsider wrote would confirm it. No real API key or token is this short.
+ */
+export const MIN_REDACTED_SECRET_LENGTH = 20;
+
 /** Shortest accepted `MCP_AUTH_TOKEN`; a shorter one makes `/api/mcp` fail closed (P5-plan-13). */
 export const MIN_MCP_AUTH_TOKEN_LENGTH = 32;
 /** The variables a GitHub App needs, in the order `githubAppStatus` lists the missing ones. */
@@ -337,9 +343,9 @@ export function getConfig(env: Env = process.env): CoreConfig {
 
 /**
  * Every secret value in `config` (Anthropic and OpenAI keys, GitHub token, Upstash token, demo signing secret, Vercel
- * token, GitHub App private key and webhook secret, MCP token): non-null and deduplicated. Redaction
- * (`redactSecrets`) uses it so no configured secret can reach a stored run, a shared run, a stream, a posted review or
- * printed output. Never log or return the result.
+ * token, GitHub App private key and webhook secret, MCP token) of at least `MIN_REDACTED_SECRET_LENGTH` characters,
+ * deduplicated. Redaction (`redactSecrets`) uses it so no configured secret can reach a stored run, a shared run, a
+ * stream, a posted review or printed output. Never pass it as `cutSecrets` (see `RedactOptions`), log it or return it.
  */
 export function secretValues(
   config: Pick<CoreConfig, "anthropic" | "openai" | "github" | "store" | "demo" | "sandbox" | "githubApp" | "mcp">,
@@ -355,5 +361,6 @@ export function secretValues(
     config.githubApp.webhookSecret,
     config.mcp.authToken,
   ];
-  return [...new Set(values.filter((value): value is string => value !== null && value !== ""))];
+  const long = (value: string | null): value is string => (value?.trim().length ?? 0) >= MIN_REDACTED_SECRET_LENGTH;
+  return [...new Set(values.filter(long))];
 }

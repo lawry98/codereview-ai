@@ -616,6 +616,21 @@ describe("handleAppReview", () => {
     }
   });
 
+  it("posts the same whether or not a text ends in the start of a configured secret or the token", async () => {
+    const posted = async (text: string) => {
+      const { fetch, requests } = capturingFetch();
+      await handleAppReview(EVENT, deps({ fetch, provider: inlineFindingProvider(text) }));
+      return JSON.stringify(reviewPosts(requests)).replaceAll(text, "<text>");
+    };
+    for (const secret of [WEBHOOK_SECRET, FIXTURE_TOKEN]) {
+      for (const length of [8, 20, secret.length - 1]) {
+        const text = `${secret.slice(0, length)}\u2026`;
+        const other = `${secret.slice(0, length - 1)}#\u2026`;
+        expect(await posted(text), `${length} characters`).toBe(await posted(other));
+      }
+    }
+  });
+
   it("reports the folded retry: every finding in the body after GitHub rejects an inline position", async () => {
     const { fetch: inner } = capturingFetch();
     const posts: PostedReview[] = [];

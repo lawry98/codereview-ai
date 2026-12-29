@@ -17,7 +17,7 @@ import {
   recordingByteLength,
   type RunRecording,
 } from "./recording";
-import { sanitizeRecording, type SecretList } from "./sanitize";
+import { type RedactOptions, sanitizeRecording, type SecretList } from "./sanitize";
 
 /** Share ids: 16 random bytes as unpadded base64url (128 bits, 22 characters). */
 export const SHARE_ID_PATTERN = /^[A-Za-z0-9_-]{22}$/;
@@ -56,7 +56,7 @@ export function runKey(id: string): string {
   return `run:${id}`;
 }
 
-export interface SaveRunOptions {
+export interface SaveRunOptions extends RedactOptions {
   /** Requested lifetime (`config.share.ttlSeconds`); capped at `MEMORY_STORE_MAX_TTL_SECONDS` on the memory store. */
   ttlSeconds: number;
   /**
@@ -71,10 +71,10 @@ export interface SaveRunOptions {
 export type SaveRunResult = { saved: true; expiresAt: string } | { saved: false; reason: "too_large" };
 
 /**
- * Stores `recording` at `run:<id>` for `ttlSeconds`: sanitized (`sanitizeRecording` with `secrets`), with `expiresAt`
- * set, and only when the stored JSON fits `MAX_RECORDING_BYTES` (else `{ saved: false, reason: 'too_large' }`, with
- * nothing written). Throws `InputError` when the id is not a share id or the run cannot be sanitized, `RangeError`
- * for a bad TTL; store failures propagate.
+ * Stores `recording` at `run:<id>` for `ttlSeconds`: sanitized (`sanitizeRecording` with `secrets` and `cutSecrets`),
+ * with `expiresAt` set, and only when the stored JSON fits `MAX_RECORDING_BYTES` (else
+ * `{ saved: false, reason: 'too_large' }`, with nothing written). Throws `InputError` when the id is not a share id or
+ * the run cannot be sanitized, `RangeError` for a bad TTL; store failures propagate.
  */
 export async function saveRun(
   store: KeyValueStore,
@@ -92,7 +92,7 @@ export async function saveRun(
   const now = options.now ?? new Date();
   const expiresAt = new Date(now.getTime() + effectiveTtl * 1000).toISOString();
 
-  const stored = sanitizeRecording({ ...recording, expiresAt }, { secrets: options.secrets });
+  const stored = sanitizeRecording({ ...recording, expiresAt }, options);
   if (recordingByteLength(stored) > MAX_RECORDING_BYTES) {
     return { saved: false, reason: "too_large" };
   }

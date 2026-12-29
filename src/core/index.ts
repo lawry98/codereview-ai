@@ -440,6 +440,7 @@ export {
   sanitizeRecording,
   SECRET_PATTERNS,
   TRUNCATION_MARKER,
+  type RedactOptions,
   type SecretList,
   type SecretPattern,
 } from "./runs/sanitize";
