@@ -265,6 +265,43 @@ describe('layoutRows: findings', () => {
   });
 });
 
+describe('layoutRows: a patch without its file', () => {
+  const patch = '@@ -4,3 +4,3 @@\n four\n-five\n+FIVE\n six\n@@ -20,2 +20,2 @@\n-twenty\n+TWENTY\n end';
+  const source = fileRows({ head: null, patch, status: 'modified' });
+
+  it('takes the lines and the gaps between them from the hunks', () => {
+    expect(source.rows.map(({ type, line, gapBefore }) => [type, line, gapBefore])).toEqual([
+      ['context', 4, 3], ['del', 5, undefined], ['add', 5, undefined], ['context', 6, undefined],
+      ['del', 20, 13], ['add', 20, undefined], ['context', 21, undefined],
+    ]);
+  });
+
+  it('puts a range on those of its lines that are there, and only one without any above the code', () => {
+    const { items, unplaced } = layout(source, [
+      span('into', 1, 5), span('across', 6, 20), span('past', 21, 30), span('between', 7, 19), span('far', 900, 1_000_000_000),
+    ]);
+    expect(unplaced).toEqual(['between', 'far']);
+    expect(bracketAt(source, items, ' 4')).toMatchObject({ barStart: true, starts: 'into' });
+    expect(bracketAt(source, items, '+5')).toMatchObject({ barEnd: true });
+    expect(bracketAt(source, items, ' 6')).toMatchObject({ barStart: true, starts: 'across' });
+    expect(bracketAt(source, items, '-20')).toMatchObject({ bar: 'warning', barStart: false, barEnd: false });
+    expect(bracketAt(source, items, '+20')).toMatchObject({ barEnd: true });
+    expect(bracketAt(source, items, ' 21')).toMatchObject({ bar: null, starts: 'past' });
+  });
+
+  it('reads a new file like one whose text is there, unless the patch says something else', () => {
+    const added = fileRows({ head: null, patch: '@@ -0,0 +1,2 @@\n+a\n+b\n\\ No newline at end of file', status: 'added' });
+    expect(added).toEqual({
+      mode: 'whole',
+      rows: [
+        { type: 'context', line: 1, text: 'a', words: null },
+        { type: 'context', line: 2, text: 'b', words: null, noNewline: true },
+      ],
+    });
+    expect(fileRows({ head: null, patch: '@@ -1 +1 @@\n-a\n+b', status: 'added' }).mode).toBe('diff');
+  });
+});
+
 describe('layoutRows: planted bugs', () => {
   const source = plainRows(numbered(12));
 

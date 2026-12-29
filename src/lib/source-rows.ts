@@ -28,7 +28,7 @@ export interface SourceRow {
   words: readonly TextRange[] | null;
   /** The file ends here without a line end. */
   noNewline?: boolean;
-  /** Lines before this row that are not known (a patch without the file's text). */
+  /** Unchanged lines before this row that are not known (a patch without the file's text). */
   gapBefore?: number;
 }
 
@@ -59,9 +59,16 @@ export const contextRow = (line: number, text: string): SourceRow => ({ type: 'c
 
 /* ---- Files and their patches -------------------------------------------------------------------------------------- */
 
-/** All lines of a file at the head revision with the removed ones in place. */
+/** All lines of a file at the head revision with the removed ones in place, or the lines of its patch when that is all. */
 export function fileRows({ head, patch, status }: Pick<DemoSourceFile, 'head' | 'patch' | 'status'>): SourceRows {
-  if (head === null) return patch === null ? NO_ROWS : { rows: patchOnlyRows(parseHunks(patch)), mode: 'diff' };
+  if (head === null) {
+    if (patch === null) return NO_ROWS;
+    const rows = patchOnlyRows(parseHunks(patch));
+    // A new file reads the same whether its text came by itself or as a patch of added lines.
+    return status === 'added' && rows.every((row) => row.type === 'add')
+      ? { rows: rows.map((row) => ({ ...row, type: 'context' })), mode: 'whole' }
+      : { rows, mode: 'diff' };
+  }
   if (status === 'added') return plainRows(head);
   const lines = splitLines(head);
   if (patch === null) {
@@ -222,7 +229,7 @@ export interface LayoutInput {
 export interface Layout {
   /** Everything between a file's header and its end, in order. */
   items: LayoutItem[];
-  /** Ids of the spans that name no line, or one that is not here: they are about the file as a whole. */
+  /** Ids of the spans that name no line, or only lines that are not here: they stand above the first line. */
   unplaced: string[];
   /** Rows of planted bugs, by row index. */
   planted: ReadonlyMap<number, PlantedRow>;
@@ -298,24 +305,14 @@ function placeSpans(
 
   // Findings speak of the head revision. A removed file has none, so there its old lines count.
   const isRemoved = rows.every((row) => row.type === 'del');
-  const indexOf = new Map<number, number>();
-  let lastLine = 0;
-  rows.forEach((row, index) => {
-    if (row.type === 'del' && !isRemoved) return;
-    indexOf.set(row.line, index);
-    lastLine = Math.max(lastLine, row.line);
-  });
-
   for (const { id, severity, line, endLine } of spans) {
-    const first = line === null ? undefined : indexOf.get(line);
-    if (line === null || first === undefined) {
-      unplaced.push(id);
-      continue;
-    }
-    // A range that goes past the known lines stops at the last one of them.
-    let end = endLine !== null && endLine > line ? Math.min(endLine, lastLine) : line;
-    while (end > line && !indexOf.has(end)) end -= 1;
-    ranges.push({ id, severity, first, last: indexOf.get(end) ?? first });
+    // The rows that are here count: a range can begin above a hunk, end below the last line, or have a gap in it.
+    const end = line !== null && endLine !== null && endLine > line ? endLine : line;
+    const isInside = (row: SourceRow) =>
+      line !== null && end !== null && row.line >= line && row.line <= end && (row.type !== 'del' || isRemoved);
+    const first = rows.findIndex(isInside);
+    if (first === -1) unplaced.push(id);
+    else ranges.push({ id, severity, first, last: rows.findLastIndex(isInside) });
   }
   return { ranges, unplaced };
 }

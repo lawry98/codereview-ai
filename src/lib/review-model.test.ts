@@ -725,6 +725,16 @@ const ANALYSIS: AnalyzeResponse = {
 };
 
 describe('snippets', () => {
+  it('has the tokens and the cost of a finished run, and no cost where the run gave none', () => {
+    const model = (events: RunEvent[], status: 'running' | 'done' | 'error') => buildReviewModel({ events, status, error: null });
+    const paid = singleRun({ costUsd: 0.0371 });
+    expect(model(paid, 'done')).toMatchObject({ usage: { inputTokens: 84_210, outputTokens: 6_120 }, costUsd: 0.0371 });
+    expect(model(singleRun({ costUsd: 0 }), 'done').costUsd).toBe(0);
+    expect(model(singleRun(), 'done').costUsd).toBeNull();
+    expect(model(paid.slice(0, -1), 'running')).toMatchObject({ usage: null, costUsd: null });
+    expect(model(stampRun([...SINGLE_INPUTS, failure()]), 'error')).toMatchObject({ usage: null, costUsd: null });
+  });
+
   it('modelFromAnalysis: a finished review without events or verification', () => {
     const review = modelFromAnalysis(ANALYSIS);
     expectConsistent(review);
@@ -740,7 +750,11 @@ describe('snippets', () => {
       score: 4,
       simulated: true,
       reviewer: { provider: 'mock', model: 'mock-1' },
+      usage: null,
+      costUsd: null,
     });
+    const usage = { inputTokens: 900, outputTokens: 120 };
+    expect(modelFromAnalysis({ ...ANALYSIS, usage, costUsd: 0.012 })).toMatchObject({ usage, costUsd: 0.012 });
     expect(review.kept.every((view) => view.verification === 'none')).toBe(true);
     // Nothing to choose from: every finding is in the one snippet, and nothing verified it.
     expect(filterOptions(review, NO_FILTERS)).toMatchObject({ file: [], status: [] });

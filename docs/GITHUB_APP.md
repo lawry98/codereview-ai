@@ -20,7 +20,8 @@ review engine as the web app, the CLI and the MCP server.
   new side of the diff (an added or context line inside a hunk of a changed file); a line range becomes a multi-line
   comment when both ends sit in the same hunk. At most 30 findings are inline. Everything else (findings on lines
   outside the diff, in other files, or beyond the 30) is listed in the review body. If GitHub rejects the inline comments
-  (HTTP 422), the App retries once with every finding in the body.
+  (HTTP 422), the App retries once with every finding in the body. Each finding starts with its severity, category and
+  title in bold (`**Critical - security: <title>**`), then the issue, the suggestion and the fixed code.
 - **Simulated without an AI key.** With no `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` the Mock provider reviews the pull
   request. The review then starts with the banner "**Simulated review** (Mock provider: pattern heuristics, not an AI
   review)" and every inline comment starts with `[Simulated]`.
@@ -34,8 +35,8 @@ review engine as the web app, the CLI and the MCP server.
 - **Failures stay off the pull request.** A failed review, a duplicate or a reached cap posts nothing; the outcome is
   one log line on the server (see [Logs](#logs)).
 - **Untrusted text is sanitised.** Pull request and model text is sanitised before it is posted (@-mentions cannot ping
-  anyone, HTML and images are removed). Suggested fixes are shown in a plain code block, never as a one-click GitHub
-  suggestion. The body and every comment are capped at 60,000 characters.
+  anyone, HTML and images are removed, and Markdown in a title is escaped). Suggested fixes are shown in a plain code
+  block, never as a one-click GitHub suggestion. The body and every comment are capped at 60,000 characters.
 - The body ends with a hidden marker, `<!-- codereview-ai:review commit=<sha> -->`, used to avoid posting twice.
 
 ## How a delivery is handled
@@ -244,8 +245,9 @@ Known limits:
   requests an installation token limited to the event's single repository and those three permissions. Tokens are kept
   in server memory until 5 minutes before they expire and are only sent to GitHub.
 - **Never echoes secrets.** Responses are fixed texts. Logs carry fixed lines with codes, installation ids and
-  repository / pull request numbers only. The posted review is redacted of the installation token and every configured
-  secret. `/api/health` reports only `githubApp.configured`, never which variable is missing.
+  repository / pull request numbers only. The posted review is redacted of the installation token and the configured
+  secrets ([rules](DEPLOYMENT.md#what-is-redacted)). `/api/health` reports only `githubApp.configured`, never which
+  variable is missing.
 - **Untrusted input.** Payload fields are validated before use; pull request text, code and model output are treated as
   untrusted: code reaches the model only inside fenced blocks marked untrusted, posted text is sanitised, and the App
   never executes pull request code.

@@ -32,20 +32,23 @@ finding is verified. Regenerate it with `npm run demo:gif`; the silent footage i
 
 - Reviews a GitHub pull request or repository, a bundled demo pull request, a local directory (CLI) or a pasted
   snippet, and returns findings in five categories (bugs, security, performance, best practices, refactoring), each
-  with a severity, a file and line, a suggestion and a fix, plus a 1-10 score.
+  with a short title, a severity, a file and line, a suggestion and a fix, plus a 1-10 score.
 - A tool-using agent reads the diff, lists, reads and searches files, and reports findings; it only reads, under hard
   per-run limits (turns, tool calls, tokens, time, file reads).
 - Streams every step, tool call and finding to the review page as it happens (Server-Sent Events); **Stop** keeps what
   was found.
-- Lists findings by severity and shows each one where it is: under its lines in the diff for a demo or a snippet, by
-  file with a link to the lines on GitHub for a pull request or repository.
+- Lists findings by severity and shows each one where it is: under its lines in a pull request's diff or a snippet, by
+  file with a link to the lines on GitHub for a repository.
 - **Multi-agent mode (opt-in):** Security, Correctness, Performance and Maintainability specialists review in
   parallel, duplicates are merged, and a verifier keeps or drops each finding with a reason.
 - **Sandbox proofs (when the server has a sandbox):** a model-written failing test and a fix run in Docker or Vercel
   Sandbox with no network and no secrets.
 - **Demo examples:** six pull requests with planted bugs (TypeScript, Python, Go, JavaScript, React, Java), with answer
   keys and bundled recordings you can replay with no key and no credits.
-- **Share links** (`/r/<id>`) open any saved run on its result and can replay it step by step.
+- **Share links** (`/r/<id>`) open any saved run on its result and can replay it step by step. A finished review takes
+  that address, so a reload keeps it.
+- **Private repositories** are for the CLI, the local MCP server and the GitHub App. The website and the hosted MCP
+  endpoint refuse them, because anyone can call those and the server's `GITHUB_TOKEN` may read private code.
 - **Free-run credits and bring-your-own-key** keep a public demo's spend capped.
 - **Four surfaces, one engine:** web app, `codereview` CLI, MCP server (stdio and remote) and a GitHub App that posts
   one review per pull request head commit.
@@ -186,7 +189,7 @@ The main variables (all optional):
 | Variable | Effect |
 | --- | --- |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `AI_PROVIDER` | Real reviews; unset `AI_PROVIDER` picks the provider whose key is set, else Mock. |
-| `GITHUB_TOKEN` | Read-only GitHub token: private repositories and a higher rate limit. |
+| `GITHUB_TOKEN` | Read-only GitHub token: a higher rate limit, and private repositories in the CLI and the local MCP server. |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Shared store for credits and share links (otherwise per-instance memory). |
 | `DEMO_SIGNING_SECRET`, `RATE_LIMIT_PER_DAY`, `DEMO_DAILY_LIMIT` | Free-run credit cookie signing and caps. |
 | `SANDBOX_PROVIDER` | `auto`, `docker`, `vercel` or `off` for sandbox proofs. |
@@ -208,6 +211,7 @@ in front of live scripts behind an HTTPS proxy. `GET /api/health` reports the ac
 | `npm start` | Serve the production build |
 | `npm run lint` / `npm run typecheck` | ESLint / the TypeScript compiler |
 | `npm test` / `npm run test:watch` | The Vitest suite, once or in watch mode |
+| `npm run e2e` / `npm run e2e:serve` | The app in Chromium against a fake GitHub / that server alone, for a look by hand. Needs a preinstalled Playwright; not in CI ([docs/WEB_APP.md](docs/WEB_APP.md#run-locally)) |
 | `npm run demo:catalog` | Rebuild the demo catalog from `demo/` ([demo/README.md](demo/README.md#adding-an-example)) |
 | `npm run record` | Re-record the demo runs ([demo/README.md](demo/README.md#recordings)) |
 | `npm run eval` / `npm run eval:index` | Run the eval suite (simulated unless `-- --live`) / rebuild the published index ([evals/README.md](evals/README.md#running-the-suite)) |
@@ -242,7 +246,7 @@ src/components/, src/lib/   UI: start screen, review workspace, source pane, act
 src/cli/, src/mcp/          the codereview CLI and the MCP server (bundled into dist/ by tsup)
 demo/         examples/<slug>/ (planted bugs, answer keys) and recordings/
 evals/        cases/<id>/, results/ (live runs only)
-scripts/      catalog, recordings, evals, sandbox check, fixtures, demo GIF
+scripts/      catalog, recordings, evals, sandbox check, fixtures, demo GIF; e2e/ (browser checks)
 docs/         guides, demo.gif, video/, screenshot.png
 ```
 

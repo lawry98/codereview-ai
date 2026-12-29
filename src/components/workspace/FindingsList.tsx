@@ -2,9 +2,10 @@
 
 import { useMemo, type RefObject } from 'react';
 
-import { flaggedLine, sharedIssues } from '@/components/source/flagged-line';
+import { flaggedLine, sharedHeadlines } from '@/components/source/flagged-line';
 import FindingRow from '@/components/workspace/FindingRow';
 import type { WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
+import { findingHeadline } from '@/core/review/title';
 import type { FindingView } from '@/lib/review-model';
 
 /** The id of the list: the target of "List" in the bar on small screens. */
@@ -29,7 +30,7 @@ export default function FindingsList({
   onOpen: (id: string, byKeyboard: boolean) => void;
   onStep: (by: 1 | -1) => void;
 }) {
-  const shared = useMemo(() => sharedIssues(findings), [findings]);
+  const shared = useMemo(() => sharedHeadlines(findings), [findings]);
   return (
     <ul
       ref={ref}
@@ -51,7 +52,7 @@ export default function FindingsList({
           view={view}
           selected={view.finding.id === selectedId}
           landing={landing}
-          flagged={shared.has(view.finding.issue) ? flaggedLine(source, view.finding) : null}
+          flagged={shared.has(findingHeadline(view.finding)) ? flaggedLine(source, view.finding) : null}
           onOpen={onOpen}
         />
       ))}

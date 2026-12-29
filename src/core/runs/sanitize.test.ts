@@ -671,7 +671,7 @@ describe("redaction and guesses of a configured secret", () => {
   });
 });
 
-describe("names: labels, refs, paths and titles", () => {
+describe("names (labels, refs, paths) and finding titles", () => {
   const finding = (overrides: { file?: string; title?: string }): RunEventInput => ({
     type: "finding",
     finding: {
@@ -688,11 +688,11 @@ describe("names: labels, refs, paths and titles", () => {
     },
   });
   /** A run whose names all end with `text`. */
-  const namedRun = (text: string) =>
+  const namedRun = (text: string, title = text) =>
     toRecording(
       stamp([
         { type: "step_started", stepId: "source", label: `Fetching o/r@${text}`, kind: "tool" },
-        finding({ file: `src/${text}`, title: text }),
+        finding({ file: `src/${text}`, title }),
         ...errorRun("no-secret").slice(1),
       ]),
       { target: { kind: "github_repo", owner: "o", repo: "r", ref: text }, label: `o/r@${text}` },
@@ -712,12 +712,26 @@ describe("names: labels, refs, paths and titles", () => {
     }
   });
 
-  it("do not use cutSecrets either, only the texts of the events do", () => {
-    const run = namedRun(CUT_KEY.slice(0, 12));
+  it("names do not use cutSecrets either, only the texts of the events do", () => {
+    const run = namedRun(CUT_KEY.slice(0, 12), "A title");
     expect(sanitizeRecording(run, { secrets: [], cutSecrets: [CUT_KEY] })).toEqual(run);
     const forwarded: RunEvent[] = [];
     run.events.forEach(createRedactingSink((event) => forwarded.push(event), [], { cutSecrets: [CUT_KEY] }));
     expect(forwarded).toEqual(run.events);
+  });
+
+  it("a finding title loses the start of the visitor's own key that a cut left, but not of a server secret", () => {
+    // What is left of a longer key in a title: it is cut at 80 characters before it gets here.
+    for (const start of [CUT_KEY.slice(0, 12), `${CUT_KEY.slice(0, 12)}\u2026`]) {
+      const run = namedRun("main", `Key ${start}`);
+      const title = `Key ${start.replace(CUT_KEY.slice(0, 12), REDACTED)}`;
+      const sanitized = sanitizeRecording(run, { secrets: [], cutSecrets: [CUT_KEY] });
+      expect(sanitized.events[1]).toMatchObject({ finding: { title } });
+      const forwarded: RunEvent[] = [];
+      run.events.forEach(createRedactingSink((event) => forwarded.push(event), [], { cutSecrets: [CUT_KEY] }));
+      expect(forwarded[1]).toMatchObject({ finding: { title } });
+      expect(sanitizeRecording(run, { secrets: [CUT_KEY] })).toEqual(run);
+    }
   });
 
   it("are redacted when they hold a whole secret", () => {

@@ -6,13 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import Home from '@/app/page';
 import { forgetReviewMemory } from '@/components/launch/review-memory';
+import { forgetServerInfo, HEALTH_ENDPOINT } from '@/components/launch/use-server-info';
 import { SNIPPET_SAMPLE } from '@/components/launch/snippet-sample';
+import Header from '@/components/shell/Header';
 import { resetDemoSources } from '@/components/source/use-demo-source';
 import type { DemoExampleSummary } from '@/core/demo/schema';
 import { createRunEmitter, type RunEvent, type RunEventInput } from '@/core/events';
 import type { FindingWithId } from '@/core/review/schema';
 import { RUN_RECORDING_VERSION, RunRecordingSchema, type RunRecording } from '@/core/runs/recording';
 import type { DemoSourceBody } from '@/lib/demo-source';
+import { openAddressOfEntry } from '@/lib/history-place';
 import {
   ANALYZE_ENDPOINT,
   CREDITS_ENDPOINT,
@@ -25,9 +28,20 @@ import {
   SHARE_ID_HEADER,
   type CreditsErrorBody,
   type CreditsStatusBody,
+  type SavedFrame,
 } from '@/lib/run-protocol';
-import { encodeSseEvent, SSE_CONTENT_TYPE, SSE_HEARTBEAT_FRAME } from '@/lib/sse';
+import { encodeSseEvent, encodeSseFrame, SSE_CONTENT_TYPE, SSE_HEARTBEAT_FRAME } from '@/lib/sse';
+import { START_TITLE } from '@/lib/page-titles';
 import { REVIEW_RUN_MESSAGES } from '@/lib/use-review-run';
+import { reviewedSource } from '@/test/run-fixtures';
+
+vi.mock('next/navigation', () => import('@/test/navigation'));
+vi.mock('next/link', async () => ({ default: (await import('@/test/navigation')).Link }));
+/** Leaves this page, which jsdom cannot do. */
+vi.mock('@/lib/history-place', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/history-place')>()),
+  openAddressOfEntry: vi.fn(),
+}));
 
 const PR_URL = 'https://github.com/lawry98/codereview-ai/pull/1';
 const SUMMARY = 'Simulated review (Mock provider, pattern heuristics only; not a real AI review): 1 issue found.';
@@ -189,6 +203,8 @@ const fetchMock = vi.fn<typeof fetch>();
 const apiMock = vi.fn<typeof fetch>();
 let creditsBody: CreditsStatusBody = creditsStatus(3);
 let examples: DemoExampleSummary[] = [EXAMPLE, UNRECORDED_EXAMPLE];
+/** Null: the route cannot be read, which must make no difference to anything else. */
+let healthBody: object | null = null;
 
 function requestUrl(input: Parameters<typeof fetch>[0]): string {
   return typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url;
@@ -197,8 +213,10 @@ function requestUrl(input: Parameters<typeof fetch>[0]): string {
 beforeEach(() => {
   fetchMock.mockReset();
   apiMock.mockReset();
+  vi.mocked(openAddressOfEntry).mockReset();
   creditsBody = creditsStatus(3);
   examples = [EXAMPLE, UNRECORDED_EXAMPLE];
+  healthBody = null;
   fetchMock.mockImplementation(async (input, init) => {
     const url = requestUrl(input);
     if (url === DEMO_EXAMPLES_ENDPOINT) return jsonResponse({ examples }, 200);
@@ -207,6 +225,7 @@ beforeEach(() => {
       return jsonResponse(sourceBody(UNRECORDED_EXAMPLE.slug, 'Paginate the listing'), 200);
     }
     if (url === CREDITS_ENDPOINT) return jsonResponse(creditsBody, 200);
+    if (url === HEALTH_ENDPOINT) return jsonResponse(healthBody, healthBody === null ? 404 : 200);
     if (url === runEndpoint(RECORDING.id)) return jsonResponse(RECORDING, 200);
     if (url.startsWith('/api/runs/')) return jsonResponse({ error: 'Run not found' }, 404);
     return apiMock(input, init);
@@ -221,6 +240,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   resetDemoSources();
   forgetReviewMemory();
+  forgetServerInfo();
   window.history.replaceState(null, '', '/');
 });
 
@@ -305,22 +325,35 @@ function multiAgentSwitch(): HTMLElement {
   return screen.getByRole('switch', { name: 'Multi-agent review' });
 }
 
-function liveRunResponse(headers: Record<string, string> = {}): Response {
-  return new Response(sseBody(stamp([...STEPS, DONE]).map(encodeSseEvent)), {
+function savedFrame(id: string, overrides: Partial<SavedFrame> = {}): string {
+  return encodeSseFrame('saved', { id, expiresAt: '2026-01-31T00:00:00.000Z', durable: true, inHistory: false, ...overrides });
+}
+
+/** A whole run. `after`: what the server sends once it has ended. */
+function liveRunResponse(headers: Record<string, string> = {}, after: string[] = []): Response {
+  return new Response(sseBody([...stamp([...STEPS, DONE]).map(encodeSseEvent), ...after]), {
     status: 200,
     headers: { 'Content-Type': SSE_CONTENT_TYPE, ...headers },
   });
 }
 
+interface HeldReview {
+  signal: () => AbortSignal | undefined;
+  send: (more: RunEventInput[]) => void;
+  /** Sends a frame that is no event. */
+  frame: (text: string) => void;
+}
+
 /** Answers the next review with these events and then stays open until the page lets go of it. */
-function holdReview(inputs: RunEventInput[]): { signal: () => AbortSignal | undefined; send: (more: RunEventInput[]) => void } {
+function holdReview(inputs: RunEventInput[]): HeldReview {
   let signal: AbortSignal | undefined;
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
   const sent: RunEventInput[] = [];
+  const frame = (text: string) => controller?.enqueue(new TextEncoder().encode(text));
   const send = (more: RunEventInput[]) => {
     const before = sent.length;
     sent.push(...more);
-    for (const event of stamp(sent).slice(before)) controller?.enqueue(new TextEncoder().encode(encodeSseEvent(event)));
+    for (const event of stamp(sent).slice(before)) frame(encodeSseEvent(event));
   };
   apiMock.mockImplementationOnce(async (_input, init) => {
     signal = init?.signal ?? undefined;
@@ -332,7 +365,7 @@ function holdReview(inputs: RunEventInput[]): { signal: () => AbortSignal | unde
     });
     return new Response(body, { status: 200, headers: { 'Content-Type': SSE_CONTENT_TYPE } });
   });
-  return { signal: () => signal, send };
+  return { signal: () => signal, send, frame };
 }
 
 const ANALYSIS = {
@@ -473,6 +506,7 @@ describe('Launch screen', () => {
 
     expect(JSON.parse(String(apiMock.mock.calls[0][1]?.body))).toEqual({
       url: 'https://github.com/lawry98/codereview-ai',
+      extras: true,
     });
     expect(await openReview()).toHaveTextContent('lawry98/codereview-ai');
     await user.click(screen.getByRole('button', { name: 'New review' }));
@@ -641,7 +675,7 @@ describe('Agent reviews', () => {
     const [endpoint, init] = apiMock.mock.calls[0];
     expect(endpoint).toBe(REVIEW_ENDPOINT);
     expect(init?.method).toBe('POST');
-    expect(JSON.parse(String(init?.body))).toEqual({ url: PR_URL });
+    expect(JSON.parse(String(init?.body))).toEqual({ url: PR_URL, extras: true });
 
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('lawry98/codereview-ai#1');
     expect(within(findingsList()).getByText(FINDING.issue)).toBeInTheDocument();
@@ -681,7 +715,10 @@ describe('Agent reviews', () => {
     const user = userEvent.setup();
     const info = vi.spyOn(toast, 'info').mockReturnValue('id');
     apiMock.mockResolvedValueOnce(
-      liveRunResponse({ [SHARE_ID_HEADER]: SHARE_ID, [CREDITS_REMAINING_HEADER]: '2', [CREDITS_LIMIT_HEADER]: '3' }),
+      liveRunResponse(
+        { [SHARE_ID_HEADER]: SHARE_ID, [CREDITS_REMAINING_HEADER]: '2', [CREDITS_LIMIT_HEADER]: '3' },
+        [savedFrame(SHARE_ID)],
+      ),
     );
     render(<Home />);
     expect(await within(creditsNotice()).findByText('3 of 3 free live runs left today')).toBeInTheDocument();
@@ -692,7 +729,7 @@ describe('Agent reviews', () => {
     expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
     expect(apiMock).toHaveBeenCalledTimes(1);
     expect(apiMock.mock.calls[0][0]).toBe(REVIEW_ENDPOINT);
-    expect(sentBody(apiMock.mock.calls[0])).toEqual({ demo: 'ts-sql-injection' });
+    expect(sentBody(apiMock.mock.calls[0])).toEqual({ demo: 'ts-sql-injection', extras: true });
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(EXAMPLE.title);
     await user.click(await screen.findByRole('button', { name: 'Copy link' }));
     expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/r/${SHARE_ID}`);
@@ -931,13 +968,18 @@ describe('The visitor\u2019s own key', () => {
     expect(sentBody(apiMock.mock.calls[0])).toEqual({
       demo: 'ts-sql-injection',
       byok: { provider: 'anthropic', apiKey: BYOK_KEY },
+      extras: true,
     });
     expect(document.body.innerHTML).not.toContain(BYOK_KEY);
 
     // GitHub runs carry the key too; after "Forget key" nothing is sent.
     await submitUrl(user, PR_URL);
     await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(2));
-    expect(sentBody(apiMock.mock.calls[1])).toEqual({ url: PR_URL, byok: { provider: 'anthropic', apiKey: BYOK_KEY } });
+    expect(sentBody(apiMock.mock.calls[1])).toEqual({
+      url: PR_URL,
+      byok: { provider: 'anthropic', apiKey: BYOK_KEY },
+      extras: true,
+    });
     expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
 
     await openLaunch(user);
@@ -945,7 +987,7 @@ describe('The visitor\u2019s own key', () => {
     expect(screen.getByRole('button', { name: 'Use your own API key' })).toHaveFocus();
     await user.click(screen.getByRole('button', { name: 'Review' }));
     await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(3));
-    expect(sentBody(apiMock.mock.calls[2])).toEqual({ url: PR_URL });
+    expect(sentBody(apiMock.mock.calls[2])).toEqual({ url: PR_URL, extras: true });
 
     expect(document.body.innerHTML).not.toContain(BYOK_KEY);
     expect(setItem).not.toHaveBeenCalled();
@@ -968,7 +1010,7 @@ describe('The visitor\u2019s own key', () => {
     await user.click(screen.getByRole('button', { name: 'Run again' }));
 
     expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
-    expect(sentBody(apiMock.mock.calls[1])).toEqual({ url: PR_URL });
+    expect(sentBody(apiMock.mock.calls[1])).toEqual({ url: PR_URL, extras: true });
   });
 });
 
@@ -1133,16 +1175,17 @@ describe('Pasted code', () => {
   });
 });
 
+/** The browser's own Back or Forward. */
+async function traverse(by: number) {
+  const arrived = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }));
+  await act(async () => {
+    window.history.go(by);
+    await arrived;
+  });
+}
+const backRow = () => screen.queryByRole('button', { name: 'Back to lawry98/codereview-ai#1' });
+
 describe('Back, Forward and other pages', () => {
-  const backRow = () => screen.queryByRole('button', { name: 'Back to lawry98/codereview-ai#1' });
-  /** The browser's own Back or Forward. */
-  async function traverse(by: 1 | -1) {
-    const arrived = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }));
-    await act(async () => {
-      window.history.go(by);
-      await arrived;
-    });
-  }
   async function finishedReview(user: User) {
     apiMock.mockResolvedValueOnce(liveRunResponse());
     const view = render(<Home />);
@@ -1288,6 +1331,315 @@ describe('Back, Forward and other pages', () => {
     render(<Home />);
     await waitFor(() => expect(window.location.hash).toBe(''));
     expect(screen.getByRole('heading', { level: 1, name: 'Start a review' })).toBeInTheDocument();
+  });
+});
+
+describe('The address of a finished review', () => {
+  const address = () => `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  const startScreen = () => screen.queryByRole('heading', { level: 1, name: 'Start a review' });
+  const OTHER_ID = 'OtherRunShareId0000000';
+
+  /** Reviews `url` from the launch screen that is open. */
+  async function review(user: User, url: string, after: string[]) {
+    apiMock.mockResolvedValueOnce(liveRunResponse({}, after));
+    await submitUrl(user, url);
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+  }
+  beforeEach(() => {
+    document.head.innerHTML = `<title>${START_TITLE}</title>`;
+  });
+  afterEach(() => {
+    document.head.innerHTML = '';
+  });
+
+  async function savedReview(user: User) {
+    render(<Home />);
+    await review(user, PR_URL, [savedFrame(SHARE_ID)]);
+    await waitFor(() => expect(address()).toBe(`/r/${SHARE_ID}`));
+  }
+
+  it('is that of its own page once the server has saved it, and not before', async () => {
+    const user = userEvent.setup();
+    const before = window.history.length;
+    const held = holdReview(STEPS);
+    render(<Home />);
+    await submitUrl(user, PR_URL);
+    await openReview();
+    expect(address()).toBe('/');
+
+    await act(async () => held.send([DONE]));
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+    expect(address()).toBe('/');
+    expect(screen.queryByRole('button', { name: 'Copy link' })).not.toBeInTheDocument();
+
+    await act(async () => held.frame(savedFrame(SHARE_ID)));
+    await waitFor(() => expect(address()).toBe(`/r/${SHARE_ID}`));
+    expect(screen.getByRole('button', { name: 'Copy link' })).toBeInTheDocument();
+    // In place: opening the review was the only step, and it is still the same screen.
+    expect(window.history.length).toBe(before + 1);
+    expect(screen.getByRole('button', { name: 'New review' })).toBeInTheDocument();
+  });
+
+  it('keeps the finding that is open', async () => {
+    const user = userEvent.setup();
+    const held = holdReview(STEPS);
+    render(<Home />);
+    await submitUrl(user, PR_URL);
+    await openReview();
+    await user.click(await within(findingsList()).findByRole('link'));
+    expect(address()).toBe('/#f1');
+
+    await act(async () => {
+      held.send([DONE]);
+      held.frame(savedFrame(SHARE_ID));
+    });
+    await waitFor(() => expect(address()).toBe(`/r/${SHARE_ID}#f1`));
+    // The entry before it was made while the review ran.
+    await traverse(-1);
+    expect(address()).toBe(`/r/${SHARE_ID}`);
+    expect(screen.getByText(SUMMARY)).toBeInTheDocument();
+    await traverse(-1);
+    expect(address()).toBe('/');
+    expect(startScreen()).toBeInTheDocument();
+  });
+
+  it('gives way to that of the start page and comes back with the review', async () => {
+    const user = userEvent.setup();
+    await savedReview(user);
+
+    await traverse(-1);
+    expect(address()).toBe('/');
+    expect(startScreen()).toBeInTheDocument();
+    expect(urlInput()).toHaveFocus();
+    await traverse(1);
+    expect(address()).toBe(`/r/${SHARE_ID}`);
+    expect(screen.getByText(SUMMARY)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'New review' }));
+    expect(address()).toBe('/');
+    await user.click(backRow()!);
+    expect(address()).toBe(`/r/${SHARE_ID}`);
+    expect(screen.getByText(SUMMARY)).toBeInTheDocument();
+    expect(openAddressOfEntry).not.toHaveBeenCalled();
+  });
+
+  it('has the title of that page in the tab, for as long as it is there', async () => {
+    const user = userEvent.setup();
+    const held = holdReview(STEPS);
+    const { unmount } = render(<Home />);
+    await submitUrl(user, PR_URL);
+    await openReview();
+    expect(document.title).toBe(START_TITLE);
+    await act(async () => {
+      held.send([DONE]);
+      held.frame(savedFrame(SHARE_ID));
+    });
+    // What `/r/<id>` has from the server: the label of the target.
+    await waitFor(() => expect(document.title).toBe('Review of lawry98/codereview-ai#1'));
+
+    await traverse(-1);
+    expect(document.title).toBe(START_TITLE);
+    await traverse(1);
+    expect(document.title).toBe('Review of lawry98/codereview-ai#1');
+    unmount();
+    expect(document.title).toBe(START_TITLE);
+    expect(document.querySelectorAll('title')).toHaveLength(1);
+  });
+
+  it('has the name of an example in the tab, and not while it is played again', async () => {
+    const user = userEvent.setup();
+    render(<Home />);
+    await watchRecording(user);
+    await openReview();
+    expect(document.title).toBe(START_TITLE);
+    await user.click(screen.getByRole('button', { name: 'Skip to results' }));
+    expect(document.title).toBe(`Review of ${EXAMPLE.title}`);
+    await user.click(screen.getByRole('button', { name: 'Replay' }));
+    expect(document.title).toBe(START_TITLE);
+  });
+
+  it('leaves the title of another page alone, and makes none of its own', async () => {
+    const user = userEvent.setup();
+    apiMock.mockResolvedValueOnce(liveRunResponse({}, [savedFrame(SHARE_ID)]));
+    const { unmount } = render(<Home />);
+    await submitUrl(user, PR_URL);
+    await waitFor(() => expect(document.title).toBe('Review of lawry98/codereview-ai#1'));
+    document.title = 'Evals';
+    unmount();
+    expect(document.title).toBe('Evals');
+
+    document.head.innerHTML = '';
+    render(<Home />);
+    expect(document.querySelector('title')).toBeNull();
+  });
+
+  it('is still there after a visit to another page', async () => {
+    const user = userEvent.setup();
+    apiMock.mockResolvedValueOnce(liveRunResponse({}, [savedFrame(SHARE_ID)]));
+    const { unmount } = render(<Home />);
+    await submitUrl(user, PR_URL);
+    await waitFor(() => expect(address()).toBe(`/r/${SHARE_ID}`));
+    const state = window.history.state;
+
+    window.history.pushState(null, '', '/evals');
+    unmount();
+    window.history.replaceState(state, '', `/r/${SHARE_ID}`);
+    render(<Home />);
+    expect(screen.getByText(SUMMARY)).toBeInTheDocument();
+    expect(address()).toBe(`/r/${SHARE_ID}`);
+  });
+
+  it('leads to the start page with the name of the app, also from a review without an address of its own', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <Header />
+        <Home />
+      </>,
+    );
+    const wordmark = screen.getByRole('link', { name: 'CodeReview AI' });
+    await review(user, PR_URL, [savedFrame(SHARE_ID)]);
+    await waitFor(() => expect(address()).toBe(`/r/${SHARE_ID}`));
+    await user.click(wordmark);
+    expect(startScreen()).toBeInTheDocument();
+    expect(address()).toBe('/');
+    expect(backRow()).toBeInTheDocument();
+    await traverse(-1);
+    expect(address()).toBe(`/r/${SHARE_ID}`);
+    expect(screen.getByText(SUMMARY)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'New review' }));
+    await review(user, 'lawry98/other', []);
+    expect(address()).toBe('/');
+    await user.click(wordmark);
+    expect(startScreen()).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back to lawry98/other' })).toBeInTheDocument();
+  });
+
+  it('stays that of the start page for a review that is not saved, and the run details say so', async () => {
+    const user = userEvent.setup();
+    render(<Home />);
+    await review(user, PR_URL, []);
+
+    expect(await screen.findByText('Not saved. This review is only in this tab.')).toBeInTheDocument();
+    expect(address()).toBe('/');
+    expect(screen.queryByRole('button', { name: 'Copy link' })).not.toBeInTheDocument();
+  });
+
+  it('stays that of the start page where another server might not find the review, but the link is offered', async () => {
+    const user = userEvent.setup();
+    render(<Home />);
+    await review(user, PR_URL, [savedFrame(SHARE_ID, { durable: false })]);
+
+    expect(await screen.findByRole('button', { name: 'Copy link' })).toBeInTheDocument();
+    expect(address()).toBe('/');
+    expect(screen.queryByText(/^Not saved/)).not.toBeInTheDocument();
+  });
+
+  it('stays that of the start page for a review that failed, although it has a link', async () => {
+    const user = userEvent.setup();
+    const failure: RunEventInput = { type: 'error', code: 'provider_error', message: 'The provider failed.', retryable: true };
+    apiMock.mockResolvedValueOnce(sseResponse([...stamp([...STEPS, failure]).map(encodeSseEvent), savedFrame(SHARE_ID)]));
+    render(<Home />);
+    await submitUrl(user, PR_URL);
+    expect(await screen.findByRole('button', { name: 'Copy link' })).toBeInTheDocument();
+    expect(address()).toBe('/');
+    expect(document.title).toBe(START_TITLE);
+
+    // Run again: the new attempt takes the place of the first in the history, with an address of its own at the end.
+    apiMock.mockResolvedValueOnce(liveRunResponse({}, [savedFrame(OTHER_ID)]));
+    const before = window.history.length;
+    await user.click(screen.getByRole('button', { name: 'Run again' }));
+    await waitFor(() => expect(address()).toBe(`/r/${OTHER_ID}`));
+    expect(window.history.length).toBe(before);
+  });
+
+  it('is that of the recording for a recorded review, and goes while it is played again', async () => {
+    const user = userEvent.setup();
+    render(<Home />);
+    await watchRecording(user);
+    await openReview();
+    expect(address()).toBe('/');
+    await user.click(screen.getByRole('button', { name: 'Skip to results' }));
+    expect(address()).toBe(`/r/${RECORDING.id}`);
+    await user.click(screen.getByRole('button', { name: 'Replay' }));
+    expect(address()).toBe('/');
+    await user.click(await screen.findByRole('button', { name: 'Skip to results' }));
+    expect(address()).toBe(`/r/${RECORDING.id}`);
+  });
+
+  it('opens the page of a review that has given way to a newer one', async () => {
+    const user = userEvent.setup();
+    await savedReview(user);
+    await user.click(screen.getByRole('button', { name: 'New review' }));
+    await review(user, 'lawry98/other', [savedFrame(OTHER_ID)]);
+    await waitFor(() => expect(address()).toBe(`/r/${OTHER_ID}`));
+
+    await traverse(-1);
+    expect(openAddressOfEntry).not.toHaveBeenCalled();
+    await traverse(-1);
+    expect(address()).toBe(`/r/${SHARE_ID}`);
+    await waitFor(() => expect(openAddressOfEntry).toHaveBeenCalledTimes(1));
+    // The page is on its way. The newer review is not lost.
+    await traverse(1);
+    expect(address()).toBe('/');
+    expect(screen.getByRole('button', { name: 'Back to lawry98/other' })).toBeInTheDocument();
+  });
+
+  it('never ends a review that is still going to open an older one', async () => {
+    const user = userEvent.setup();
+    await savedReview(user);
+    await user.click(screen.getByRole('button', { name: 'New review' }));
+    const held = holdReview(STEPS);
+    await submitUrl(user, 'lawry98/other');
+    expect(await openReview()).toHaveTextContent('lawry98/other');
+
+    await traverse(-2);
+    expect(address()).toBe('/');
+    expect(startScreen()).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back to lawry98/other' })).toBeInTheDocument();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(openAddressOfEntry).not.toHaveBeenCalled();
+    expect(held.signal()?.aborted).toBe(false);
+  });
+
+  it('opens the page of a review whose entry is from before a reload, with the finding, and shows no start page', async () => {
+    window.history.replaceState({ reviewPlace: 'anotherload.1' }, '', `/r/${SHARE_ID}#f2`);
+    render(<Home />);
+    expect(screen.getByRole('status')).toHaveTextContent('Opening the review');
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+    await waitFor(() => expect(openAddressOfEntry).toHaveBeenCalledTimes(1));
+    expect(address()).toBe(`/r/${SHARE_ID}#f2`);
+  });
+
+  it('opens it from the start page as well, when that was loaded again', async () => {
+    window.history.replaceState({ reviewPlace: 'anotherload.1' }, '', `/r/${SHARE_ID}`);
+    window.history.pushState(null, '', '/');
+    render(<Home />);
+    expect(startScreen()).toBeInTheDocument();
+    expect(openAddressOfEntry).not.toHaveBeenCalled();
+    await traverse(-1);
+    await waitFor(() => expect(openAddressOfEntry).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('What a pull request changes', () => {
+  it('is in the source pane with the findings, and still there after a visit to another page', async () => {
+    const user = userEvent.setup();
+    const source = reviewedSource();
+    const [first, ...rest] = stamp([...STEPS, DONE]).map(encodeSseEvent);
+    apiMock.mockResolvedValueOnce(sseResponse([first, encodeSseFrame('source', source), ...rest]));
+    const { unmount } = render(<Home />);
+    await submitUrl(user, PR_URL);
+    expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
+    const { path } = source.files[0];
+    const pane = () => screen.getByRole('region', { name: 'Source' });
+    expect(within(pane()).getByRole('tab', { name: 'Changes' })).toBeInTheDocument();
+    expect(within(pane()).getByRole('heading', { name: new RegExp(path.split('/').at(-1)!) })).toBeInTheDocument();
+
+    unmount();
+    render(<Home />);
+    expect(within(pane()).getByRole('tab', { name: 'Changes' })).toBeInTheDocument();
   });
 });
 
@@ -1527,7 +1879,7 @@ describe('Multi-agent review', () => {
     // Default: the single-agent body, unchanged.
     await runLive(user);
     await calls(1);
-    expect(sentBody(apiMock.mock.calls[0])).toEqual({ demo: 'ts-sql-injection' });
+    expect(sentBody(apiMock.mock.calls[0])).toEqual({ demo: 'ts-sql-injection', extras: true });
     await nextReview();
 
     expect(screen.getByRole('button', { name: 'Review' })).not.toHaveAccessibleDescription();
@@ -1537,7 +1889,7 @@ describe('Multi-agent review', () => {
     );
     await runLive(user);
     await calls(2);
-    expect(sentBody(apiMock.mock.calls[1])).toEqual({ demo: 'ts-sql-injection', mode: 'multi-agent' });
+    expect(sentBody(apiMock.mock.calls[1])).toEqual({ demo: 'ts-sql-injection', mode: 'multi-agent', extras: true });
     await nextReview();
 
     // The same switch applies to URLs, and describes Review while it is on.
@@ -1546,7 +1898,7 @@ describe('Multi-agent review', () => {
     await user.type(urlInput(), PR_URL);
     await user.click(screen.getByRole('button', { name: 'Review' }));
     await calls(3);
-    expect(sentBody(apiMock.mock.calls[2])).toEqual({ url: PR_URL, mode: 'multi-agent' });
+    expect(sentBody(apiMock.mock.calls[2])).toEqual({ url: PR_URL, mode: 'multi-agent', extras: true });
     await nextReview();
 
     // The example addresses too.
@@ -1555,6 +1907,7 @@ describe('Multi-agent review', () => {
     expect(sentBody(apiMock.mock.calls[3])).toEqual({
       url: 'https://github.com/lawry98/codereview-ai',
       mode: 'multi-agent',
+      extras: true,
     });
     await nextReview();
 
@@ -1562,7 +1915,7 @@ describe('Multi-agent review', () => {
     await user.click(multiAgentSwitch());
     await user.click(screen.getByRole('button', { name: 'Review' }));
     await calls(5);
-    expect(sentBody(apiMock.mock.calls[4])).toEqual({ url: 'https://github.com/lawry98/codereview-ai' });
+    expect(sentBody(apiMock.mock.calls[4])).toEqual({ url: 'https://github.com/lawry98/codereview-ai', extras: true });
     expect(apiMock.mock.calls.every(([input]) => requestUrl(input) === REVIEW_ENDPOINT)).toBe(true);
   });
 
@@ -1640,6 +1993,7 @@ describe('Multi-agent review', () => {
       demo: 'ts-sql-injection',
       byok: { provider: 'anthropic', apiKey: BYOK_KEY },
       mode: 'multi-agent',
+      extras: true,
     });
     expect(document.body.innerHTML).not.toContain(BYOK_KEY);
     expect(setItem).not.toHaveBeenCalled();

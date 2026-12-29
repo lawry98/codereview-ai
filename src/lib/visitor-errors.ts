@@ -1,10 +1,12 @@
 import type { ReviewModel } from '@/lib/review-model';
 
-/** What visitors read instead of server advice: they cannot set the server's GITHUB_TOKEN. */
+/**
+ * What visitors read instead of server advice: they cannot set the server's GITHUB_TOKEN. A refused token (`source_auth`)
+ * gets the general text: it is the server's problem, and a repository that is not public counts as not found.
+ */
 const VISITOR_MESSAGES: Readonly<Record<string, string>> = {
   source_rate_limit:
     'GitHub is limiting requests from this server right now. Try again in a few minutes, or watch a recorded review.',
-  source_auth: 'GitHub did not let this server read that repository. Only public repositories can be reviewed here.',
   source_not_found:
     'GitHub has no public repository or pull request at this address. Check the owner, the name and the number.',
 };

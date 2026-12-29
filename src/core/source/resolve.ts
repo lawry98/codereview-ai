@@ -21,6 +21,8 @@ export interface CreateSourceOptions {
   fetch?: typeof fetch;
   /** Largest file `readFile` returns, in bytes (usually `AgentLimits.maxFileBytes`). */
   maxFileBytes: number;
+  /** Refuse GitHub repositories that are not public, as if they did not exist (`GitHubSourceOptions`). Default false. */
+  publicOnly?: boolean;
 }
 
 /**
@@ -41,7 +43,11 @@ export function createSourceForTarget(target: ReviewTarget, options: CreateSourc
     case "github_pr":
     case "github_repo": {
       const client = createGitHubClient({ token: options.config.github.token, fetch: options.fetch });
-      return createGitHubSource(valid, { client, maxFileBytes: options.maxFileBytes });
+      return createGitHubSource(valid, {
+        client,
+        maxFileBytes: options.maxFileBytes,
+        publicOnly: options.publicOnly,
+      });
     }
     case "demo":
       return createDemoSource(valid.slug, { maxFileBytes: options.maxFileBytes });

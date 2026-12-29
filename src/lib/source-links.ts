@@ -31,6 +31,7 @@ const encodeRef = (ref: string) => ref.split('/').map(encodeURIComponent).join('
 
 /** The hex SHA-256 of a file's path: GitHub's anchor for that file on a pull request's "Files changed" page. */
 const PATH_HASH = /^[0-9a-f]{64}$/;
+const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** Each path segment percent-encoded, or null for a path that must not become a link. */
 function encodePath(path: string): string | null {
@@ -53,42 +54,54 @@ function lineAnchor(prefix: 'L' | 'R', line: number, endLine: number | null): st
   return isLine(endLine) && endLine > line ? `${prefix}${line}-${prefix}${endLine}` : `${prefix}${line}`;
 }
 
-/**
- * The page that shows a file: its blob at the reviewed ref for a repository run, "Files changed" for a pull request
- * (no head revision is known, so there is no blob to link to). Null for demos.
- */
-export function fileHref(target: ReviewTarget, path: string): string | null {
-  switch (target.kind) {
-    case 'demo':
-      return null;
-    case 'github_pr':
-      return `${targetUrl(target)}/files`;
-    case 'github_repo': {
-      const encoded = encodePath(path);
-      if (encoded === null) return null;
-      const repository = targetUrl({ ...target, ref: null });
-      const ref = target.ref === null ? 'HEAD' : encodeRef(target.ref);
-      return `${repository}/blob/${ref}/${encoded}`;
-    }
-  }
+/** What is known about the reviewed revision of a file. */
+export interface FileRevision {
+  /** The reviewed commit. Without it, or when it is no commit id, a link goes to the newest version. */
+  headSha?: string | null;
+  /** The change deletes the file, so the reviewed commit does not have it. */
+  removed?: boolean;
+}
+
+/** The commit or branch whose copy of the file a link opens; null when only the pull request's own page can show it. */
+function blobRef(target: GitHubTarget, { headSha, removed = false }: FileRevision): string | null {
+  if (!removed && headSha != null && COMMIT_SHA.test(headSha)) return headSha;
+  if (target.kind === 'github_pr') return null;
+  return target.ref === null ? 'HEAD' : encodeRef(target.ref);
+}
+
+/** Whether `linesHref` can use the hash of the path: only for a file that has no page of its own. */
+export function usesPathHash(target: ReviewTarget, revision: FileRevision = {}): boolean {
+  return target.kind !== 'demo' && blobRef(target, revision) === null;
 }
 
 /**
- * The same page at a finding's lines. A pull request needs `pathHash` for that (`sha256` of the path, computed in the
- * browser); until it is known, or when it is not a hash, the link is the plain "Files changed" page.
+ * The page that shows a file as it was reviewed: its blob at the reviewed commit. A repository without that commit gives
+ * the blob at the reviewed ref, a pull request without it "Files changed", and so does a file it deletes. Null for demos.
+ */
+export function fileHref(target: ReviewTarget, path: string, revision: FileRevision = {}): string | null {
+  if (target.kind === 'demo') return null;
+  const ref = blobRef(target, revision);
+  if (ref === null) return `${targetUrl(target)}/files`;
+  const encoded = encodePath(path);
+  return encoded === null ? null : `https://github.com/${target.owner}/${target.repo}/blob/${ref}/${encoded}`;
+}
+
+/**
+ * The same page at a finding's lines. "Files changed" needs `pathHash` for that (`sha256` of the path, computed in the
+ * browser); until it is known, or when it is not a hash, the link is the plain page.
  */
 export function linesHref(
   target: ReviewTarget,
   path: string,
   line: number | null,
   endLine: number | null,
-  pathHash?: string,
+  { pathHash, ...revision }: FileRevision & { pathHash?: string } = {},
 ): string | null {
-  const href = fileHref(target, path);
+  const href = fileHref(target, path, revision);
   if (href === null) return null;
-  if (target.kind === 'github_pr') {
-    if (pathHash === undefined || !PATH_HASH.test(pathHash)) return href;
-    return `${href}#diff-${pathHash}${isLine(line) ? lineAnchor('R', line, endLine) : ''}`;
-  }
-  return isLine(line) ? `${href}#${lineAnchor('L', line, endLine)}` : href;
+  if (!usesPathHash(target, revision)) return isLine(line) ? `${href}#${lineAnchor('L', line, endLine)}` : href;
+  if (pathHash === undefined || !PATH_HASH.test(pathHash)) return href;
+  // The left side of that page holds the old lines, and a deleted file has no others.
+  const side = revision.removed ? 'L' : 'R';
+  return `${href}#diff-${pathHash}${isLine(line) ? lineAnchor(side, line, endLine) : ''}`;
 }

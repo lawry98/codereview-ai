@@ -3,19 +3,21 @@
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 
 import type { Severity } from '@/core/review/schema';
+import type { ReviewTarget } from '@/core/source/types';
 import { preloadActivity } from '@/components/activity/LazyActivityView';
 import FileSection from '@/components/source/FileSection';
-import GitHubReport from '@/components/source/GitHubReport';
+import GitHubReport, { type NoCodeReason } from '@/components/source/GitHubReport';
+import { CODE_INSET } from '@/components/source/layout-classes';
 import SourceCode from '@/components/source/SourceCode';
 import { useFileChoices, type OpenRequest } from '@/components/source/use-file-choices';
 import { Skeleton } from '@/components/ui/skeleton';
-import type { WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
-import type { DemoSourceFile } from '@/lib/demo-source';
 import { pluralise } from '@/lib/format';
 import { compareFindings, type FindingView, type OpenedFile } from '@/lib/review-model';
+import type { SourceFile } from '@/lib/source-file';
 import { plainRows } from '@/lib/source-rows';
 import { cn } from '@/lib/utils';
 import { whenIdle } from '@/lib/when-idle';
+import { hasDiff, reviewedFiles, type WorkspaceSource } from '@/lib/workspace-source';
 
 /** A planted bug of a demo, once it is revealed: a dotted bracket and the words, without a note. */
 export interface SourceMark {
@@ -52,9 +54,9 @@ const NO_MARKS: readonly SourceMark[] = [];
 const NO_OPENED_FILES: readonly OpenedFile[] = [];
 
 /**
- * The right-hand side of a review: the code with each finding as a bracket and a note, or, for a GitHub review, the same
- * notes by file without any code, because none reaches the browser. The bar above it (tabs, wrap toggle) belongs to the
- * page around it.
+ * The right-hand side of a review: the code with each finding as a bracket and a note, or, where there is no code (a whole
+ * repository, a pull request without a diff), the same notes by file. The bar above it (tabs, wrap toggle) belongs to
+ * the page around it.
  *
  * For whoever scrolls to a finding: `[data-finding-start~="f1"]` is the first line of its range, and the element with the
  * id `f1` is its note, or the line in its place while the note is closed.
@@ -86,23 +88,15 @@ export default function SourcePane({
     onSelect(id, event.detail === 0);
   };
 
+  const reviewed = source.kind === 'github' ? source.reviewed : null;
+  const changed = useMemo(() => (reviewed === null ? [] : reviewedFiles(reviewed)), [reviewed]);
+
   const report = { findings, openedFiles, selectedId, openRequest, running, filtered };
+  const inFiles = { findings, marks, selectedId, openRequest, running, wrap, order, filtered };
   let content;
   switch (source.kind) {
     case 'files':
-      content = (
-        <Files
-          files={source.files}
-          findings={findings}
-          marks={marks}
-          selectedId={selectedId}
-          openRequest={openRequest}
-          running={running}
-          wrap={wrap}
-          order={order}
-          filtered={filtered}
-        />
-      );
+      content = <Files files={source.files} {...inFiles} />;
       break;
     case 'files-loading':
       content = <LoadingFiles />;
@@ -116,7 +110,23 @@ export default function SourcePane({
       );
       break;
     case 'github':
-      content = <GitHubReport reason="github" target={source.target} {...report} />;
+      content = hasDiff(source) ? (
+        <Files
+          files={changed}
+          target={source.target}
+          headSha={reviewed?.headSha}
+          moreFiles={reviewed?.moreFiles}
+          {...inFiles}
+        />
+      ) : (
+        <GitHubReport
+          reason={whyNoDiff(source)}
+          target={source.target}
+          headSha={reviewed?.headSha}
+          gone={pathsGone(changed)}
+          {...report}
+        />
+      );
       break;
     case 'none':
       content = <GitHubReport reason="not-saved" target={null} {...report} />;
@@ -128,6 +138,26 @@ export default function SourcePane({
       {content}
     </div>
   );
+}
+
+/** The paths that were there before the change and are not any more. */
+function pathsGone(files: readonly SourceFile[]): ReadonlySet<string> {
+  return new Set(
+    files.flatMap(({ path, previousPath, status }) => {
+      if (status === 'removed') return [path];
+      return status === 'renamed' && previousPath !== null ? [previousPath] : [];
+    }),
+  );
+}
+
+/** Why a review of something on GitHub has no diff to show. */
+function whyNoDiff({ target, reviewed }: Extract<WorkspaceSource, { kind: 'github' }>): NoCodeReason {
+  if (target.kind !== 'github_pr') return 'repository';
+  if (reviewed === null) return 'no-diff';
+  const { files, moreFiles } = reviewed;
+  // A saved run that is too large loses the whole list.
+  if ((files.length === 0 && moreFiles) || files.some((file) => file.omitted === 'budget')) return 'too-large';
+  return files.some((file) => file.omitted === 'redacted') ? 'redacted' : 'not-sent';
 }
 
 function Snippet({
@@ -156,8 +186,26 @@ function Snippet({
   );
 }
 
+/**
+ * Lines of diffs that are open at first, as long as no finding says which files matter. More of them would only make the
+ * page of a large pull request slow to build and long to scroll.
+ */
+const MAX_OPEN_LINES = 1_500;
+
+/** The first files of a change, up to that many lines. The findings play no part, so none of them closes a file. */
+function openAtFirst(files: readonly SourceFile[]): ReadonlySet<string> {
+  const open = new Set<string>();
+  let lines = 0;
+  for (const { path, patch } of files) {
+    lines += patch === null ? 0 : patch.split('\n').length;
+    if (lines > MAX_OPEN_LINES && open.size > 0) break;
+    open.add(path);
+  }
+  return open;
+}
+
 interface FilesProps {
-  files: readonly DemoSourceFile[];
+  files: readonly SourceFile[];
   findings: readonly FindingView[];
   marks: readonly SourceMark[];
   selectedId: string | null;
@@ -166,9 +214,27 @@ interface FilesProps {
   wrap: boolean;
   order: 'path' | 'severity';
   filtered: boolean;
+  /** The pull request on GitHub the files are from. Null for a demo. */
+  target?: ReviewTarget | null;
+  headSha?: string | null;
+  /** The pull request changes more files than these. */
+  moreFiles?: boolean;
 }
 
-function Files({ files, findings, marks, selectedId, openRequest, running, wrap, order, filtered }: FilesProps) {
+function Files({
+  files,
+  findings,
+  marks,
+  selectedId,
+  openRequest,
+  running,
+  wrap,
+  order,
+  filtered,
+  target = null,
+  headSha = null,
+  moreFiles = false,
+}: FilesProps) {
   const { choices, choose } = useFileChoices(
     selectedId,
     openRequest,
@@ -204,12 +270,15 @@ function Files({ files, findings, marks, selectedId, openRequest, running, wrap,
 
   // Without findings the pane is simply the diff, and revealing planted bugs must not fold away what is being read.
   const showsAll = followsRun || findings.length === 0;
+  const first = useMemo(() => openAtFirst(files), [files]);
   const saysNone = findings.length > 0 && !running && !filtered;
-  const withoutCode = (reason: 'general' | 'elsewhere', views: readonly FindingView[]) =>
+  const withoutCode = (reason: NoCodeReason, views: readonly FindingView[]) =>
     views.length > 0 && (
       <GitHubReport
         reason={reason}
-        target={null}
+        target={target}
+        headSha={headSha}
+        gone={pathsGone(files)}
         findings={views}
         openedFiles={NO_OPENED_FILES}
         selectedId={selectedId}
@@ -224,7 +293,7 @@ function Files({ files, findings, marks, selectedId, openRequest, running, wrap,
       {shown.map((entry) => {
         const { path } = entry.file;
         const selected = entry.findings.some((view) => view.finding.id === selectedId) ? selectedId : null;
-        const open = choices.get(path) ?? (showsAll || entry.findings.length > 0 || entry.marks.length > 0);
+        const open = choices.get(path) ?? ((showsAll && first.has(path)) || entry.findings.length > 0 || entry.marks.length > 0);
         return (
           <FileSection
             key={path}
@@ -236,10 +305,17 @@ function Files({ files, findings, marks, selectedId, openRequest, running, wrap,
             onToggle={choose}
             wrap={wrap}
             note={fileNote(entry.findings.length, entry.marks.length, saysNone)}
+            target={target}
+            headSha={headSha}
           />
         );
       })}
-      {withoutCode('elsewhere', elsewhere)}
+      {moreFiles && (
+        <p className={cn('border-b border-border py-3 text-sm text-muted-foreground', CODE_INSET)}>
+          This pull request changes more files than are listed here.
+        </p>
+      )}
+      {withoutCode(moreFiles ? 'unlisted' : 'elsewhere', elsewhere)}
     </>
   );
 }

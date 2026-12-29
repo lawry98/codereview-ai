@@ -15,6 +15,7 @@
  * Finding text, paths and reasons are untrusted: render them as plain text only.
  */
 import type { RunEvent, RunEventOf } from '@/core/events';
+import type { TokenUsage } from '@/core/llm/types';
 import type { FindingWithId, Severity } from '@/core/review/schema';
 import {
   SANDBOX_PROOF_STATUSES,
@@ -135,6 +136,10 @@ export interface ReviewModel {
   simulated: boolean;
   /** Who wrote the result: known once it is finished, for runs and snippets alike. */
   reviewer: { provider: RunEventOf<'done'>['provider']; model: string } | null;
+  /** What the review took, for runs and snippets alike. Null before the end, and when it was not said. */
+  usage: TokenUsage | null;
+  /** US dollars at list price; null when that is not fully known. */
+  costUsd: number | null;
 }
 
 export interface BuildReviewModelInput {
@@ -206,6 +211,8 @@ export function buildReviewModel(input: BuildReviewModelInput): ReviewModel {
     score: done?.overallScore ?? null,
     simulated: done?.simulated ?? input.simulated ?? false,
     reviewer: done === null ? null : { provider: done.provider, model: done.model },
+    usage: done?.usage ?? null,
+    costUsd: done?.costUsd ?? null,
   };
 }
 
@@ -244,6 +251,8 @@ export function modelFromAnalysis(analysis: AnalyzeResponse): ReviewModel {
     score: analysis.overallScore,
     simulated: analysis.simulated,
     reviewer: { provider: analysis.provider, model: analysis.model },
+    usage: analysis.usage ?? null,
+    costUsd: analysis.costUsd ?? null,
   };
 }
 
@@ -271,6 +280,8 @@ const EMPTY_MODEL: Omit<ReviewModel, 'phase'> = {
   score: null,
   simulated: false,
   reviewer: null,
+  usage: null,
+  costUsd: null,
 };
 
 /* ---- Order -------------------------------------------------------------------------------------------------------- */

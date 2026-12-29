@@ -105,7 +105,7 @@ const EVENT_TEXT_CAPS: Partial<Record<RunEventType, Readonly<Record<string, numb
 interface EventRedactors {
   /** Texts of the run: may use `cutSecrets`. */
   text: Redactor;
-  /** Names the requester or the pull request chose (paths, titles, labels, refs): whole secrets only. */
+  /** Names the requester or the pull request chose (paths, labels, refs): whole secrets only. */
   name: Redactor;
 }
 
@@ -127,7 +127,8 @@ function redactEvent(event: RunEvent, redact: EventRedactors): unknown {
     copy.finding = {
       ...(copy.finding as object),
       file: file === null ? null : redact.name(file),
-      ...(title === undefined ? {} : { title: fitCap(redact.name(title), MAX_FINDING_TITLE_CHARS) }),
+      // Written by the model and already cut, so it can end in the start of a key like the other texts.
+      ...(title === undefined ? {} : { title: fitCap(redact.text(title), MAX_FINDING_TITLE_CHARS) }),
     };
   }
   return copy;

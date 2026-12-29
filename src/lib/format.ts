@@ -3,10 +3,10 @@
  * and the stop-reason sentence. Pure, client-safe and locale-fixed (`en-US` numbers, `en-GB` dates in UTC), so server
  * and browser always render the same text.
  */
-import type { RunEventOf } from '@/core/events';
-import type { ProviderId } from '@/core/llm/types';
+import type { ProviderId, TokenUsage } from '@/core/llm/types';
 
 const numberFormat = new Intl.NumberFormat('en-US');
+const costFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const dateFormat = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' });
 const dateTimeFormat = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
 
@@ -111,7 +111,7 @@ export const PROVIDER_NAMES: Readonly<Record<ProviderId, string>> = {
 };
 
 /** `12,345 in, 678 out`, plus the cached tokens when there are any. */
-export function formatUsage(usage: RunEventOf<'done'>['usage']): string {
+export function formatUsage(usage: TokenUsage): string {
   const parts = [
     `${numberFormat.format(usage.inputTokens)} in`,
     `${numberFormat.format(usage.outputTokens)} out`,
@@ -119,6 +119,11 @@ export function formatUsage(usage: RunEventOf<'done'>['usage']): string {
   const cached = (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
   if (cached > 0) parts.push(`${numberFormat.format(cached)} cache`);
   return parts.join(', ');
+}
+
+/** `About $0.04`, or `Under $0.01`. An estimate from the tokens: what the provider charges can differ. */
+export function formatCost(usd: number): string {
+  return usd < 0.01 ? 'Under $0.01' : `About ${costFormat.format(usd)}`;
 }
 
 /** The summary core writes for a multi-agent run, with its four counts. */

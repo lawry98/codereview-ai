@@ -464,6 +464,64 @@ describe('MCP_AUTH_TOKEN', () => {
   });
 });
 
+describe('public repositories only', () => {
+  const PULL_PATH = '/repos/lawry98/codereview-ai/pulls/1';
+  const REPO_PATH = '/repos/lawry98/codereview-ai';
+
+  /** GitHub where the repository exists for the server's token as `change` says. */
+  function serveRepository(change: { status?: number; repository?: object }) {
+    const fixtures = structuredClone(FIXTURES);
+    for (const { entries } of fixtures) {
+      for (const entry of entries) {
+        if (entry.path !== PULL_PATH && entry.path !== REPO_PATH) continue;
+        if (change.status) Object.assign(entry, { status: change.status, body: { message: 'No' } });
+        const body = entry.body as { base?: { repo?: object } };
+        Object.assign(body.base?.repo ?? body, change.repository);
+      }
+    }
+    fixtureFetch = vi.fn<typeof fetch>(createFixtureFetch(fixtures));
+    vi.stubGlobal('fetch', fixtureFetch);
+  }
+
+  it.each([
+    ['without a token', {}],
+    ['behind the bearer token', { authorization: `Bearer ${TOKEN}` }],
+  ])('refuses a private repository like a missing one, %s', async (_name, headers: Record<string, string>) => {
+    if (headers.authorization) vi.stubEnv('MCP_AUTH_TOKEN', TOKEN);
+    vi.stubEnv('GITHUB_TOKEN', ['ghp', 'mcp', 'route', 'reader', 'token', 'Vb6Nc0Xs5Hq4'].join('_'));
+    for (const [tool, url] of [
+      ['review_pr', PR_URL],
+      ['review_repo', 'https://github.com/lawry98/codereview-ai'],
+    ]) {
+      const answers: string[] = [];
+      for (const change of [
+        { status: 404 },
+        { repository: { private: true, visibility: 'private' } },
+        { repository: { private: true, visibility: 'internal' } },
+        { status: 403 },
+      ]) {
+        serveRepository(change);
+        const result = await toolResultOf(await callTool(tool, { url }, { headers }));
+        expect(result.isError).toBe(true);
+        expect(fixtureFetch).toHaveBeenCalledTimes(1);
+        const report = reportOf(result);
+        expect(report.error?.code).toBe('source_not_found');
+        const stored = await getRun(report.shareId!, { store: routeStore() });
+        expect(stored).not.toHaveProperty('source');
+        const same = { ...report, runId: '', shareId: '', shareUrl: '', durationMs: 0 };
+        answers.push(JSON.stringify([same, textOf(result).replaceAll(report.shareId!, '<id>')]));
+      }
+      expect(new Set(answers).size).toBe(1);
+    }
+  });
+
+  it('saves the diff of a public pull request with the run', async () => {
+    const report = reportOf(await toolResultOf(await callTool('review_pr', { url: PR_URL })));
+    const stored = await getRun(report.shareId!, { store: routeStore() });
+    expect(stored?.source?.files).toHaveLength(3);
+  });
+});
+
 describe('request limits and methods', () => {
   it('rejects a body over 64 KiB with 413 (declared or streamed)', async () => {
     const padding = 'x'.repeat(MAX_BODY_BYTES);

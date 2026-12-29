@@ -1,18 +1,21 @@
 'use client';
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 
 import { recallReview, rememberReview } from '@/components/launch/review-memory';
 import { useSnippetReview } from '@/components/launch/use-snippet-review';
 import { clearHashFinding, hashFinding } from '@/components/workspace/use-selection';
-import { pushReviewPlace, replaceReviewPlace, reviewPlace } from '@/lib/history-place';
+import { openAddressOfEntry, pushReviewPlace, replaceReviewPlace, reviewPlace } from '@/lib/history-place';
 import { visitorRefusal } from '@/lib/visitor-errors';
 import type { Byok } from '@/core/byok';
 import type { DemoExampleSummary } from '@/core/demo/schema';
 import type { ReviewMode } from '@/core/events';
+import type { ReviewedSource } from '@/core/source/reviewed';
 import type { ReviewTarget } from '@/core/source/types';
 import { buildReviewModel, modelFromAnalysis, runningSnippetModel, type ReviewModel } from '@/lib/review-model';
-import { useReviewRun, type UseReviewRun } from '@/lib/use-review-run';
+import { sharePath } from '@/lib/run-protocol';
+import { useReviewRun, type ReviewRunState, type UseReviewRun } from '@/lib/use-review-run';
 import type { SupportedLanguage } from '@/types';
 
 /** What is reviewed, and the control of the launch screen that asked for it. */
@@ -43,6 +46,9 @@ export interface ShownReview {
   session: ReviewSession;
   model: ReviewModel;
   shareId: string | null;
+  saved: ReviewRunState['saved'];
+  /** What was reviewed at a public GitHub target; null until it has arrived. */
+  reviewed: ReviewedSource | null;
   /** Snippets only. */
   improvedCode: string | null;
 }
@@ -86,7 +92,13 @@ export interface UseReviewSession {
   stop: () => void;
   leave: () => void;
   reopen: () => void;
+  /** What is on screen has the address of its own page: it is a finished review that is saved. */
+  atOwnAddress: boolean;
+  /** The address names a saved review that is not in memory: its own page is on its way, so this one has nothing to show. */
+  passing: boolean;
 }
+
+const SNIPPET_BUSY: ReadonlySet<ReturnType<typeof useSnippetReview>['status']> = new Set(['starting', 'running']);
 
 /** For every review of this page load: the page can be left and opened again, and two reviews never share an id. */
 let lastId = 0;
@@ -97,7 +109,8 @@ let lastId = 0;
  * refused one never flashes an empty workspace. The last finished review is kept until a new one has something to show,
  * and in this tab's memory while the visitor is on another page.
  *
- * Opening and leaving a review add entries to the browser's history, so Back and Forward go between the two screens.
+ * Opening and leaving a review add entries to the browser's history, so Back and Forward go between the two screens. A
+ * finished review that is saved takes the address of its own page, so a reload keeps it.
  *
  * The visitor's key is passed through to the one request and never kept in a session.
  */
@@ -130,12 +143,16 @@ export function useReviewSession(): UseReviewSession {
           session,
           model: isSnippet ? snippetModel : runModel,
           shareId: isSnippet ? null : run.shareId,
+          saved: isSnippet ? null : run.saved,
+          reviewed: isSnippet ? null : run.source,
           improvedCode: isSnippet ? (analysis?.improvedCode ?? null) : null,
         }
       : null;
   const shown = latest ?? kept;
   const open = shown !== null && shown.session.id === openId;
-  useReviewHistory(shown, open, setOpenId);
+  const busy = (run.mode === 'live' && run.status === 'running') || SNIPPET_BUSY.has(snippet.status);
+  const address = open && shown !== null ? addressOf(shown) : START;
+  const passing = useReviewHistory({ shown, open, address }, busy, setOpenId);
 
   const { events, simulated } = run;
   useEffect(() => {
@@ -192,10 +209,7 @@ export function useReviewSession(): UseReviewSession {
         : null,
     shown,
     open,
-    busy:
-      (run.mode === 'live' && run.status === 'running') ||
-      snippet.status === 'starting' ||
-      snippet.status === 'running',
+    busy,
     creditsExhausted: run.creditsExhausted || snippet.creditsExhausted,
     freeRuns:
       session === null || attempt !== 'shown' || session.ownKey || session.subject.origin === 'replay'
@@ -207,49 +221,111 @@ export function useReviewSession(): UseReviewSession {
     stop: isSnippet ? snippet.cancel : run.cancel,
     leave: () => setOpenId(null),
     reopen: () => setOpenId(shown?.session.id ?? null),
+    atOwnAddress: address !== START,
+    passing,
   };
 }
 
+/** Where the launch screen is, and every review without a page of its own. */
+const START = '/';
+
 /**
- * Keeps the address bar's history in step with the screen. An entry of the start page either names the review it shows or
- * is the launch screen; which review that is lives in memory, so an entry whose review is gone is the launch screen too.
+ * The address of a review: its own page once it is finished and any server can find it there, else the start page's. A
+ * review that failed or was stopped keeps the start page's: what helps after a reload there is to try again.
  */
-function useReviewHistory(shown: ShownReview | null, open: boolean, setOpenId: (id: number | null) => void) {
+function addressOf({ session, model, shareId, saved }: ShownReview): string {
+  if (model.phase !== 'done' && model.phase !== 'stopped_early') return START;
+  if (session.subject.origin === 'replay') return shareId === null ? START : sharePath(shareId);
+  return saved !== null && saved !== 'not_saved' && saved.durable ? sharePath(saved.id) : START;
+}
+
+/**
+ * Keeps the address bar and its history in step with the screen. An entry either names the review it shows or is the
+ * launch screen; which review that is lives in memory. The address of a saved review changes in place, without a request:
+ * this page goes on showing it, and only a reload, or a step to an entry whose review is no longer in memory, opens the
+ * review's own page.
+ *
+ * Returns whether that page is on its way since this one was opened.
+ */
+function useReviewHistory(
+  { shown, open, address }: { shown: ShownReview | null; open: boolean; address: string },
+  busy: boolean,
+  setOpenId: (id: number | null) => void,
+): boolean {
+  const router = useRouter();
+  const pathname = usePathname();
   const openPlace = open && shown !== null ? shown.session.place : null;
 
   const entered = useRef(false);
   useEffect(() => {
-    if (entered.current) {
-      if (openPlace !== reviewPlace()) pushReviewPlace(openPlace);
-      return;
-    }
+    const first = !entered.current;
     entered.current = true;
-    // The page has just been opened: the entry is there already, and may name a review that is not.
-    if (openPlace !== reviewPlace()) replaceReviewPlace(openPlace);
+    if (openPlace !== reviewPlace()) {
+      // When the page has just been opened the entry is there already, and may name a review that is not.
+      if (first) replaceReviewPlace(openPlace);
+      else pushReviewPlace(openPlace, address);
+    } else if (openPlace !== null && window.location.pathname !== address) {
+      replaceReviewPlace(openPlace, address);
+    }
     // A reload keeps the finding in the address, not the review it was in. Later than this effect, because Next.js only
     // hears of changes to the address once its own have run.
-    if (openPlace === null) queueMicrotask(clearHashFinding);
-  }, [openPlace]);
+    if (first && openPlace === null && window.location.pathname === START) queueMicrotask(clearHashFinding);
+  }, [openPlace, address]);
 
   const onTraverse = useEffectEvent(() => {
     const place = reviewPlace();
-    if (place === null && open && hashFinding() !== null) {
+    if (place === null && open && hashFinding() !== null && window.location.pathname === address) {
       // Not Back or Forward: the visitor wrote another finding into the address of the open review.
       replaceReviewPlace(openPlace);
       return;
     }
-    const found = shown !== null && shown.session.place === place;
-    if (!found) {
-      if (place !== null) replaceReviewPlace(null);
-      clearHashFinding();
+    if (shown !== null && shown.session.place === place) {
+      // The review may have been saved, or started again, since this entry was made.
+      if (open && window.location.pathname !== address) replaceReviewPlace(place, address);
+      setOpenId(shown.session.id);
+      return;
     }
-    setOpenId(found ? shown.session.id : null);
+    // Not in memory. Its own page may have it, but opening that would end a review that is still going here.
+    if (busy && window.location.pathname !== START) replaceReviewPlace(null, START);
+    else if (place !== null) replaceReviewPlace(null);
+    if (window.location.pathname === START) clearHashFinding();
+    setOpenId(null);
   });
   useEffect(() => {
     const listener = () => onTraverse();
     window.addEventListener('popstate', listener);
     return () => window.removeEventListener('popstate', listener);
   }, []);
+
+  // The way to the start page (the name of the app, in the header) leads to this page, which is there already: Next.js
+  // only makes an entry that names no review.
+  const leaveForStart = useEffectEvent(() => {
+    if (open) setOpenId(null);
+  });
+  useEffect(() => {
+    if (pathname === START && reviewPlace() === null) leaveForStart();
+  }, [pathname]);
+  // From a review that has the same address there is no new path to notice, only the press that Next.js has taken over.
+  useEffect(() => {
+    const listener = ({ defaultPrevented, target }: MouseEvent) => {
+      const link = target instanceof Element ? target.closest('a') : null;
+      if (defaultPrevented && link?.getAttribute('href') === START) leaveForStart();
+    };
+    document.addEventListener('click', listener);
+    return () => document.removeEventListener('click', listener);
+  }, []);
+
+  // Any other address names a saved review. When it is not in memory there is nothing to show for it here, so its own page
+  // is opened. Later than this effect: Next.js may still have to deal with the step that led here, and would drop this
+  // one for it.
+  useEffect(() => {
+    if (openPlace !== null || window.location.pathname === START) return;
+    const timer = setTimeout(() => openAddressOfEntry(router.replace));
+    return () => clearTimeout(timer);
+  }, [router, pathname, openPlace]);
+
+  const [enteredElsewhere] = useState(openPlace === null && pathname !== START);
+  return enteredElsewhere && openPlace === null && pathname !== START;
 }
 
 function runAttempt(run: UseReviewRun): Attempt {

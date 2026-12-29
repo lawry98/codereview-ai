@@ -1,5 +1,6 @@
 import type { MouseEvent } from 'react';
 
+import { findingHeadline } from '@/core/review/title';
 import FindingState from '@/components/review/FindingState';
 import SeverityMark from '@/components/review/SeverityMark';
 import { SEVERITY_LABELS } from '@/lib/categories';
@@ -12,6 +13,7 @@ export default function FindingStub({
   withId = true,
   showMark = false,
   flagged = null,
+  place = null,
   onClick,
   className,
 }: {
@@ -20,12 +22,14 @@ export default function FindingStub({
   withId?: boolean;
   /** For a finding without lines, whose mark has no place in the gutter of the code. */
   showMark?: boolean;
-  /** The line it is about, when other findings have the same text. Code under review: text only. */
+  /** The line it is about, when other findings have the same headline. Code under review: text only. */
   flagged?: string | null;
+  /** Its lines, when they are not among the code around it. */
+  place?: string | null;
   onClick?: (event: MouseEvent) => void;
   className?: string;
 }) {
-  const { id, severity, issue } = view.finding;
+  const { id, severity } = view.finding;
   return (
     <a
       id={withId ? id : undefined}
@@ -47,7 +51,7 @@ export default function FindingStub({
           <span className="sr-only">
             {SEVERITY_LABELS[severity] ?? severity} finding {id}:
           </span>{' '}
-          {issue}
+          {findingHeadline(view.finding)}
         </span>{' '}
         {flagged !== null && (
           // The line gets the room: the words beside it are those of the next finding too.
@@ -59,6 +63,11 @@ export default function FindingStub({
           </code>
         )}
       </span>{' '}
+      {place !== null && (
+        <>
+          <span className="whitespace-nowrap text-muted-foreground @max-[600px]/pane:sr-only">{place}</span>{' '}
+        </>
+      )}
       <FindingState view={view} className="whitespace-nowrap" />
     </a>
   );

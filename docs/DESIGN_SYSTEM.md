@@ -60,7 +60,7 @@ ring reach at least 3:1. Check both themes when a value changes.
 | `text-xs` | 12/16 | Row metadata, captions, footer |
 | `text-sm` | 13/18, 14/20 | Controls, tabs, secondary text |
 | `text-base` | 14/21, 15/23 | Body, finding rows |
-| `text-md` | 15/23, 16/24 | The claim of an open note, the wordmark |
+| `text-md` | 15/23, 16/24 | The title of an open note (its text when there is no title), the wordmark |
 | `text-lg` | 18/24 | Title of a review or a pane, section heads |
 | `text-xl` | 22/28 | Page title, figures of the readout |
 | `text-2xl` | 32/32 | Reserved for the largest figure of a page; nothing uses it today |
@@ -119,11 +119,11 @@ Severity owns colour, in one mark and one word. No tinted rows and no filled bad
 | Folder | What is in it |
 | --- | --- |
 | `ui/` | Primitives on Radix UI: `Button`, `Input` (and `fieldClasses` for a native select), `Select`, `Switch`, `Tabs`, `DropdownMenu`, `Dialog`, `Tooltip`, `Disclosure`, `Skeleton`, `Toaster`, `RunningDot` |
-| `shell/` | `Header`, `SkipLink`, `ThemeMenu`, `FooterNote` (one is visible per page: at the end of the sheet, or of the page in one column) |
+| `shell/` | `Header`, `SkipLink`, `ThemeMenu`, `FooterNote` (one is visible per page: at the end of the sheet, or of the page in one column), `HistoryGuard` (draws nothing: after a reload it loads older history entries of a review anew, see [`lib/history-place.ts`](../src/lib/history-place.ts)) |
 | `review/` | Atoms: `SeverityMark`, `SeverityLabel`, `FindingState`, `SimulatedNote`, `CodeBlock`, `Kbd` |
 | `launch/` | The start page |
 | `workspace/` | `ReviewWorkspace` and its parts. It takes a `ReviewModel` and a `WorkspaceSource`, so live runs, replays, saved runs and snippets are the same screen |
-| `source/` | `SourcePane`: code with findings, or the report by file when there is no code |
+| `source/` | `SourcePane`: code with findings, for a demo, a snippet and a pull request's diff alike, or the report by file (`GitHubReport`) when there is no code. `GitHubLinks` makes every link to a file or its lines |
 | `activity/` | `ActivityView`: every step and tool call |
 
 **Button.** One `primary` per view, for the action the view is for. `outline` for other actions, `quiet` in bars and rows,
@@ -139,12 +139,15 @@ review are at the top, and they are no tab stops.
 
 **On demand.** What a first view does not show loads later: `LazyActivityView`, `LazyImprovedCode` and, on the start page,
 `LazyReviewWorkspace` (all made with [`source/on-demand.tsx`](../src/components/source/on-demand.tsx)), the theme menu, the
-toaster (use `notify`), the highlighter, the changed words, and on `/r/[id]` the `Replayer` and the planted bugs. Client code
-imports no values from a schema module it does not need: they bring the whole schema library
-([`client-code.test.ts`](../src/app/client-code.test.ts) checks `/evals` and `/r/[id]`).
+toaster (use `notify`), the highlighter with its grammars, the changed words, the schemas that check a stream, a recording
+and the example list, and on `/r/[id]` the `Replayer` and the planted bugs. Client code imports no values from a schema
+module it does not need: they bring the whole schema library ([`client-code.test.ts`](../src/app/client-code.test.ts)
+checks `/evals` and `/r/[id]`). `npm run e2e` fails when a page's first JavaScript passes its limit in
+[`scripts/e2e/size.mjs`](../scripts/e2e/size.mjs).
 
-**Text** comes from [`lib/format.ts`](../src/lib/format.ts) (locations, durations, dates, plurals) and
-[`lib/categories.ts`](../src/lib/categories.ts), so a value looks the same everywhere. State that a run implies comes from
+**Text** comes from [`lib/format.ts`](../src/lib/format.ts) (locations, durations, dates, plurals, cost) and
+[`lib/categories.ts`](../src/lib/categories.ts), so a value looks the same everywhere. What a finding is called in a list,
+a closed note or Activity is `findingHeadline`: its title, or its text without one. State that a run implies comes from
 [`lib/review-model.ts`](../src/lib/review-model.ts), not from events read in a component.
 
 ## Code surfaces
@@ -153,18 +156,25 @@ imports no values from a schema module it does not need: they bring the whole sc
   readers hear "Added" and "Removed". A removed line has no number, unless the whole file is gone: another line has it now.
 - **The gutter carries the diff**, the line has only a trace of the colour, and changed words are highlighted, a moment
   after the text (`useChangedWords`). A wholly new file has no tint: its header says "New file, 40 lines".
-- Changes and findings are shown with 3 lines around them; the rest folds into "42 unchanged lines". Findings may point
-  outside the diff, so rows are built from the whole file ([`lib/source-rows.ts`](../src/lib/source-rows.ts)).
+- Changes and findings are shown with 3 lines around them; the rest folds into "42 unchanged lines". Rows are built from
+  the whole file where the page has it ([`lib/source-rows.ts`](../src/lib/source-rows.ts)).
+- A **pull request from GitHub** has only its diff. What is between two hunks reads "27 unchanged lines not shown" and does
+  not open. A finding outside the hunks stands above the first line of its file, marked "Line 34, not in the diff"; one in
+  a file that did not change is listed below the files. A file without a diff, a cut one and a cut list of files each say
+  so in one sentence. Files start open until 1,500 lines are, then only those with findings.
 - A **bracket** runs from the first to the last line in the severity's mark colour, with a foot at the end; one line has
   the mark only. The selected finding is an open note under its last line, the others are one line each. Findings with the
-  same words also show the line they are about (`flagged-line.ts`), in the list as well.
+  same headline also show the line they are about (`flagged-line.ts`), in the list as well.
 - A **planted bug** of a demo is the answer key, not a result: a dotted bracket in `foreground` at the edge of the gutter
   and the words "Planted bug". It never has a severity colour, so it can stand beside a finding on the same lines.
 - Lines wrap by default and continue two characters past their own indentation. With wrapping off the file scrolls
   sideways under a fixed gutter, and notes keep the width of the pane. The same switch holds for suggested code, a test and
   its output (`CodeBlock wrap`); `hangingIndent` is the one place that knows where a wrapped line goes on.
-- Without code (GitHub reviews) the brackets stand around the notes, and each location links to the lines on GitHub. A
-  suggested fix is never drawn as a diff there: it has no original beside it.
+- Without code (a repository, or a pull request without any diff) the brackets stand around the notes, one sentence says
+  why, and each location links to the lines on GitHub. A suggested fix is never drawn as a diff there: it has no original
+  beside it.
+- Links go to the reviewed commit; a deleted file and a review without a known commit link to the pull request's "Files
+  changed".
 - Highlighting loads after the text and changes no metrics. Text from a run, a file or a model is only ever a React text
   node, and one line is cut after 2,000 characters.
 

@@ -100,10 +100,19 @@ const CLIENT_ERROR_MESSAGE = "GitHub could not complete this request.";
 function sourceError(
   kind: SourceErrorKind,
   options: ToSourceErrorOptions,
-  extra: { status?: number; cause: unknown; message?: string; retryable?: boolean },
+  extra: { status?: number; cause?: unknown; message?: string; retryable?: boolean },
 ): SourceError {
   const message = extra.message ?? (options.authenticated ? AUTHENTICATED_MESSAGES[kind] : ANONYMOUS_MESSAGES[kind]);
   return new SourceError(kind, message, { status: extra.status, cause: extra.cause, retryable: extra.retryable });
+}
+
+/**
+ * The error of a 404. Also for a repository that must look as if it did not exist (`GitHubSourceOptions.publicOnly`): the
+ * two are the same in code, message and status, so the answer does not say that the repository is there.
+ */
+export function notFoundError(options: { authenticated: boolean; status?: number; cause?: unknown }): SourceError {
+  const { authenticated, status = 404, cause } = options;
+  return sourceError("not_found", { authenticated }, { status, cause });
 }
 
 /**
@@ -132,7 +141,7 @@ export function toSourceError(error: unknown, options: ToSourceErrorOptions): So
 
   const { status } = error;
   if (status === 404 || status === 409 || status === 410 || status === 422) {
-    return sourceError("not_found", options, { status, cause: error });
+    return notFoundError({ authenticated: options.authenticated, status, cause: error });
   }
   if (status === 401) return sourceError("auth", options, { status, cause: error });
   if (status === 429) return sourceError("rate_limit", options, { status, cause: error });

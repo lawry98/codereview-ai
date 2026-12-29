@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { flaggedLine, sharedIssues } from '@/components/source/flagged-line';
+import { flaggedLine, sharedHeadlines } from '@/components/source/flagged-line';
 import {
   MAX_SANDBOX_META_CHARS,
   MAX_SANDBOX_OUTPUT_CHARS,
@@ -9,13 +9,20 @@ import {
 } from '@/components/source/proof-limits';
 import * as events from '@/core/events';
 import type { FindingView } from '@/lib/review-model';
+import { reviewedSource } from '@/test/run-fixtures';
 
 const view = (issue: string) => ({ finding: { issue } }) as FindingView;
 
-describe('sharedIssues', () => {
+describe('sharedHeadlines', () => {
   it('names the texts that more than one finding has', () => {
-    expect([...sharedIssues([view('a'), view('b'), view('a'), view('a')])]).toEqual(['a']);
-    expect(sharedIssues([view('a'), view('b')]).size).toBe(0);
+    expect([...sharedHeadlines([view('a'), view('b'), view('a'), view('a')])]).toEqual(['a']);
+    expect(sharedHeadlines([view('a'), view('b')]).size).toBe(0);
+  });
+
+  it('goes by what the list shows: the title, or the text of a finding without one', () => {
+    const titled = (title: string, issue: string) => ({ finding: { title, issue } }) as FindingView;
+    expect([...sharedHeadlines([titled('A', 'one'), titled('A', 'two'), titled('B', 'x'), titled('C', 'x')])]).toEqual(['A']);
+    expect([...sharedHeadlines([titled('a', 'one'), view('a')])]).toEqual(['a']);
   });
 });
 
@@ -37,6 +44,25 @@ describe('flaggedLine', () => {
     expect(flaggedLine(files, { file: 'a.js', line: null })).toBeNull();
     expect(flaggedLine(files, { file: 'a.js', line: 3 })).toBeNull();
     expect(flaggedLine(files, { file: 'a.js', line: 99 })).toBeNull();
+  });
+});
+
+describe('flaggedLine in the diff of a pull request', () => {
+  const reviewed = reviewedSource();
+  const target = { kind: 'github_pr', owner: 'acme', repo: 'projects-api', number: 42 } as const;
+  const source = { kind: 'github', target, reviewed } as const;
+
+  it('is the new line with that number, never a removed one', () => {
+    expect(flaggedLine(source, { file: 'src/middleware/auth.js', line: 23 })).toBe('const payload = jwt.decode(token);');
+    expect(flaggedLine(source, { file: 'src/routes/projects.js', line: 77 })).toBe('const id = parseId(req.params.id);');
+  });
+
+  it('is nothing where the page does not have the line', () => {
+    expect(flaggedLine(source, { file: 'src/middleware/auth.js', line: 34 })).toBeNull();
+    expect(flaggedLine(source, { file: 'package-lock.json', line: 1 })).toBeNull();
+    expect(flaggedLine(source, { file: 'src/lib/session.js', line: 1 })).toBeNull();
+    expect(flaggedLine(source, { file: 'src/other.js', line: 1 })).toBeNull();
+    expect(flaggedLine({ ...source, reviewed: null }, { file: 'src/middleware/auth.js', line: 23 })).toBeNull();
   });
 });
 

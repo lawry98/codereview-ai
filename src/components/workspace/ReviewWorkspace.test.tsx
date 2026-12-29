@@ -11,11 +11,14 @@ import {
   done,
   failure,
   makeFinding,
+  report,
   richRun,
   RICH_FINDINGS,
   RICH_STAGES,
   singleRun,
   stampRun,
+  titledFinding,
+  verdict,
   type RichStage,
 } from '@/test/run-fixtures';
 
@@ -120,6 +123,84 @@ describe('a finished review', () => {
     expect(detail('Score')).toBe('3 of 10, needs improvement');
     expect(detail('Recorded')).toBe('20 Dec 2026, 09:30 UTC');
     expect(detail('Link expires')).toBe('27 Dec 2026');
+  });
+
+  it('says what the run cost, beside the tokens, only when that is known', () => {
+    const { unmount } = show(finished(singleRun({ costUsd: 0.0371 })));
+    expect(detail('Cost')).toBe('About $0.04 at list price');
+    const terms = [...summary().querySelectorAll('dt')].map((term) => term.textContent);
+    expect(terms.indexOf('Cost')).toBe(terms.indexOf('Tokens') + 1);
+    // It is no figure of the result, and not worth a word before the details are opened.
+    expect(within(summary()).getByText('Run details').closest('summary')).not.toHaveTextContent('$');
+    unmount();
+    const under = show(finished(singleRun({ costUsd: 0.0004 })));
+    expect(detail('Cost')).toBe('Under $0.01 at list price');
+    under.unmount();
+    show(finished(singleRun()));
+    expect(within(summary()).queryByText('Cost')).not.toBeInTheDocument();
+  });
+
+  it('says that a run was not saved, in place of a link', () => {
+    const { unmount } = show(finished(singleRun()), { notSaved: true });
+    expect(detail('Link')).toBe('Not saved. This review is only in this tab.');
+    expect(within(summary()).queryByRole('button', { name: 'Copy link' })).not.toBeInTheDocument();
+    unmount();
+    show(finished(singleRun()), { shareId: 'AbCdEfGhIjKlMnOpQrStUv' });
+    expect(within(summary()).queryByText('Link')).not.toBeInTheDocument();
+  });
+
+  it('names a finding by its title in the list and in "Left out", and by its issue without one', () => {
+    const titled = titledFinding();
+    const dropped = titledFinding({ id: 'f2', title: 'Sessions never end', issue: 'The cookie has no expiry.', line: 40, endLine: null });
+    const plain = makeFinding({ id: 'f3', issue: 'The limit is not checked.' });
+    show(
+      finished(
+        stampRun([
+          ...[titled, dropped, plain].flatMap((finding, index) => report('step-1', `c${index}`, finding)),
+          verdict('f2', 'dropped', 'The cookie is a session cookie.', 'verify'),
+          done({ findingCount: 2 }),
+        ]),
+      ),
+    );
+    expect(within(row('f1')).getByRole('link')).toHaveTextContent(/^Critical: Token signatures are never checked auth\.js:23/);
+    expect(row('f1')).not.toHaveTextContent(titled.issue);
+    expect(row('f3')).toHaveTextContent('The limit is not checked.');
+    const leftOut = summary().querySelector('[data-dropped-finding-id="f2"]')!;
+    expect(leftOut).toHaveTextContent('Sessions never end');
+    expect(leftOut).not.toHaveTextContent('The cookie has no expiry.');
+  });
+
+  it('shows the flagged line of findings with the same title, whatever their issues say', () => {
+    const at = (id: string, line: number, issue: string) =>
+      titledFinding({ id, title: 'Hard-coded secret', file: 'src/keys.js', line, endLine: null, issue });
+    show(
+      finished(
+        stampRun([
+          ...[at('f1', 1, 'The API key is in the code.'), at('f2', 2, 'The database password is in the code.')].flatMap(
+            (finding, index) => report('step-1', `c${index}`, finding),
+          ),
+          done({ findingCount: 2 }),
+        ]),
+      ),
+      {
+        source: {
+          kind: 'files',
+          files: [
+            {
+              path: 'src/keys.js',
+              previousPath: null,
+              status: 'added',
+              additions: 2,
+              deletions: 0,
+              patch: null,
+              head: "const key = 'k-1';\nconst password = 'p-1';\n",
+            },
+          ],
+        },
+      },
+    );
+    expect(within(row('f1')).getByText("const key = 'k-1';")).toBeInTheDocument();
+    expect(within(row('f2')).getByText("const password = 'p-1';")).toBeInTheDocument();
   });
 
   it('says when no sandbox was available, and leaves verification out of a single-agent run', () => {

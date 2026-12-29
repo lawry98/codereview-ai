@@ -12,6 +12,7 @@ import {
   saveRun,
   type RunRecording,
 } from '@/core';
+import { reviewedSource } from '@/test/run-fixtures';
 
 import { dynamic, GET, runtime } from './route';
 
@@ -120,6 +121,20 @@ describe('GET /api/runs/[id]', () => {
       'done',
     ]);
     expect(result.text).not.toContain(SERVER_SECRET);
+  });
+
+  it('returns the reviewed source as it was stored, and no such key for a run without one', async () => {
+    const withSource = createShareId();
+    const without = createShareId();
+    const source = reviewedSource({ title: `Rotate ${SERVER_SECRET}` });
+    const options = { ttlSeconds: 60 * 60, secrets: [SERVER_SECRET] };
+    await saveRun(getStore(), { ...recording(withSource), source }, options);
+    await saveRun(getStore(), recording(without), options);
+
+    const result = await callRun(withSource);
+    expect((result.body as RunRecording).source).toEqual({ ...source, title: 'Rotate [REDACTED]' });
+    expect(result.response.headers.get('cache-control')).toBe('private, no-store');
+    expect((await callRun(without)).body).not.toHaveProperty('source');
   });
 
   it('answers an expired run exactly like an unknown one', async () => {

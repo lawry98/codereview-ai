@@ -10,6 +10,7 @@ import {
   formatElapsed,
   formatLines,
   formatLocation,
+  formatCost,
   formatNumber,
   formatShortLocation,
   formatUsage,
@@ -119,6 +120,17 @@ describe('runs', () => {
   it('writes token usage, with cached tokens only when there are any', () => {
     expect(formatUsage({ inputTokens: 12_345, outputTokens: 678 })).toBe('12,345 in, 678 out');
     expect(formatUsage({ inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4 })).toBe('1 in, 2 out, 7 cache');
+  });
+
+  it('rounds a cost to cents, and never to nothing', () => {
+    expect([0.0371, 0.01, 1.5, 12.4, 1_234.5].map(formatCost)).toEqual([
+      'About $0.04',
+      'About $0.01',
+      'About $1.50',
+      'About $12.40',
+      'About $1,234.50',
+    ]);
+    expect([0, 0.000_001, 0.0099].map(formatCost)).toEqual(['Under $0.01', 'Under $0.01', 'Under $0.01']);
   });
 
   it('names score bands at 8 and 5', () => {

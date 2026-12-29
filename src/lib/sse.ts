@@ -4,8 +4,22 @@
  *
  * Wire format, one frame per `RunEvent`: `id: <seq>\nevent: <type>\ndata: <json>\n\n`. Heartbeats are SSE comments
  * (`: ping`), which every SSE parser ignores.
+ *
+ * Between them there can be frames that are not run events (`source` and `saved`, see `run-protocol.ts`), without an
+ * `id:` line. A reader that does not know them would fail, so they are sent only to a client that asked for them.
  */
+import { z } from 'zod';
+
 import { type RunEvent, RunEventSchema } from '@/core/events';
+import { RECORDING_ID_PATTERN } from '@/core/runs/recording';
+import { ReviewedSourceSchema } from '@/core/source/reviewed';
+import {
+  type ExtraFrameHandlers,
+  type ExtraFrameName,
+  SAVED_FRAME,
+  type SavedFrame,
+  SOURCE_FRAME,
+} from '@/lib/run-protocol';
 
 export const SSE_CONTENT_TYPE = 'text/event-stream; charset=utf-8';
 
@@ -16,7 +30,8 @@ export const SSE_HEARTBEAT_FRAME = ': ping\n\n';
 
 /**
  * Upper bound on one frame (or one unterminated line) while parsing. Run events are small (producers truncate tool
- * input, summaries and sandbox output), so a larger frame means a broken or hostile stream, not a real event.
+ * input, summaries and sandbox output) and a reviewed source is at most about half of this, so a larger frame means a
+ * broken or hostile stream, not a real one.
  */
 export const MAX_SSE_FRAME_CHARS = 1_000_000;
 
@@ -24,11 +39,17 @@ export const MAX_SSE_FRAME_CHARS = 1_000_000;
 export type SseSend = (event: RunEvent) => void;
 
 /**
+ * Sends one frame that is not a run event. `data` must already be redacted. Only for clients that asked for these
+ * frames; calls after the stream has closed are ignored.
+ */
+export type SseFrame = (name: ExtraFrameName, data: unknown) => void;
+
+/**
  * The work behind an SSE response. `signal` aborts when the caller's signal does (e.g. `request.signal` on client
  * disconnect) or when the reader cancels the body; pass it on to the run. `run` should handle its own errors: the
  * stream closes when the returned promise settles, either way.
  */
-export type SseRun = (send: SseSend, signal: AbortSignal) => Promise<void>;
+export type SseRun = (send: SseSend, signal: AbortSignal, frame: SseFrame) => Promise<void>;
 
 export interface SseResponseOptions {
   /** Aborting it stops sending, closes the stream and aborts the `signal` given to `run`. */
@@ -49,6 +70,11 @@ const DROPPED_STREAM_HEADERS = ['content-length', 'transfer-encoding', 'connecti
 /** Serialises one event as an SSE frame. JSON never contains a raw line break, so `data` is always one line. */
 export function encodeSseEvent(event: RunEvent): string {
   return `id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+}
+
+/** Serialises a frame that is not a run event. */
+export function encodeSseFrame(name: ExtraFrameName, data: unknown): string {
+  return `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
 /**
@@ -118,9 +144,10 @@ export function sseResponse(run: SseRun, options: SseResponseOptions = {}): Resp
         heartbeat = setInterval(() => write(SSE_HEARTBEAT_FRAME), heartbeatMs);
       }
       const send: SseSend = (event) => write(encodeSseEvent(event));
+      const frame: SseFrame = (name, data) => write(encodeSseFrame(name, data));
       // Started on a microtask so `run` never executes inside the stream constructor, and its errors stay contained.
       void Promise.resolve()
-        .then(() => run(send, runAbort.signal))
+        .then(() => run(send, runAbort.signal, frame))
         .catch(() => undefined)
         .finally(() => finish(true));
     },
@@ -141,7 +168,8 @@ export class SseProtocolError extends Error {
   }
 }
 
-export interface ReadRunEventStreamOptions {
+/** The `onSource` and `onSaved` handlers get the frames that are not run events. */
+export interface ReadRunEventStreamOptions extends ExtraFrameHandlers {
   /** Aborting it cancels the body and rejects with the signal's reason. */
   signal?: AbortSignal;
 }
@@ -150,8 +178,9 @@ export interface ReadRunEventStreamOptions {
  * Reads an SSE body of run events, calling `onEvent` for each one in order. Frames may be split across chunks at any
  * byte; lines end with LF, CRLF or CR; comments (heartbeats) and `id`/`retry` fields are skipped. Each frame's `data`
  * must be a `RunEvent` (validated with `RunEventSchema`) whose `type` matches the frame's `event` name, otherwise this
- * rejects with `SseProtocolError`. Resolves when the stream ends; an unterminated frame at the end is discarded, as
- * the SSE standard requires. Errors thrown by `onEvent` cancel the stream and are rethrown.
+ * rejects with `SseProtocolError`. A `source` or `saved` frame goes to its own handler instead; an invalid one is
+ * ignored, because the review is complete without it. Resolves when the stream ends; an unterminated frame at the end is
+ * discarded, as the SSE standard requires. Errors thrown by a handler cancel the stream and are rethrown.
  */
 export async function readRunEventStream(
   body: ReadableStream<Uint8Array>,
@@ -163,7 +192,7 @@ export async function readRunEventStream(
 
   const reader = body.getReader();
   const decoder = new TextDecoder();
-  const parser = createFrameParser(onEvent);
+  const parser = createFrameParser(onEvent, options);
   const onAbort = () => {
     reader.cancel(signal?.reason).catch(() => undefined);
   };
@@ -188,8 +217,36 @@ export async function readRunEventStream(
   }
 }
 
+const SavedFrameSchema: z.ZodType<SavedFrame> = z.object({
+  id: z.string().regex(RECORDING_ID_PATTERN),
+  expiresAt: z.iso.datetime(),
+  durable: z.boolean(),
+  inHistory: z.boolean(),
+});
+
+function isExtraFrame(name: string): name is ExtraFrameName {
+  return name === SOURCE_FRAME || name === SAVED_FRAME;
+}
+
+/** Hands a valid extra frame to its handler. */
+function dispatchExtraFrame(name: ExtraFrameName, payload: string, { onSource, onSaved }: ExtraFrameHandlers): void {
+  let json: unknown;
+  try {
+    json = JSON.parse(payload);
+  } catch {
+    return;
+  }
+  if (name === SOURCE_FRAME) {
+    const source = ReviewedSourceSchema.safeParse(json);
+    if (source.success) onSource?.(source.data);
+  } else {
+    const saved = SavedFrameSchema.safeParse(json);
+    if (saved.success) onSaved?.(saved.data);
+  }
+}
+
 /** Incremental SSE line/frame parser (the subset of the SSE standard that run event streams use). */
-function createFrameParser(onEvent: (event: RunEvent) => void) {
+function createFrameParser(onEvent: (event: RunEvent) => void, handlers: ExtraFrameHandlers) {
   let buffer = '';
   let eventName = '';
   let data: string[] = [];
@@ -203,6 +260,10 @@ function createFrameParser(onEvent: (event: RunEvent) => void) {
     eventName = '';
     frameChars = 0;
     if (!hasData) return; // a frame without data (e.g. only `id:`) dispatches nothing
+    if (isExtraFrame(name)) {
+      dispatchExtraFrame(name, payload, handlers);
+      return;
+    }
 
     let json: unknown;
     try {

@@ -13,17 +13,20 @@ import {
   type ReviewSubject,
   type ShownReview,
 } from '@/components/launch/use-review-session';
+import { preloadRunReader } from '@/lib/use-review-run';
 import { visitorFailure } from '@/lib/visitor-errors';
 import { useDemoSource, type UseDemoSource } from '@/components/source/use-demo-source';
 import ReviewWorkspace, { preloadWorkspace, useWorkspaceIsThere } from '@/components/workspace/LazyReviewWorkspace';
 import type { WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
 import type { DemoExampleSummary } from '@/core/demo/schema';
 import { formatTargetLabel } from '@/core/github/url';
+import type { ReviewedSource } from '@/core/source/reviewed';
 import type { ReviewTarget } from '@/core/source/types';
 import { COARSE_POINTER_QUERY, matchesQuery } from '@/hooks/use-media-query';
 import { exampleName } from '@/lib/demo-examples';
 import { pluralise } from '@/lib/format';
 import { notify } from '@/lib/notify';
+import { reviewTitle, START_TITLE } from '@/lib/page-titles';
 import type { PlantedBugs } from '@/lib/planted-bugs';
 import type { ReviewModel } from '@/lib/review-model';
 import { whenIdle } from '@/lib/when-idle';
@@ -60,7 +63,14 @@ export default function Home() {
   const { run, shown, refusal, busy } = review;
   // The first view has no review, so its screen comes later. It is there long before a review has something to show; on a
   // slow line this screen stays, with the review still starting.
-  useEffect(() => whenIdle(() => void preloadWorkspace()), []);
+  useEffect(
+    () =>
+      whenIdle(() => {
+        void preloadWorkspace();
+        preloadRunReader();
+      }),
+    [],
+  );
   const workspaceIsThere = useWorkspaceIsThere();
   const open = review.open && workspaceIsThere;
   const starting = review.starting ?? (review.open && !workspaceIsThere ? (shown?.session ?? null) : null);
@@ -103,6 +113,8 @@ export default function Home() {
     hasReview: shown !== null,
   });
 
+  usePageTitle(review.atOwnAddress && shown !== null ? reviewTitle(titleOf(shown.session.subject)) : START_TITLE);
+
   const [keyRequest, setKeyRequest] = useState<object | null>(null);
 
   /** `byok` is read here and not kept with the review, so a forgotten key is never used again. */
@@ -140,6 +152,14 @@ export default function Home() {
     review.stop();
     if (origin) launchControl(rootRef.current, origin)?.focus();
   };
+
+  if (review.passing) {
+    return (
+      <p role="status" className="sr-only">
+        Opening the review
+      </p>
+    );
+  }
 
   return (
     <div ref={rootRef}>
@@ -207,7 +227,7 @@ function OpenReview({
   onEditCode: (submitted: string) => void;
   onAgain: () => void;
 }) {
-  const { session, shareId, improvedCode } = shown;
+  const { session, shareId, saved, reviewed, improvedCode } = shown;
   const { subject, startedAt } = session;
   const { failure, phase } = shown.model;
   const { body, status } = source;
@@ -216,8 +236,8 @@ function OpenReview({
     [shown.model, failure],
   );
   const workspaceSource = useMemo(
-    () => sourceOf(subject, { body, status }, improvedCode),
-    [subject, body, status, improvedCode],
+    () => sourceOf(subject, { body, status }, { reviewed, improvedCode }),
+    [subject, body, status, reviewed, improvedCode],
   );
   const replaying = subject.origin === 'replay';
   const unfinished = phase === 'interrupted' || phase === 'cancelled' || (phase === 'failed' && failure?.retryable);
@@ -231,6 +251,7 @@ function OpenReview({
       playback={replaying ? 'replay' : 'live'}
       startedAt={startedAt}
       shareId={shareId}
+      notSaved={saved === 'not_saved'}
       planted={plantedOf(subject)}
       actions={{
         newReview: { label: 'New review', onClick: onLeave },
@@ -290,11 +311,11 @@ function outcomeOf({ phase, kept }: ReviewModel): string | null {
 function sourceOf(
   subject: ReviewSubject,
   source: Pick<UseDemoSource, 'body' | 'status'>,
-  improvedCode: string | null,
+  { reviewed, improvedCode }: { reviewed: ReviewedSource | null; improvedCode: string | null },
 ): WorkspaceSource {
   switch (subject.origin) {
     case 'url':
-      return { kind: 'github', target: subject.target, reviewed: null };
+      return { kind: 'github', target: subject.target, reviewed };
     case 'snippet':
       return { kind: 'snippet', code: subject.code, language: subject.language, improvedCode };
     default:
@@ -314,7 +335,19 @@ function inputsOf(subject: ReviewSubject): Partial<LaunchInputs> {
   }
 }
 
-/* ---- Focus and toasts ---------------------------------------------------------------------------------------------- */
+/* ---- Title, focus and toasts ---------------------------------------------------------------------------------------------- */
+
+/** The tab says what its address leads to, so a bookmark has the right name. */
+function usePageTitle(title: string) {
+  useEffect(() => {
+    // Without an element, setting it would make a second one beside that of Next.js, which is on its way and says the same.
+    if (document.querySelector('title') !== null) document.title = title;
+    return () => {
+      // Another page may have written its own by now.
+      if (document.title === title) document.title = START_TITLE;
+    };
+  }, [title]);
+}
 
 function launchControl(root: HTMLElement | null, origin: ReviewOrigin): HTMLElement | null {
   return root?.querySelector<HTMLElement>(`[data-launch-control="${origin}"]`) ?? null;

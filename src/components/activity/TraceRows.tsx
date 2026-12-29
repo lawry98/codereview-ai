@@ -8,6 +8,7 @@ import SeverityMark from '@/components/review/SeverityMark';
 import SandboxProof from '@/components/source/SandboxProof';
 import { RunningDot } from '@/components/ui/running-dot';
 import type { FindingWithId } from '@/core/review/schema';
+import { findingHeadline } from '@/core/review/title';
 import { sandboxProofStatus } from '@/core/sandbox/types';
 import { SEVERITY_LABELS } from '@/lib/categories';
 import { formatDuration, formatLocation, formatShortLocation, pluralise } from '@/lib/format';
@@ -324,7 +325,7 @@ function CallDetails({
         {finding && (
           <>
             <dt className="text-muted-foreground">Finding</dt>
-            <dd className="max-w-[74ch] [overflow-wrap:anywhere]">{finding.issue}</dd>
+            <dd className="max-w-[74ch] [overflow-wrap:anywhere]">{findingHeadline(finding)}</dd>
           </>
         )}
         <dt className="text-muted-foreground">Input</dt>
@@ -394,7 +395,7 @@ function ReportedFinding({
         </FindingLink>
         <span className="sr-only">, {SEVERITY_LABELS[finding.severity] ?? finding.severity}</span>
       </span>{' '}
-      <span className="min-w-0 max-md:line-clamp-2 max-md:basis-full md:truncate">{finding.issue}</span>{' '}
+      <span className="min-w-0 max-md:line-clamp-2 max-md:basis-full md:truncate">{findingHeadline(finding)}</span>{' '}
       <FindingFacts finding={finding} verdict={verdict} />
     </span>
   );

@@ -2,10 +2,12 @@ import type { Metadata } from "next";
 import { Spline_Sans, Spline_Sans_Mono } from "next/font/google";
 import "./globals.css";
 import Header from "@/components/shell/Header";
+import HistoryGuard from "@/components/shell/HistoryGuard";
 import SkipLink from "@/components/shell/SkipLink";
 import ThemeProvider from "@/components/ThemeProvider";
 import { CopyStatusRegion } from "@/components/ui/copied";
 import { LazyToaster } from "@/components/ui/lazy-toaster";
+import { START_TITLE } from "@/lib/page-titles";
 
 const splineSans = Spline_Sans({
   variable: "--font-spline-sans",
@@ -18,7 +20,7 @@ const splineSansMono = Spline_Sans_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "CodeReview AI - AI-Powered Code Analysis",
+  title: START_TITLE,
   description:
     "Get instant AI-powered feedback on your code. Identify bugs, security issues, performance problems, and get refactoring suggestions.",
   keywords: ["code review", "AI", "code analysis", "bugs", "security", "performance", "Claude"],
@@ -44,6 +46,7 @@ export default function RootLayout({
     >
       <body className="flex min-h-dvh flex-col antialiased">
         <ThemeProvider>
+          <HistoryGuard />
           <SkipLink />
           <Header />
           {/* The page's own layout sits in here; min-w-0 keeps long code from widening the page. */}

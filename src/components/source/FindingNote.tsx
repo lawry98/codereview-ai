@@ -53,7 +53,7 @@ export default function FindingNote({
   fades = false,
   className,
 }: FindingNoteProps) {
-  const { id, severity, category, issue, suggestion, fixedCode } = view.finding;
+  const { id, severity, category, title, issue, suggestion, fixedCode } = view.finding;
   const plain = variant === 'plain';
   const hasFix = suggestion.trim() !== '' || Boolean(fixedCode);
   const Heading = level === 3 ? 'h3' : 'h4';
@@ -94,7 +94,15 @@ export default function FindingNote({
         </span>
         <CopyFinding view={view} />
       </div>
-      <p className="mt-1 max-w-[74ch] text-md font-medium whitespace-pre-line">{issue}</p>
+      {title !== undefined && <p className="mt-1 max-w-[74ch] text-md font-medium">{title}</p>}
+      <p
+        className={cn(
+          'mt-1 max-w-[74ch] whitespace-pre-line',
+          title === undefined ? 'text-md font-medium' : 'text-base text-foreground-soft',
+        )}
+      >
+        {issue}
+      </p>
 
       <div className="mt-4 max-w-[60rem]">
         {hasFix && (

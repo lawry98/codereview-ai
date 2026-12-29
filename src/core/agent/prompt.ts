@@ -8,6 +8,7 @@
  * ignored. Outside the fences the user turn holds only text written here, and it never spells out the fence tag
  * itself, so the only fence tags in a prompt are real fences.
  */
+import { FINDING_TITLE_RULE } from "../review/prompt";
 import { FINDING_CATEGORIES, SEVERITIES, type FindingCategory, type Severity } from "../review/schema";
 import type { ChangedFile, SourceInfo } from "../source/types";
 import { fenceUntrusted, neutraliseTag, UNTRUSTED_CONTENT_TAG } from "../untrusted";
@@ -103,7 +104,8 @@ export function buildAgentSystemPrompt({ hasDiff, limits, focus }: AgentSystemPr
 - Report only problems you have seen in the code returned by your tools. Do not speculate about code you have not read, and don't invent problems: an empty list of findings is a valid result for good code.
 - Every finding names an existing file by the exact path the tools use, and "line" is a 1-based line number of that file. Take line numbers from read_file output; in a diff, the + side of a hunk header (@@ -a,b +c,d @@) gives the starting line in the new file, so read the file when in doubt. Set "endLine" to the last line of a multi-line problem, or null for a single line. Do not report problems in removed files: they no longer exist.
 - Call report_finding once per distinct problem: do not combine several problems in one finding, and do not report the same problem twice.
-- Each finding states the issue and a concrete suggestion. Put a short code snippet showing the fix in "fixedCode", or null when a snippet would not help.`,
+- Each finding states the issue and a concrete suggestion. Put a short code snippet showing the fix in "fixedCode", or null when a snippet would not help.
+- ${FINDING_TITLE_RULE}`,
 
     `## Categories\n${categories}`,
 

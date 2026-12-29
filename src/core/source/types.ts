@@ -148,6 +148,11 @@ export interface SourceInfo {
    * is not known to be public is `private` (`internal` repositories too). Absent for every other source.
    */
   visibility?: "public" | "private";
+  /**
+   * How many files the pull request changes, as GitHub counts them. `changedFiles()` can return fewer, because it stops at
+   * a limit. Absent when GitHub does not say, and for every other source.
+   */
+  changedFileCount?: number;
 }
 
 export const CHANGED_FILE_STATUSES = ["added", "modified", "removed", "renamed", "other"] as const;

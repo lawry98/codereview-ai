@@ -16,7 +16,7 @@ import prJson from "@/core/github/__fixtures__/pr-1.json";
 import repoJson from "@/core/github/__fixtures__/repo.json";
 import { createFixtureFetch, type GitHubFixture } from "@/core/github/fixtures";
 import { ProviderError } from "@/core/errors";
-import { createMockProvider } from "@/core/llm/mock";
+import { createMockProvider, mockToolCallResponse } from "@/core/llm/mock";
 import type { ChatResponse, LLMProvider } from "@/core/llm/types";
 import { REDACTED } from "@/core/runs/sanitize";
 
@@ -354,6 +354,95 @@ describe("runCli: local directories", () => {
     expect(shorthand.code).toBe(EXIT_USAGE);
     expect(shorthand.stderr).toContain("https://github.com/");
     expect(created).toBe(0);
+  });
+});
+
+describe("runCli: titles and cost", () => {
+  const ISSUE = "The input runs as code.";
+
+  /** A scripted review of one `eval`, priced as `model` of Anthropic. */
+  function reviewer(title: unknown, model = "claude-opus-5-5"): LLMProvider {
+    const usage = { inputTokens: 9_000, outputTokens: 200 };
+    const mock = createMockProvider({
+      script: [
+        mockToolCallResponse(
+          [
+            {
+              id: "call_1",
+              name: "report_finding",
+              input: {
+                category: "security",
+                severity: "critical",
+                file: "run.js",
+                line: 1,
+                endLine: null,
+                ...(title === undefined ? {} : { title }),
+                issue: ISSUE,
+                suggestion: "Parse the input.",
+                fixedCode: null,
+              },
+            },
+            { id: "call_2", name: "finish", input: { summary: "One problem.", overallScore: 4 } },
+          ],
+          { model, usage },
+        ),
+      ],
+    });
+    return { id: "anthropic", model, simulated: false, chat: mock.chat, stream: mock.stream };
+  }
+
+  async function review(provider: LLMProvider, ...flags: string[]): Promise<CliRun> {
+    const root = await tempDir();
+    await writeTree(root, { "run.js": "eval(input);\n" });
+    const run = await cli([root, ...flags], {
+      env: { ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY },
+      createProvider: () => provider,
+    });
+    expect(run.code).toBe(EXIT_OK);
+    return run;
+  }
+
+  it("prints the title on the finding's line and the issue below it", async () => {
+    const { stdout } = await review(reviewer("Input runs as code."));
+    expect(stdout).toContain(
+      `- [critical] security run.js:1 Input runs as code\n    Issue: ${ISSUE}\n    Suggestion: Parse the input.\n`,
+    );
+    const json = jsonReport((await review(reviewer("Input runs as code."), "--json")).stdout);
+    expect(json.findings[0]).toMatchObject({ title: "Input runs as code", issue: ISSUE });
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["not a string", { text: "Input runs as code" }],
+  ])("prints a finding as before when its title is %s", async (_name, title) => {
+    const { stdout } = await review(reviewer(title));
+    expect(stdout).toContain(`- [critical] security run.js:1 ${ISSUE}\n    Suggestion: Parse the input.\n`);
+    expect(stdout).not.toContain("Issue:");
+    expect(jsonReport((await review(reviewer(title), "--json")).stdout).findings[0]).not.toHaveProperty("title");
+  });
+
+  it("prints no terminal control characters and no configured key from a title", async () => {
+    const title = `\u001b[2JClears\u202e the screen\r\n${FAKE_ANTHROPIC_KEY.slice(0, 60)}`;
+    const { stdout } = await review(reviewer(title));
+    expect(stdout).toContain("- [critical] security run.js:1 [2JClears the screen");
+    expect(stdout).not.toMatch(/[\u001b\u202e\r]/);
+
+    const echoed = await review(reviewer(FAKE_ANTHROPIC_KEY), "--json");
+    expect(echoed.stdout).not.toContain(FAKE_ANTHROPIC_KEY);
+    expect(jsonReport(echoed.stdout).findings[0].title).toContain(REDACTED);
+  });
+
+  it("prints the cost only when the price is known", async () => {
+    const known = await review(reviewer("Input runs as code"));
+    expect(known.stdout).toMatch(/\nScore: 4\/10\nCost: about \$\d+\.\d{2} at list price\n/);
+    expect(jsonReport((await review(reviewer("x"), "--json")).stdout).costUsd).toBeGreaterThan(0);
+
+    const unknown = await review(reviewer("x", "unpriced-model"));
+    expect(unknown.stdout).not.toContain("Cost:");
+    expect(jsonReport((await review(reviewer("x", "unpriced-model"), "--json")).stdout).costUsd).toBeNull();
+
+    const mock = await cli(["--demo", DEMO_SLUG]);
+    expect(mock.stdout).not.toContain("Cost:");
   });
 });
 

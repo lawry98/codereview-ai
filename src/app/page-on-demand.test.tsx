@@ -7,6 +7,8 @@ import Home from '@/app/page';
 import { ANALYZE_ENDPOINT, CREDITS_ENDPOINT, DEMO_EXAMPLES_ENDPOINT } from '@/lib/run-protocol';
 import type { AnalyzeResponse } from '@/types';
 
+vi.mock('next/navigation', () => import('@/test/navigation'));
+
 /** The screen of a review is on a slow line: it arrives when the test says so. */
 const line = vi.hoisted(() => {
   let open = () => {};

@@ -66,8 +66,15 @@ export default function FileHeader({
   );
 }
 
+/** Characters that print nothing, or turn the text after them around: `gpj.exe` could pass for `exe.jpg`. */
+const HIDDEN_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/** A path as text that hides nothing. For the screen only: links and lookups need the path itself. */
+export const visiblePath = (path: string) => path.replace(HIDDEN_CHARACTERS, '\ufffd');
+
 /** A path that gives way from the left, so the file name goes last. The full path is in the title and in the name. */
-function FilePath({ path }: { path: string }) {
+function FilePath({ path: rawPath }: { path: string }) {
+  const path = visiblePath(rawPath);
   const nameStart = path.lastIndexOf('/') + 1;
   const directory = path.slice(0, nameStart);
   return (

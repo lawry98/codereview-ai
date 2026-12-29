@@ -46,6 +46,6 @@ describe('what a page sends to the browser at first', () => {
   });
 
   it('would find the library where it is', () => {
-    expect(packagesFrom('components/Replayer.tsx').get('zod')).toBeDefined();
+    expect(packagesFrom('components/CreditsNotice.tsx').get('zod')).toBeDefined();
   });
 });

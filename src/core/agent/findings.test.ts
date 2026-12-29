@@ -114,6 +114,17 @@ describe("createFindingCollector", () => {
     expect(findings.size).toBe(4);
   });
 
+  it("keeps a title but does not compare it", async () => {
+    const findings = collector();
+    const first = await findings.add(finding({ title: "Loose comparison" }));
+    expect(first).toEqual({ ok: true, finding: { ...finding(), title: "Loose comparison", id: "f1" } });
+    for (const title of ["Another title", "Loose comparison", undefined]) {
+      expect((await findings.add(finding(title === undefined ? {} : { title }))).ok).toBe(false);
+    }
+    expect((await findings.add(finding({ title: "Loose comparison", issue: "Another problem" }))).ok).toBe(true);
+    expect(findings.list().map((item) => item.id)).toEqual(["f1", "f2"]);
+  });
+
   it("rejects anything over the cap and does not consume ids", async () => {
     const findings = collector(2);
     await findings.add(finding({ line: 1 }));

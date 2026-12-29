@@ -153,7 +153,7 @@ export default function ByokPanel({
         <div className="flex basis-full items-start justify-between gap-4 text-sm">
           <p role="status">
             Using your {BYOK_PROVIDER_LABELS[value.provider]} key.{' '}
-            <span className="text-muted-foreground">It stays in this tab&apos;s memory and is never saved.</span>
+            <span className="text-muted-foreground">It is kept only while this page is open and is never saved.</span>
           </p>
           <Button
             ref={forgetRef}
@@ -189,8 +189,8 @@ export default function ByokPanel({
       {expanded && (
         <div id={contentId} className="basis-full animate-disclose space-y-3 pb-1 text-sm">
           <p id={hintId} className="text-muted-foreground">
-            Runs on your key skip the free daily limit. The key stays in this tab&apos;s memory, is sent only with your
-            review requests, and is never saved, logged or included in share links.
+            Runs on your key skip the free daily limit. The key is kept only while this page is open, is sent only with
+            your review requests, and is never saved, logged or included in share links.
           </p>
           <div className="flex flex-wrap items-end gap-2">
             <div className="max-md:basis-full">

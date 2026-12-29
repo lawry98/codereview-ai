@@ -4,6 +4,7 @@ import FindingState from '@/components/review/FindingState';
 import SeverityLabel from '@/components/review/SeverityLabel';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/disclosure';
+import { findingHeadline } from '@/core/review/title';
 import { categoryLabel } from '@/lib/categories';
 import { asSentence, formatLocation, reportedBy } from '@/lib/format';
 import type { FindingView, ReviewModel } from '@/lib/review-model';
@@ -65,7 +66,7 @@ export default function LeftOutList({
                 )}
                 <span>{categoryLabel(finding.category)}</span>
               </p>
-              <p className="mt-1 text-sm [overflow-wrap:anywhere] text-foreground-soft">{finding.issue}</p>
+              <p className="mt-1 text-sm [overflow-wrap:anywhere] text-foreground-soft">{findingHeadline(finding)}</p>
               <p className="mt-1 [overflow-wrap:anywhere]">
                 {mergedInto !== null ? (
                   <Button type="button" variant="link" size="sm" onClick={() => onOpenFinding(mergedInto)}>

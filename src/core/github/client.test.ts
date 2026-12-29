@@ -3,7 +3,7 @@ import { inspect } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SourceError, toErrorInfo } from "../errors";
-import { createGitHubClient, GITHUB_API_BASE_URL, GITHUB_USER_AGENT, toSourceError } from "./client";
+import { createGitHubClient, GITHUB_API_BASE_URL, GITHUB_USER_AGENT, notFoundError, toSourceError } from "./client";
 
 const TOKEN = "ghp_TEST_TOKEN_never_leak_5f3a9c";
 
@@ -222,6 +222,13 @@ describe("toSourceError", () => {
         expect(JSON.stringify(toErrorInfo(error))).not.toContain(TOKEN);
       }
     }
+  });
+
+  it.each([true, false])("notFoundError looks exactly like a 404 (token sent: %s)", async (authenticated) => {
+    const real = toSourceError(await failure(() => json(404, { message: "Not Found" })), { authenticated });
+    const made = notFoundError({ authenticated });
+    expect(toErrorInfo(made)).toEqual(toErrorInfo(real));
+    expect([made.name, made.kind, made.status]).toEqual([real.name, real.kind, real.status]);
   });
 
   it("returns an existing SourceError unchanged", () => {

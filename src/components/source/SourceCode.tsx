@@ -3,14 +3,16 @@
 import { Fragment, useCallback, useMemo, useState, type ReactNode } from 'react';
 
 import type { Severity } from '@/core/review/schema';
+import { findingHeadline } from '@/core/review/title';
 import type { SourceMark } from '@/components/source/SourcePane';
-import CodeRow, { BracketLine, GapRow, PlantedLine, type PlantedPlace } from '@/components/source/CodeRow';
+import CodeRow, { BracketLine, GapRow, PlantedLine, RemarkRow, type PlantedPlace } from '@/components/source/CodeRow';
 import FindingNote from '@/components/source/FindingNote';
 import FindingStub from '@/components/source/FindingStub';
-import { sharedIssues } from '@/components/source/flagged-line';
+import { sharedHeadlines } from '@/components/source/flagged-line';
 import FoldRow from '@/components/source/FoldRow';
+import { FileLink, LinesLink, type LinkedFile } from '@/components/source/GitHubLinks';
 import { useHighlight, type CodeLanguage, type LineTokens } from '@/components/source/highlight';
-import { PINNED, PROSE_IN_CODE } from '@/components/source/layout-classes';
+import { CODE_INSET, PINNED, PROSE_IN_CODE } from '@/components/source/layout-classes';
 import { useChangedWords } from '@/components/source/use-changed-words';
 import { useHydrated } from '@/components/source/use-hydrated';
 import { SEVERITY_LABELS } from '@/lib/categories';
@@ -40,6 +42,10 @@ export interface SourceCodeProps {
   wholeLabel?: string;
   /** What to say when there are no lines. */
   emptyText?: string;
+  /** The file on GitHub, when all that is here is its diff: locations are links to it. */
+  linked?: LinkedFile | null;
+  /** The lines are only the start of the diff. */
+  isCut?: boolean;
   /** The level of a note's heading: one below the heading over this code. */
   noteLevel?: 3 | 4;
 }
@@ -47,6 +53,9 @@ export interface SourceCodeProps {
 const NO_FINDINGS: readonly FindingView[] = [];
 const NO_MARKS: readonly SourceMark[] = [];
 const NO_ROWS_UNFOLDED: ReadonlySet<number> = new Set();
+
+/** For the link to the file: the bar above has it too, wherever there is room for it. */
+const IN_NARROW_PANE = '@min-[600px]/pane:hidden';
 
 /** Lines of code with their folds, and the notes of findings under the lines they are about. */
 export default function SourceCode({
@@ -59,6 +68,8 @@ export default function SourceCode({
   selectedId = null,
   wholeLabel = 'Whole file',
   emptyText = 'There is no text to show.',
+  linked = null,
+  isCut = false,
   noteLevel = 4,
 }: SourceCodeProps) {
   const source = useChangedWords(plainSource);
@@ -72,10 +83,10 @@ export default function SourceCode({
     return layoutRows({ source, spans, planted: marks, unfolded });
   }, [findings, marks, source, unfolded]);
   const whole = unplaced.flatMap((id) => views.get(id) ?? []);
-  // Several findings with one text differ only in the line they are about, so their closed notes show it.
-  const repeated = useMemo(() => sharedIssues(findings), [findings]);
+  // Several findings with one headline differ only in the line they are about, so their closed notes show it.
+  const repeated = useMemo(() => sharedHeadlines(findings), [findings]);
   const flaggedText = ({ finding }: FindingView) =>
-    repeated.has(finding.issue) && finding.line !== null ? textOfLine(rows, finding.line) : null;
+    repeated.has(findingHeadline(finding)) && finding.line !== null ? textOfLine(rows, finding.line) : null;
   // A removed line has the number of another one, unless the whole file is gone.
   const onlyRemoved = useMemo(() => rows.every((row) => row.type === 'del'), [rows]);
 
@@ -90,12 +101,22 @@ export default function SourceCode({
     });
   }, []);
 
+  const placeInCode = ({ finding: { line, endLine } }: FindingView): NotePlace => ({
+    label: line === null ? wholeLabel : formatLines(line, endLine),
+    remark: '',
+  });
+  const placeAbove = (view: FindingView): NotePlace => ({
+    ...placeInCode(view),
+    remark: view.finding.line === null ? '' : remarkOn(view.finding.line, rows, linked !== null, isCut),
+  });
+
   const note = (view: FindingView, showMark: boolean) => (
     <FindingSlot
       key={view.finding.id}
       view={view}
       open={view.finding.id === selectedId}
-      location={locationOf(view, rows, showMark ? wholeLabel : null)}
+      place={showMark ? placeAbove(view) : placeInCode(view)}
+      linked={linked}
       language={language}
       showMark={showMark}
       flagged={flaggedText(view)}
@@ -106,12 +127,12 @@ export default function SourceCode({
 
   const body = (
     <>
-      {whole.length > 0 && <NoteGroup>{whole.map((view) => note(view, true))}</NoteGroup>}
-      {rows.length === 0 && (
-        <p className={cn('py-1 pl-(--pane-text) text-sm text-muted-foreground', PROSE_IN_CODE)}>
-          {emptyText}
+      {rows.length === 0 && !isCut && (
+        <p className={cn('py-3 text-sm text-muted-foreground', CODE_INSET, PROSE_IN_CODE, PINNED)}>
+          {emptyText} {linked !== null && <FileLink file={linked} className={IN_NARROW_PANE} />}
         </p>
       )}
+      {whole.length > 0 && <NoteGroup>{whole.map((view) => note(view, true))}</NoteGroup>}
       {items.map((item) => {
         switch (item.kind) {
           case 'row': {
@@ -134,7 +155,7 @@ export default function SourceCode({
               code
             ) : (
               <Fragment key={rowKey(row)}>
-                <GapRow count={row.gapBefore} />
+                <GapRow count={row.gapBefore} bar={barAbove(item.bracket)} />
                 {code}
               </Fragment>
             );
@@ -162,6 +183,12 @@ export default function SourceCode({
           }
         }
       })}
+      {isCut && (
+        <RemarkRow>
+          <span>The rest of this diff is not shown.</span>
+          {linked !== null && <FileLink file={linked} className={IN_NARROW_PANE} />}
+        </RemarkRow>
+      )}
     </>
   );
 
@@ -170,7 +197,9 @@ export default function SourceCode({
       data-wrap={wrap ? 'on' : 'off'}
       {...(wrap ? null : { tabIndex: 0, role: 'group', 'aria-label': `${label}, scrolls sideways` })}
       className={cn(
-        'pt-2 pb-5 font-mono text-code text-code-foreground [--hang:2ch] [tab-size:4]',
+        'font-mono text-code text-code-foreground [--hang:2ch] [tab-size:4]',
+        (rows.length > 0 || isCut) && 'pt-2',
+        (rows.length > 0 || isCut || whole.length > 0) && 'pb-5',
         wrap
           ? '[overflow-wrap:anywhere] whitespace-pre-wrap'
           : 'scrollbar-thin @container/code overflow-x-auto outline-offset-[-2px] whitespace-pre',
@@ -241,7 +270,8 @@ function NoteGroup({
 function FindingSlot({
   view,
   open,
-  location,
+  place,
+  linked,
   language,
   showMark,
   flagged,
@@ -250,7 +280,8 @@ function FindingSlot({
 }: {
   view: FindingView;
   open: boolean;
-  location: string;
+  place: NotePlace;
+  linked: LinkedFile | null;
   language: CodeLanguage | null;
   showMark: boolean;
   /** The line it is about, for a finding whose text others have too. */
@@ -264,8 +295,12 @@ function FindingSlot({
   const [clicked, setClicked] = useState(false);
   if (clicked && !open) setClicked(false);
 
+  const { line, endLine } = view.finding;
+  const text = `${place.label}${place.remark}`;
+  const location = linked === null ? text : <LinesLink file={linked} line={line} endLine={endLine} {...place} />;
   const note = { view, location, language, showMark, level, wrap };
-  const stub = { view, showMark, flagged };
+  // A closed note stands under its lines. One above the code says which lines it would stand under.
+  const stub = { view, showMark, flagged, place: showMark && line !== null ? text : null };
   if (open) return <FindingNote {...note} fades={clicked} />;
   if (hydrated) return <FindingStub {...stub} onClick={(event) => setClicked(event.detail > 0)} />;
   return (
@@ -276,35 +311,56 @@ function FindingSlot({
   );
 }
 
-function locationOf({ finding }: FindingView, rows: readonly SourceRow[], wholeLabel: string | null): string {
-  if (finding.line === null) return wholeLabel ?? '';
-  const lines = formatLines(finding.line, finding.endLine);
-  if (wholeLabel === null) return lines;
-  // The reviewer can name a line the file does not have. Say so instead of pointing at another one.
-  const lineCount = rows.findLast((row) => row.type !== 'del')?.line ?? 0;
-  return rows.some((row) => row.gapBefore !== undefined)
-    ? `${lines}, not shown here`
-    : `${lines}, but the text has only ${pluralise(lineCount, 'line')}`;
+/** Where a finding is: "Lines 23–28", and what has to be said when those lines are not here. */
+interface NotePlace {
+  label: string;
+  remark: string;
 }
 
-/** The colours of each row. Removed lines are read with the text they came from, so their strings and comments hold. */
+/** What it means that a line is not among the rows. A model can name any line, so no other one is pointed at instead. */
+function remarkOn(line: number, rows: readonly SourceRow[], isDiff: boolean, isCut: boolean): string {
+  const lastLine = rows.findLast((row) => row.type !== 'del')?.line ?? 0;
+  if (isDiff) {
+    // Without a single line the text above says why. What comes after a cut could be in the diff.
+    if (rows.length === 0) return '';
+    return isCut && line > lastLine ? ', not shown here' : ', not in the diff';
+  }
+  return rows.some((row) => row.gapBefore !== undefined)
+    ? ', not shown here'
+    : `, but the text has only ${pluralise(lastLine, 'line')}`;
+}
+
+/** The bracket that comes from above a row, so it has to be drawn past the gap over it. */
+const barAbove = (bracket: RowBracket | null) => (bracket === null || bracket.barStart ? null : bracket.bar);
+
+/**
+ * The colours of each row. Removed lines are read with the text they came from, so their strings and comments hold. Each
+ * hunk of a patch is read by itself: a comment that is open at the end of one is not in the next.
+ */
 function useRowTokens(rows: readonly SourceRow[], language: CodeLanguage | null): readonly (LineTokens | null)[] | null {
   const highlight = useHighlight();
   return useMemo(() => {
     if (highlight === null) return null;
-    const side = (hidden: SourceRow['type']) => {
-      const lines = rows.filter((row) => row.type !== hidden);
-      return lines.length === 0 ? null : highlight(lines.map((row) => row.text).join('\n'), language);
-    };
-    const head = side('del');
-    const base = rows.some((row) => row.type === 'del') ? side('add') : null;
-    let atHead = 0;
-    let atBase = 0;
-    return rows.map((row) => {
-      const tokens = row.type === 'del' ? base?.[atBase] : head?.[atHead];
-      if (row.type !== 'del') atHead += 1;
-      if (row.type !== 'add') atBase += 1;
-      return tokens ?? null;
+    const stretches: SourceRow[][] = [];
+    for (const row of rows) {
+      if (stretches.length === 0 || row.gapBefore !== undefined) stretches.push([]);
+      stretches[stretches.length - 1].push(row);
+    }
+    return stretches.flatMap((stretch) => {
+      const side = (hidden: SourceRow['type']) => {
+        const lines = stretch.filter((row) => row.type !== hidden);
+        return lines.length === 0 ? null : highlight(lines.map((row) => row.text).join('\n'), language);
+      };
+      const head = side('del');
+      const base = stretch.some((row) => row.type === 'del') ? side('add') : null;
+      let atHead = 0;
+      let atBase = 0;
+      return stretch.map((row) => {
+        const tokens = row.type === 'del' ? base?.[atBase] : head?.[atHead];
+        if (row.type !== 'del') atHead += 1;
+        if (row.type !== 'add') atBase += 1;
+        return tokens ?? null;
+      });
     });
   }, [highlight, language, rows]);
 }

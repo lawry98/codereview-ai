@@ -4,6 +4,7 @@ import { useId } from 'react';
 
 import ByokPanel from '@/components/ByokPanel';
 import CreditsNotice, { creditsTone, type CreditsSummary } from '@/components/CreditsNotice';
+import ServerLine from '@/components/launch/ServerLine';
 import { Switch } from '@/components/ui/switch';
 import type { Byok } from '@/core/byok';
 import { cn } from '@/lib/utils';
@@ -27,7 +28,7 @@ export interface RunOptionsProps {
   className?: string;
 }
 
-/** What applies to the next live review, whatever starts it: its mode, and who pays for it. */
+/** What applies to the next live review, whatever starts it: its mode, who pays for it, and what the server runs. */
 export default function RunOptions({
   multiAgent,
   credits,
@@ -74,6 +75,7 @@ export default function RunOptions({
           openRequest={keyRequest}
         />
       </div>
+      <ServerLine byokActive={byok !== null} />
     </section>
   );
 }

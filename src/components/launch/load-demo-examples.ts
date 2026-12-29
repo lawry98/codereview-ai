@@ -1,10 +1,5 @@
-import { z } from 'zod';
-
-import { DemoExampleSummarySchema, type DemoExampleSummary } from '@/core/demo/schema';
+import type { DemoExampleSummary } from '@/core/demo/schema';
 import { DEMO_EXAMPLES_ENDPOINT } from '@/lib/run-protocol';
-
-/** `GET DEMO_EXAMPLES_ENDPOINT`'s body. */
-export const DemoExamplesResponseSchema = z.object({ examples: z.array(DemoExampleSummarySchema) });
 
 export const DEMO_EXAMPLES_MESSAGES = {
   network: 'The examples could not be loaded. Check your connection.',
@@ -14,13 +9,20 @@ export const DEMO_EXAMPLES_MESSAGES = {
   noRecording: 'No recorded review yet. Run it live instead.',
 } as const;
 
-/** Loads and validates the list; a list that did not load is empty, with the reason. */
+/**
+ * Loads and validates the list; a list that did not load is empty, with the reason. What validates it holds the schemas
+ * of a whole run, so it is loaded beside the list and does not keep the page waiting.
+ */
 export async function loadDemoExamples(
   signal: AbortSignal,
 ): Promise<{ examples: DemoExampleSummary[]; error: string | null }> {
   let response: Response;
+  let schema: typeof import('@/core/demo/schema');
   try {
-    response = await fetch(DEMO_EXAMPLES_ENDPOINT, { headers: { Accept: 'application/json' }, signal });
+    [response, schema] = await Promise.all([
+      fetch(DEMO_EXAMPLES_ENDPOINT, { headers: { Accept: 'application/json' }, signal }),
+      import('@/core/demo/schema'),
+    ]);
   } catch {
     return { examples: [], error: DEMO_EXAMPLES_MESSAGES.network };
   }
@@ -32,7 +34,7 @@ export async function loadDemoExamples(
   } catch {
     return { examples: [], error: DEMO_EXAMPLES_MESSAGES.invalid };
   }
-  const parsed = DemoExamplesResponseSchema.safeParse(data);
+  const parsed = schema.DemoExampleSummarySchema.array().safeParse((data as { examples?: unknown } | null)?.examples);
   if (!parsed.success) return { examples: [], error: DEMO_EXAMPLES_MESSAGES.invalid };
-  return { examples: parsed.data.examples, error: null };
+  return { examples: parsed.data, error: null };
 }

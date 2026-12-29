@@ -178,7 +178,25 @@ describe("buildReviewedSource", () => {
     expect(build([changed("a.ts", "+".repeat(MAX_REVIEWED_PATCH_CHARS + 1))]).files[0].omitted).toBe("budget");
   });
 
-  it("says when the pull request has more files than are listed", () => {
+  it.each([
+    [299, 299, false],
+    [300, 300, false],
+    [301, 300, true],
+    [299, undefined, false],
+    [300, undefined, true],
+  ])("goes by GitHub's count of files, if there is one (%s files, %s read)", (count, read, moreFiles) => {
+    const files = Array.from({ length: read ?? count }, (_, i) => changed(`f${i}.ts`, null));
+    expect(build(files, read === undefined ? {} : { changedFileCount: count }).moreFiles).toBe(moreFiles);
+  });
+
+  it("says when files are missing below the limit too", () => {
+    expect(build([changed("a.ts", null)], { changedFileCount: 2 }).moreFiles).toBe(true);
+    // A push between the two requests can leave the count behind; nothing is missing then.
+    expect(build([changed("a.ts", null)], { changedFileCount: 0 }).moreFiles).toBe(false);
+    expect(build(null, { title: null }).moreFiles).toBe(false);
+  });
+
+  it("without that count, says when the pull request may have more files than are listed", () => {
     expect(MAX_REVIEWED_FILES).toBe(DEFAULT_MAX_CHANGED_FILES);
     const files = Array.from({ length: MAX_REVIEWED_FILES + 1 }, (_, i) => changed(`f${i}.ts`, null));
     expect(build(files.slice(0, -2)).moreFiles).toBe(false);

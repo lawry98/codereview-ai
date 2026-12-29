@@ -40,7 +40,13 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000). All environment variables are optional; with none set the app runs
 in simulated (Mock) mode. The full list is in [DEPLOYMENT.md](DEPLOYMENT.md#environment-variables) and
-[`.env.example`](../.env.example).
+[`.env.example`](../.env.example). A line under the start page's options says what the server runs: its model and
+sandbox, or that results are simulated. It comes from `GET /api/health`; what that does not know yet is left out.
+
+**Browser checks.** `npm run e2e` builds a copy of the app and runs its scenarios in Chromium, with the Mock provider and
+a fake GitHub on this machine; `npm run e2e:serve` leaves that server up for a look by hand. Both need OpenSSL and a
+global Playwright with Chromium, and refuse to start while the environment holds one of the app's credentials
+(`env -u GITHUB_TOKEN npm run e2e`). They are not part of `npm test`, the build or CI. Options: `npm run e2e -- --help`.
 
 ## Try the demo
 
@@ -69,18 +75,25 @@ Capped free live runs per visitor, per IP and per day keep API costs predictable
 cap. With none left, **Review** and **Run live** open the form for a key instead of sending a request.
 
 **Bring your own key.** **Use your own API key** takes an Anthropic or OpenAI key for your runs: they skip the free-run
-cap. The key is kept in the browser tab's memory only (never Web Storage, cookies or the URL), sent only with your
+cap. The key is kept in the page's memory only (never Web Storage, cookies or the URL), sent only with your
 review requests, used for that request alone, and never stored, logged, written to run events or included in share
-links (streams and stored runs are redacted of it). Forget it with **Forget key** or by closing the tab.
+links (streams and stored runs are redacted of it). **Forget key**, a reload or closing the tab forgets it. Because no cap
+limits these runs, at most 20 of them per IP address and UTC day get a share link; later ones run to the end but are not
+saved.
 
 **Share links.** Every streamed run that is not cancelled is saved (sanitized of keys and tokens) and gets a link,
-`/r/<id>`, with a random 128-bit id (**Copy link**). The share page opens on the finished review, readable without
-JavaScript; **Replay** plays it step by step, and `?speed=` (0.5 to 8) starts the replay on load at that speed. An
-unknown or expired id answers `404` with a page that says so (that page's text needs JavaScript, a limit of Next.js for
-pages rendered on request). Links expire after `SHARE_TTL_DAYS` (default 30; at most 24 hours without Upstash), and bundled recordings
-are always at `/r/demo-<slug>`. **Anyone with a link can view that run, including runs of private repositories**: share
-pages are never indexed (`X-Robots-Tag: noindex`), but treat a link as public. Snippet reviews (`/api/analyze`) are not
-saved.
+`/r/<id>`, with a random 128-bit id (**Copy link**). When a review finishes and is saved, its address becomes that link
+(for a recorded one, `/r/demo-<slug>`), so a reload keeps the result; Back still leads to the start page. The address
+stays `/` for a review that failed or was stopped, or that another server instance could not find (Vercel without
+Upstash). A run that could not be saved has no link, and **Run details** says "Not saved. This review is only in this
+tab."
+
+The share page opens on the finished review, readable without JavaScript; **Replay** plays it step by step, and
+`?speed=` (0.5 to 8) starts the replay on load at that speed. An unknown or expired id answers `404` with a page that
+says so (that page's text needs JavaScript, a limit of Next.js for pages rendered on request). Links expire after
+`SHARE_TTL_DAYS` (default 30; at most 24 hours without Upstash), and bundled recordings are always at `/r/demo-<slug>`.
+**Anyone with a link can view that run**, with the diff of a pull request: share pages are never indexed
+(`X-Robots-Tag: noindex`), but treat a link as public. Snippet reviews (`/api/analyze`) are not saved.
 
 What production needs for credits and share links (Upstash, `DEMO_SIGNING_SECRET`):
 [DEPLOYMENT.md](DEPLOYMENT.md#demo-credits-byok-and-share-links).
@@ -89,15 +102,26 @@ What production needs for credits and share links (Upstash, `DEMO_SIGNING_SECRET
 
 A running, finished or shared review has the same page. On the left are the title, what the review is doing now, the
 summary, the counts per severity, the score and the findings, worst first. On the right is the source, where each
-finding is a bracket around its lines with a note below them: the problem, the suggested fix, the sandbox proof if there
-is one, and what the verifier said. Selecting a finding in one place shows it in the other, and its id is in the address
+finding is a bracket around its lines with a note below them: a short title, the problem, the suggested fix, the sandbox
+proof if there is one, and what the verifier said. Runs from before findings had titles, and findings a model gave none,
+show the problem in its place. Selecting a finding in one place shows it in the other, and its id is in the address
 (`#f4`), so a finding can be linked and Back works. Below 1024 pixels the two stand in one column, with a bar at the
 bottom that walks the findings.
 
-- **Demo examples and snippets** show the code. **GitHub reviews** do not: no source reaches the browser, so findings are
-  listed by file and each location opens the lines on GitHub.
+- **Demo examples and snippets** show the code. **Pull requests** show their diff under **Changes**, with the findings in
+  it. A finding outside the diff stands at the top of its file, or below all files when its file did not change. Links
+  open the file on GitHub at the reviewed commit.
+- **Limits of a pull request's diff:** the first 300 files, the first 20,000 characters of each, and 256 KiB together, the
+  smallest first; a file without its diff says why. Keys and tokens are replaced by `[REDACTED]` without moving a line, and
+  a diff where that is not possible is left out. A saved run is at most 512 KiB, so it can hold fewer diffs, and a failed
+  one holds none.
+- **Repositories**, and pull requests that GitHub sends no diff for, show no code: findings are listed by file, and each
+  location opens the lines on GitHub.
 - **Filters:** the severity counts, **Category**, **File** and **Status** narrow the list and the notes. Merged and
-  dropped findings are under **Left out**; provider, model, duration, tokens, steps and counts are under **Run details**.
+  dropped findings are under **Left out**; provider, model, duration, tokens, cost, steps and counts are under **Run
+  details**.
+- **Cost** is worked out from the run's tokens and the list prices in `src/core/llm/pricing.ts`, so the bill can differ.
+  It is left out when it is not fully known: simulated and failed runs, and models without a price there.
 - **Activity** has every step, tool call and result of the run, by specialist in multi-agent runs. Opening a row shows
   the raw tool name, the whole input and the whole result.
 - **Keyboard:** `j` and `k` move through the findings, `Enter` opens one, `Esc` goes back to the list, `c` copies the
@@ -112,8 +136,8 @@ Paste a pull request or repository URL on the start page and press **Review**, o
 happen, followed by the summary and score. A GitHub review opens on **Activity** and changes to the findings when the
 first one arrives. **Stop** ends a run and keeps what it found so far; **New review** and the browser's Back go to the
 start page while the run goes on, with **Back to ...** as the way to it. Another page of the app ends a run that is still
-going, but the last review is there on return, from the tab's memory, until the page is reloaded. For a snippet, switch
-to **Paste code**; Ctrl+Enter starts the review from the editor.
+going, but the last review is there on return, from the tab's memory. For a snippet, switch to **Paste code**;
+Ctrl+Enter starts the review from the editor.
 
 - **Input:** `https://github.com/owner/repo/pull/123` (also `/files` and `/commits`), `https://github.com/owner/repo`,
   `https://github.com/owner/repo/tree/<branch>`, or the shorthands `owner/repo` and `owner/repo#123`. Only `github.com`
@@ -126,8 +150,11 @@ to **Paste code**; Ctrl+Enter starts the review from the editor.
   that hits one ends with the findings so far, and its `done` event's `stopReason` names the limit. A file-read budget
   of 200 distinct files per run (rereads are free) caps GitHub requests; reads past it come back to the agent as errors
   and the run carries on with the files it already has.
-- **GitHub access:** public repositories work without a token (anonymous API, 60 requests/hour per IP). Set
-  `GITHUB_TOKEN` (read-only) for 5,000 requests/hour and private repositories. It is only used on the server.
+- **GitHub access:** public repositories only. Anyone can use this page and the server's `GITHUB_TOKEN` may read private
+  code, so a private or internal repository gets the same answer as one that does not exist, whatever the token can read.
+  Without a token the anonymous API allows 60 requests/hour per IP, with one 5,000. The token is only used on the server.
+  For private repositories use the [CLI](CLI.md), the [local MCP server](MCP.md#local-stdio-codereview-mcp) or the
+  [GitHub App](GITHUB_APP.md).
 
 The same run is available from the command line: `POST /api/review` streams it as Server-Sent Events, one `RunEvent`
 per frame (`id: <seq>`, `event: <type>`, `data: <json>`; schemas in `src/core/events.ts`), ending with `event: done` (or
@@ -141,7 +168,8 @@ Invalid input, an oversized body, exhausted free-run credits and configuration e
 `400`/`413`/`429`/`500` JSON (`{ "error": string }`) before anything streams. A run on the server's key uses one
 free-run credit when it starts, from the same budget as snippet reviews; add
 `"byok": { "provider": "anthropic", "apiKey": "..." }` to the body to run on your own key instead. The `X-Share-Id`
-response header carries the run's share id. Hosting needs (5-minute requests, unbuffered streaming, `GITHUB_TOKEN`) are
+response header carries the run's share id. It is sent before the run starts, so it does not prove that the run was saved;
+the [`saved` frame](#post-apireview) does. Hosting needs (5-minute requests, unbuffered streaming, `GITHUB_TOKEN`) are
 in [DEPLOYMENT.md](DEPLOYMENT.md#github-pr-reviews-apireview).
 
 > **No AI key? The run is simulated.** Without `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, the Mock provider's
@@ -154,7 +182,7 @@ in [DEPLOYMENT.md](DEPLOYMENT.md#github-pr-reviews-apireview).
 
 **Paste code** mode reviews a snippet: paste code, pick a language and press **Review**.
 
-- **Structured reviews:** each finding has a category (bug, security, performance, best practice, refactoring), a
+- **Structured reviews:** each finding has a title, a category (bug, security, performance, best practice, refactoring), a
   severity (`critical`, `warning` or `info`) and a line, and stands under that line of your code.
 - **Overall score:** a 1–10 quality rating with a one-line summary.
 - **Suggested fixes:** code per finding, plus an **Improved version** of the whole snippet, shown as a diff against yours,
@@ -272,8 +300,8 @@ on without proofs.
 | `vercel` | [Vercel Sandbox](https://vercel.com/docs/vercel-sandbox) (`@vercel/sandbox`). Opt-in only, because each sandbox is billed to your Vercel team. On Vercel it authenticates with the deployment's OIDC token; elsewhere it needs `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`. |
 | `off` | No sandbox proofs. Any other value also turns them off, with a reason that names the variable. |
 
-`GET /api/health` reports `"sandbox": { "available": true | false, "kind": "docker" | "vercel" | null }`. To check a
-machine:
+`GET /api/health` reports `"sandbox": { "available": true | false | null, "kind": "docker" | "vercel" | null }`
+(`null` while the check is running). To check a machine:
 
 ```bash
 npm run sandbox:check                 # which sandbox would be used here, and why not if none
@@ -330,6 +358,7 @@ A snippet review (see [Paste code](#paste-code)).
       "file": null,
       "line": 1,
       "endLine": null,
+      "title": "…",
       "issue": "…",
       "suggestion": "…",
       "fixedCode": "…"
@@ -339,12 +368,15 @@ A snippet review (see [Paste code](#paste-code)).
   "simulated": false,
   "provider": "anthropic",
   "model": "claude-opus-5-5",
+  "usage": { "inputTokens": 1250, "outputTokens": 480 },
+  "costUsd": 0.0123,
   "rateLimit": { "remaining": 2, "limit": 3 }
 }
 ```
 
 `category` is one of `bug`, `security`, `performance`, `best_practice`, `refactoring`. `simulated: true` means the Mock
-provider produced the result.
+provider produced the result. `title` (at most 80 characters) is missing when the model gave none, `costUsd` when the
+cost is not known, and `rateLimit` with your own key.
 
 **Errors:** `400` invalid input · `413` request body too large · `415` not JSON · `429` free-run credits used up
 (`code: "credits_exhausted"`) · `503` AI service busy · `500` upstream or parsing failure. Every error body has the
@@ -352,8 +384,8 @@ shape `{ "error": string }`.
 
 ### `POST /api/review`
 
-Request `{ "url": "https://github.com/owner/repo/pull/123" }` or `{ "demo": "<slug>" }`, optionally with `byok` and
-`mode`; the response is an SSE stream of run events. See [Review a GitHub PR](#review-a-github-pr).
+Request `{ "url": "https://github.com/owner/repo/pull/123" }` or `{ "demo": "<slug>" }`, optionally with `byok`, `mode`
+and `extras`; the response is an SSE stream of run events. See [Review a GitHub PR](#review-a-github-pr).
 
 - `mode`: `"single-agent"` (the default, also when absent or `null`) or `"multi-agent"` (exact spelling). Any other
   value is answered with `400` `{ "error": "Choose a review mode: single-agent or multi-agent." }` before anything
@@ -362,11 +394,19 @@ Request `{ "url": "https://github.com/owner/repo/pull/123" }` or `{ "demo": "<sl
   with `<specialist>/`), `verdict` events (`decision`, `stage`: `merge` or `verify`, `reason`) and, when the server has
   a sandbox, `sandbox_result` events (`phase`: `repro` or `fix`, exit code, output, test); their `done` event adds
   `mode` and `sandbox`. A single-agent stream has none of these. Schemas: `src/core/events.ts`.
+- A `finding` has a `title` when the model gave one, and `done` has `costUsd` when the [cost](#reading-a-review) is known.
+- `extras: true` adds two frames that are not run events and have no `id:` line. Any other value means without them.
+
+  | Frame | When | `data` |
+  | --- | --- | --- |
+  | `source` | Public GitHub targets, once, before the first model step | `headSha`, `title` (null for a repository), `files` (path, status, line counts, `patch`, or in `omitted` why there is none) and `moreFiles` (the pull request has more files than are listed), redacted. Schema: `src/core/source/reviewed.ts` |
+  | `saved` | After `done` or `error`, only when the run was saved | `id`, `expiresAt`, `durable` (`false` when another server instance would not find it) and `inHistory` (`false`) |
 
 ### `GET /api/runs/<id>`
 
-A saved run (or `demo-<slug>` for a bundled recording) as JSON, for replays; `404` when unknown or expired. The page
-`/r/<id>` shows and replays the same run.
+A saved run (or `demo-<slug>` for a bundled recording) as JSON, for replays; `404` when unknown or expired. A finished review of a
+public GitHub target has its commit and diff in `source`, in the form of the `source` frame, whether or not `extras` was
+sent. The page `/r/<id>` shows and replays the same run.
 
 ### `GET /api/credits`
 
@@ -422,11 +462,11 @@ src/
 │   └── globals.css            # Design tokens for both themes, base styles, shared utilities
 ├── components/
 │   ├── ui/                    # Primitives (Radix UI): button, input, menu, tabs, dialog, disclosure, ...
-│   ├── shell/                 # Header, theme menu, footer line
+│   ├── shell/                 # Header, theme menu, footer line, history guard
 │   ├── review/                # Shared atoms: severity mark and label, finding state, code block, Simulated note
 │   ├── launch/                # Start page: URL form, run options, example list and pane, snippet editor
 │   ├── workspace/             # A review: sheet, readout, filters, findings list, tabs, selection, shortcuts
-│   ├── source/                # The code with its findings: files, diff rows, notes, GitHub report, sandbox proof
+│   ├── source/                # The code with its findings: files, diff rows, notes, GitHub links and report, sandbox proof
 │   ├── activity/              # Every step and tool call of a run, by specialist
 │   ├── evals/, not-found/     # The evals page and the two not-found pages
 │   └── ByokPanel.tsx, CreditsNotice.tsx, LanguageSelector.tsx, RunReplay.tsx (with Replayer.tsx), ThemeProvider.tsx
@@ -436,10 +476,10 @@ src/
 │   ├── github/                # GitHub URL parsing, Octokit client, GitHub code source; App webhook, tokens, review builder and poster
 │   ├── llm/                   # LLMProvider interface + Anthropic, OpenAI, Mock adapters, price table
 │   ├── review/                # Review schema, prompt, reviewCode()
-│   ├── source/                # CodeSource interface, path guards, in-memory and local-directory sources, search
+│   ├── source/                # CodeSource interface, path guards, in-memory and local-directory sources, search, reviewed diff
 │   ├── store/                 # Key-value store (memory, Upstash)
 │   ├── demo/                  # Demo example format, builder and bundled catalog
-│   ├── runs/                  # Run recordings, sanitizing, replay pacing, share links
+│   ├── runs/                  # Run recordings, redaction, replay pacing, share links
 │   ├── evals/                 # Eval suite: case loader, matching and scoring, budget guard, runner, results, published index
 │   ├── credits.ts, byok.ts    # Demo credits (visitor/IP/global caps) and bring-your-own-key
 │   ├── config.ts, events.ts, errors.ts

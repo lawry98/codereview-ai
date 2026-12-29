@@ -10,7 +10,7 @@ import { createRunEmitter, type RunEvent, type RunEventInput } from '@/core/even
 import { scoreCase } from '@/core/evals/match';
 import { RunRecordingSchema, type RunRecording } from '@/core/runs/recording';
 
-import { done, RICH_FINDINGS, SINGLE_INPUTS, stampRun } from '@/test/run-fixtures';
+import { done, reviewedSource, RICH_FINDINGS, SINGLE_INPUTS, singleRun, stampRun } from '@/test/run-fixtures';
 
 import RunPage, { dynamic, generateMetadata, runtime } from './page';
 
@@ -215,6 +215,19 @@ describe('/r/[id] page', () => {
       'href',
       'https://github.com/octo/shop/pull/7',
     );
+  });
+
+  it('has the diff of a pull request in the server HTML, with the findings in it', async () => {
+    const source = reviewedSource();
+    const recording = RunRecordingSchema.parse({ ...LIVE, source, model: 'claude-opus-5-5', events: singleRun() });
+    const html = renderToStaticMarkup(await stagedPage(recording));
+    const page = new DOMParser().parseFromString(html, 'text/html');
+    const pane = page.querySelector('section[aria-label="Source"]')?.textContent;
+    const { file, issue } = RICH_FINDINGS.f1;
+    expect(pane).toContain(file!);
+    expect(pane).toContain(issue);
+    const added = source.files.find(({ path }) => path === file)!.patch!.split('\n').find((line) => line.startsWith('+'))!;
+    expect(pane).toContain(added.slice(1).trim());
   });
 
   it('shows the code of a shared run of a demo example too', async () => {

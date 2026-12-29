@@ -26,7 +26,9 @@
     "eval": "tsx scripts/run-evals.ts",
     "eval:index": "tsx scripts/build-eval-index.ts",
     "sandbox:check": "tsx scripts/sandbox-check.ts",
-    "demo:gif": "node scripts/record-demo-gif.mjs"
+    "demo:gif": "node scripts/record-demo-gif.mjs",
+    "e2e": "node scripts/e2e/run.mjs",
+    "e2e:serve": "node scripts/e2e/serve.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.74.0",

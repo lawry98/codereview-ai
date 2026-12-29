@@ -124,8 +124,7 @@ export function buildReviewedSource(info: SourceInfo, files: readonly ChangedFil
     headSha: info.ref,
     title: shortLine(info.title ?? "", MAX_REVIEWED_TITLE_CHARS) || null,
     files: fitPatches(listed),
-    // Reading stops at the limit, so a list of that length may not be all of them.
-    moreFiles: files !== null && (files.length >= MAX_REVIEWED_FILES || listed.length < files.length),
+    moreFiles: files !== null && (listed.length < files.length || moreThanRead(info, files)),
   };
 }
 
@@ -159,6 +158,11 @@ export function observeReviewedSource(source: CodeSource, report: (reviewed: Rev
     listFiles: (options) => source.listFiles(options),
     readFile: (path, options) => source.readFile(path, options),
   };
+}
+
+/** Without GitHub's own count, a list as long as reading goes may not be all of them. */
+function moreThanRead({ changedFileCount }: SourceInfo, files: readonly ChangedFile[]): boolean {
+  return changedFileCount === undefined ? files.length >= MAX_REVIEWED_FILES : changedFileCount > files.length;
 }
 
 function toReviewedFile(file: ChangedFile): ReviewedFile {

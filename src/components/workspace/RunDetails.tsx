@@ -4,6 +4,7 @@ import type { RunEventOf } from '@/core/events';
 import { Disclosure } from '@/components/ui/disclosure';
 import type { ReviewWorkspaceProps } from '@/components/workspace/ReviewWorkspace';
 import {
+  formatCost,
   formatDate,
   formatDateTime,
   formatDuration,
@@ -31,9 +32,13 @@ const SANDBOXES: Readonly<Record<NonNullable<RunEventOf<'done'>['sandbox']>, str
 };
 
 /** Who reviewed and what it took. Closed at first; only facts the run reported. Renders nothing while it runs. */
-export default function RunDetails({ model, saved }: { model: ReviewModel; saved: ReviewWorkspaceProps['saved'] }) {
+export default function RunDetails({
+  model,
+  saved,
+  notSaved = false,
+}: { model: ReviewModel } & Pick<ReviewWorkspaceProps, 'saved' | 'notSaved'>) {
   if (model.phase === 'running') return null;
-  const { done, reviewer, tally, multiAgent } = model;
+  const { done, reviewer, tally, multiAgent, usage, costUsd } = model;
   const score = judgedScore(model);
 
   const rows: [string, ReactNode][] = [];
@@ -45,9 +50,10 @@ export default function RunDetails({ model, saved }: { model: ReviewModel; saved
   if (done !== null) {
     rows.push(['Duration', formatDuration(done.durationMs)]);
     if (done.steps !== undefined) rows.push(['Steps', formatNumber(done.steps)]);
-    rows.push(['Tokens', formatUsage(done.usage)]);
-    if (done.stopReason !== undefined) rows.push(['Ended', ENDINGS[done.stopReason] ?? done.stopReason]);
   }
+  if (usage !== null) rows.push(['Tokens', formatUsage(usage)]);
+  if (costUsd !== null) rows.push(['Cost', `${formatCost(costUsd)} at list price`]);
+  if (done?.stopReason !== undefined) rows.push(['Ended', ENDINGS[done.stopReason] ?? done.stopReason]);
   if (multiAgent) {
     rows.push(['Reported', formatNumber(tally.reported)]);
     rows.push(['Merged', formatNumber(tally.merged)]);
@@ -60,6 +66,7 @@ export default function RunDetails({ model, saved }: { model: ReviewModel; saved
     rows.push(['Recorded', formatDateTime(saved.createdAt)]);
     if (saved.expiresAt !== null) rows.push(['Link expires', formatDate(saved.expiresAt)]);
   }
+  if (notSaved) rows.push(['Link', 'Not saved. This review is only in this tab.']);
   if (rows.length === 0) return null;
 
   const meta =

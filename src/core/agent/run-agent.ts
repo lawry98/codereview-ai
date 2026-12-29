@@ -21,6 +21,7 @@
  */
 import { InputError, ProviderError, toErrorInfo } from "../errors";
 import { AGENT_ID_PATTERN, createRunEmitter, truncateText, type RunEmitter, type RunEventSink } from "../events";
+import { runCostUsd } from "../llm/pricing";
 import { addUsage } from "../llm/structured";
 import type { LLMProvider, Message, TokenUsage, UserPart } from "../llm/types";
 import { cachedSource } from "../source/cache";
@@ -353,6 +354,12 @@ export async function runAgentReview(options: RunAgentReviewOptions): Promise<Ag
         ? { summary: loop.summary, overallScore: loop.overallScore }
         : { summary: stoppedEarlySummary(loop.stopReason, findings.length), overallScore: scoreFromFindings(findings) };
     const durationMs = Math.max(0, Math.round(now() - startedAt));
+    const costUsd = runCostUsd({
+      provider: provider.id,
+      simulated: provider.simulated,
+      usage: loop.usage,
+      models: [loop.model],
+    });
 
     const outcome: AgentOutcome = {
       runId,
@@ -378,6 +385,7 @@ export async function runAgentReview(options: RunAgentReviewOptions): Promise<Ag
       durationMs,
       stopReason: loop.stopReason,
       steps: loop.steps,
+      ...(costUsd === undefined ? {} : { costUsd }),
     });
     terminalEmitted = true;
     return outcome;

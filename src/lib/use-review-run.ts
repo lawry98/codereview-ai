@@ -3,25 +3,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { Byok } from '@/core/byok';
-import { isTerminalEvent, type ReviewMode, type RunEvent } from '@/core/events';
-import { RECORDING_ID_PATTERN, RunRecordingSchema, type RunRecording } from '@/core/runs/recording';
+import type { ReviewMode, RunEvent } from '@/core/events';
+import type { RunRecording } from '@/core/runs/recording';
 import { replayDelays } from '@/core/runs/replay';
+import type { ReviewedSource } from '@/core/source/reviewed';
 import {
   CREDITS_LIMIT_HEADER,
   CREDITS_REMAINING_HEADER,
   REVIEW_ENDPOINT,
   runEndpoint,
-  SHARE_ID_HEADER,
   type CreditsErrorBody,
   type ReviewRequestBody,
+  type SavedFrame,
 } from '@/lib/run-protocol';
-import { readRunEventStream, SseProtocolError } from '@/lib/sse';
 
 /**
  * One browser hook for every run `RunTimeline` renders:
  *
  * - `start` runs a live agent review of a GitHub URL or a demo example: it POSTs a `ReviewRequestBody` to
- *   `/api/review` and appends each streamed `RunEvent` (validated by `readRunEventStream`) as it arrives.
+ *   `/api/review` and appends each streamed `RunEvent` (validated by `readRunEventStream`) as it arrives. It also asks
+ *   for the frames that are not events: the diff under review, and the word that the run is saved.
  * - `replay` / `replayById` play a recorded run (`RunRecording`) back in the browser, paced by core `replayDelays`,
  *   without a provider, a key or credits.
  *
@@ -31,11 +32,21 @@ import { readRunEventStream, SseProtocolError } from '@/lib/sse';
  * `null` then.
  *
  * A personal API key (`byok`) is sent in the body of that one request and kept nowhere else: not in state, refs, Web
- * Storage or cookies. The review mode (`StartReviewOptions.mode`) is sent only for a multi-agent run, so a single-agent
- * request body is exactly what it was before review modes existed.
+ * Storage or cookies. The review mode (`StartReviewOptions.mode`) is sent only for a multi-agent run.
  */
 
 export { REVIEW_ENDPOINT };
+
+/**
+ * What checks a stream or a recording holds the schemas of every event. A first view needs none of them, so they are
+ * loaded when the page is idle, or else together with the request.
+ */
+const loadStreamReader = () => import('@/lib/sse');
+const loadRecordingSchema = () => import('@/core/runs/recording');
+
+export function preloadRunReader(): void {
+  void Promise.all([loadStreamReader(), loadRecordingSchema()]).catch(() => {}); // the run that needs them tries again
+}
 
 /** Same states as `RunTimeline`'s `status`. `cancel()` returns a running run to `idle`, keeping its events. */
 export type ReviewRunStatus = 'idle' | 'running' | 'done' | 'error';
@@ -75,10 +86,17 @@ export interface ReviewRunState {
   /** How the current run is played; `null` before the first run. */
   mode: ReviewRunMode | null;
   /**
-   * Id of the run's share page (`sharePath(shareId)`). Live runs: the `X-Share-Id` header, set only once the stream
-   * ended cleanly after its terminal event (the server saves the run before closing it). Replays: the recording id.
+   * Id of the run's share page (`sharePath(shareId)`). Live runs: only once the server says that the run is saved.
+   * Replays: the recording id.
    */
   shareId: string | null;
+  /** Live runs of public GitHub targets: the commit and the diff under review, as soon as they arrive. */
+  source: ReviewedSource | null;
+  /**
+   * What became of a finished live run. Null while that is not known, which is also so when the connection was lost
+   * right after the result. `not_saved`: the server ended the stream without saving it.
+   */
+  saved: SavedFrame | 'not_saved' | null;
   /**
    * Latest known demo credits. Updated whenever a live run's response carries both credit headers (BYOK runs carry
    * none); kept across later runs and replays otherwise.
@@ -119,6 +137,8 @@ const INITIAL_STATE: ReviewRunState = {
   error: null,
   mode: null,
   shareId: null,
+  source: null,
+  saved: null,
   credits: null,
   creditsExhausted: false,
   simulated: null,
@@ -189,7 +209,9 @@ export function useReviewRun(): UseReviewRun {
       }));
       // Sent right away: the body (and any personal key in it) is built inside `postReview` and never kept here.
       const request = postReview(input, options.byok ?? null, options.mode ?? null, run.signal);
-      void streamLiveRun(request, run);
+      const reader = loadStreamReader();
+      reader.catch(() => {}); // it is awaited after the reply, which may never come
+      void streamLiveRun(request, reader, run);
     },
     [begin],
   );
@@ -291,14 +313,15 @@ function statusAfter(event: RunEvent): ReviewRunStatus {
   return event.type === 'done' ? 'done' : event.type === 'error' ? 'error' : 'running';
 }
 
-/**
- * The request body of a live run: the target, the personal key when given, and `mode` only for a multi-agent run
- * (single-agent bodies stay `{ url }` / `{ demo }` [+ `byok`]).
- */
+/** The request body of a live run: the target, the personal key when given, and `mode` only for a multi-agent run. */
 function reviewRequestBody(input: ReviewRunInput, byok: Byok | null, mode: ReviewMode | null): ReviewRequestBody {
   const target = typeof input === 'string' ? { url: input } : 'demo' in input ? { demo: input.demo } : { url: input.url };
-  const body: ReviewRequestBody = byok ? { ...target, byok: { provider: byok.provider, apiKey: byok.apiKey } } : target;
-  return mode === 'multi-agent' ? { ...body, mode } : body;
+  return {
+    ...target,
+    ...(byok && { byok: { provider: byok.provider, apiKey: byok.apiKey } }),
+    ...(mode === 'multi-agent' && { mode }),
+    extras: true,
+  };
 }
 
 /** POSTs the run; an `async` function so a synchronous throw from `fetch` becomes a rejection too. */
@@ -317,7 +340,11 @@ async function postReview(
   });
 }
 
-async function streamLiveRun(request: Promise<Response>, run: RunHandle): Promise<void> {
+async function streamLiveRun(
+  request: Promise<Response>,
+  reader: ReturnType<typeof loadStreamReader>,
+  run: RunHandle,
+): Promise<void> {
   const { signal } = run;
   let response: Response;
   try {
@@ -347,17 +374,23 @@ async function streamLiveRun(request: Promise<Response>, run: RunHandle): Promis
     return;
   }
 
-  const headerShareId = response.headers.get(SHARE_ID_HEADER);
-  const shareId = headerShareId && RECORDING_ID_PATTERN.test(headerShareId) ? headerShareId : null;
+  let sse: Awaited<typeof reader>;
+  try {
+    sse = await reader;
+  } catch {
+    await response.body.cancel().catch(() => undefined);
+    if (!signal.aborted) run.fail(REVIEW_RUN_MESSAGES.network);
+    return;
+  }
 
   // An object, not a `let`, so TypeScript does not narrow it to its initial value across the callback.
-  const seen = { terminal: false };
+  const seen = { terminal: false, saved: false };
   try {
-    await readRunEventStream(
+    await sse.readRunEventStream(
       response.body,
       (event) => {
         if (seen.terminal) return; // nothing belongs after the terminal event; ignore it rather than corrupt the run
-        if (isTerminalEvent(event)) seen.terminal = true;
+        if (statusAfter(event) !== 'running') seen.terminal = true;
         run.update((current) => ({
           ...current,
           events: [...current.events, event],
@@ -365,19 +398,28 @@ async function streamLiveRun(request: Promise<Response>, run: RunHandle): Promis
           simulated: event.type === 'done' ? event.simulated : current.simulated,
         }));
       },
-      { signal },
+      {
+        signal,
+        onSource: (source) => {
+          if (!seen.terminal) run.update((current) => ({ ...current, source }));
+        },
+        onSaved: (saved) => {
+          if (!seen.terminal || seen.saved) return;
+          seen.saved = true;
+          run.update((current) => ({ ...current, saved, shareId: saved.id }));
+        },
+      },
     );
   } catch (error) {
     // Cancelled (cancel(), unmount, a newer run): the canceller already set the state.
     if (signal.aborted) return;
-    // A run that already reported its result keeps it, whatever happens to the connection afterwards (but its share
-    // link is not offered: the server may not have finished saving it).
+    // A run that already reported its result keeps it, whatever happens to the connection afterwards.
     if (seen.terminal) {
       run.settle();
       return;
     }
     run.fail(
-      error instanceof SseProtocolError
+      error instanceof sse.SseProtocolError
         ? `${REVIEW_RUN_MESSAGES.malformed}: ${error.message}`
         : REVIEW_RUN_MESSAGES.connectionLost,
     );
@@ -388,8 +430,9 @@ async function streamLiveRun(request: Promise<Response>, run: RunHandle): Promis
     run.fail(REVIEW_RUN_MESSAGES.incomplete);
     return;
   }
-  // Ended cleanly after its terminal event: the server saved the run before closing the stream.
-  if (shareId) run.update((current) => ({ ...current, shareId }));
+  // The server says that a run is saved before it ends the stream. The share id in the headers came before the run, so it
+  // proves nothing.
+  if (!seen.saved) run.update((current) => ({ ...current, saved: 'not_saved' }));
   run.settle();
 }
 
@@ -397,12 +440,12 @@ async function streamLiveRun(request: Promise<Response>, run: RunHandle): Promis
 async function loadRecording(id: string, run: RunHandle): Promise<RunRecording | null> {
   const { signal } = run;
   let response: Response;
+  let schema: Awaited<ReturnType<typeof loadRecordingSchema>>;
   try {
-    response = await fetch(runEndpoint(id), {
-      headers: { Accept: 'application/json' },
-      cache: 'no-store',
-      signal,
-    });
+    [response, schema] = await Promise.all([
+      fetch(runEndpoint(id), { headers: { Accept: 'application/json' }, cache: 'no-store', signal }),
+      loadRecordingSchema(),
+    ]);
   } catch {
     if (!signal.aborted) run.fail(REVIEW_RUN_MESSAGES.network);
     return null;
@@ -425,7 +468,7 @@ async function loadRecording(id: string, run: RunHandle): Promise<RunRecording |
     if (!signal.aborted) run.fail(REVIEW_RUN_MESSAGES.invalidRecording);
     return null;
   }
-  const parsed = RunRecordingSchema.safeParse(data);
+  const parsed = schema.RunRecordingSchema.safeParse(data);
   if (!parsed.success) {
     run.fail(REVIEW_RUN_MESSAGES.invalidRecording);
     return null;

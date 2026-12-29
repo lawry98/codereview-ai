@@ -9,9 +9,10 @@ import { RunRecordingSchema, type RunRecording } from '@/core/runs/recording';
 import { replayDelays } from '@/core/runs/replay';
 import { getDemoSource } from '@/lib/demo-source.server';
 import { makeExample } from '@/test/example-fixture';
-import { done, failure, richRun, RICH_FINDINGS, SINGLE_INPUTS, stampRun } from '@/test/run-fixtures';
+import { done, failure, reviewedSource, richRun, RICH_FINDINGS, SINGLE_INPUTS, singleRun, stampRun } from '@/test/run-fixtures';
 import type { RunEvent } from '@/core/events';
 
+const PR = { kind: 'github_pr', owner: 'acme', repo: 'projects-api', number: 42 } as const;
 const SUMMARY = 'The new auth middleware trusts unsigned tokens, so every project route can be used as any user.';
 
 function makeRecording(events: RunEvent[], overrides: Partial<RunRecording> = {}): RunRecording {
@@ -36,13 +37,13 @@ const SIMULATED = makeRecording(
   { provider: 'mock', model: 'mock-1', simulated: true },
 );
 
-const FILES: RunReplayProps['source'] = { kind: 'files', files: getDemoSource('js-jwt-decode')!.files };
+const FILES = getDemoSource('js-jwt-decode')!.files;
 const replayOf = (recording: RunRecording, props: Partial<RunReplayProps> = {}) => (
   <RunReplay
     recording={recording}
     title="Require sign-in for the projects API"
     kind="demo"
-    source={FILES}
+    demoFiles={FILES}
     {...props}
   />
 );
@@ -152,6 +153,20 @@ describe('RunReplay', () => {
     await replay();
     expect(phase()).toBe('running');
     expect(simulated()).toHaveLength(1);
+  });
+
+  it('shows the diff that was saved with a pull request review, also while it is played again', async () => {
+    const recording = makeRecording(singleRun(), { target: PR, source: reviewedSource() });
+    render(replayOf(recording, { kind: 'shared', demoFiles: null }));
+    expect(screen.getByRole('tab', { name: 'Changes' })).toBeInTheDocument();
+    await replay();
+    expect(phase()).toBe('running');
+    expect(screen.getByRole('tab', { name: 'Changes' })).toBeInTheDocument();
+  });
+
+  it('groups the findings of a pull request review by file when no diff was saved', () => {
+    render(replayOf(makeRecording(singleRun(), { target: PR }), { kind: 'shared', demoFiles: null }));
+    expect(screen.getByRole('tab', { name: 'Findings by file' })).toBeInTheDocument();
   });
 
   it('does not call a real run simulated', () => {

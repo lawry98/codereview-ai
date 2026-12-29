@@ -43,6 +43,7 @@ import {
   type RunEmitter,
   type VerdictStage,
 } from "../events";
+import { runCostUsd } from "../llm/pricing";
 import { addUsage } from "../llm/structured";
 import type { LLMProvider, TokenUsage } from "../llm/types";
 import type { FindingWithId } from "../review/schema";
@@ -298,6 +299,17 @@ export async function runMultiAgentReview(options: RunMultiAgentReviewOptions): 
     // order (deterministic).
     const model = verify.model ?? loops[loops.length - 1].model;
     const durationMs = Math.max(0, Math.round(now() - startedAt));
+    // Every model that answered: one without a known price, or with another price, leaves the cost out.
+    const costUsd = runCostUsd({
+      provider: provider.id,
+      simulated: provider.simulated,
+      usage,
+      models: [
+        ...loops.map((loop) => loop.model),
+        ...(verify.model === null ? [] : [verify.model]),
+        ...(proofs.calls > 0 ? [provider.model] : []),
+      ],
+    });
 
     const outcome: MultiAgentOutcome = {
       runId,
@@ -330,6 +342,7 @@ export async function runMultiAgentReview(options: RunMultiAgentReviewOptions): 
       steps,
       mode: "multi-agent",
       sandbox: sandboxKind,
+      ...(costUsd === undefined ? {} : { costUsd }),
     });
     terminalEmitted = true;
     return outcome;

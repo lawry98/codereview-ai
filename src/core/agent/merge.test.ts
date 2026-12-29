@@ -71,6 +71,25 @@ describe("mergeFindings", () => {
     expect(tie.duplicates).toEqual([{ findingId: "f10", duplicateOf: "f9", reason: mergeDuplicateReason("f9") }]);
   });
 
+  it("merges the same way whatever the titles are, and a kept finding keeps its own", () => {
+    const input = [
+      finding("f1", { severity: "info" }),
+      finding("f2", { severity: "critical", category: "security", line: 11 }),
+      finding("f3", { line: 30 }),
+      finding("f4", { line: 30 }),
+      finding("f5", { file: "src/b.ts" }),
+    ];
+    const without = mergeFindings(input);
+    // f1 and f5 have the same title and are different problems; f3 and f4 differ in it and are the same one.
+    const titles: Record<string, string> = { f1: "Same words", f2: "Injection", f4: "Other words", f5: "Same words" };
+    const titled = mergeFindings(input.map((item) => (titles[item.id] ? { ...item, title: titles[item.id] } : item)));
+
+    expect(titled.duplicates).toEqual(without.duplicates);
+    expect(ids(titled.kept)).toEqual(ids(without.kept));
+    expect(titled.kept.map((item) => item.title)).toEqual(["Injection", undefined, "Same words"]);
+    expect(titled.kept[1]).not.toHaveProperty("title");
+  });
+
   it("merges ranges one line apart but not two lines apart", () => {
     const cases: [Partial<FindingWithId>, Partial<FindingWithId>, boolean][] = [
       [{ line: 10 }, { line: 10 }, true],

@@ -5,10 +5,10 @@ import { WrapText } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import type { WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
 import { pluralise } from '@/lib/format';
 import type { FindingView, OpenedFile } from '@/lib/review-model';
 import { cn } from '@/lib/utils';
+import { hasDiff, type WorkspaceSource } from '@/lib/workspace-source';
 
 export type PaneTab = 'source' | 'improved' | 'activity';
 
@@ -29,6 +29,7 @@ function sourceLabel(source: WorkspaceSource): string {
     case 'snippet':
       return 'Your code';
     case 'github':
+      return hasDiff(source) ? 'Changes' : 'Findings by file';
     case 'none':
       return 'Findings by file';
   }
@@ -41,6 +42,10 @@ function sourceSize(
   openedFiles: readonly OpenedFile[],
   running: boolean,
 ): string | null {
+  if (source.kind === 'github' && source.reviewed !== null && hasDiff(source)) {
+    const { files, moreFiles } = source.reviewed;
+    return moreFiles ? `First ${pluralise(files.length, 'file')}` : pluralise(files.length, 'file');
+  }
   switch (source.kind) {
     case 'files': {
       const changed = source.files.filter((file) => file.status !== 'unchanged').length;
@@ -83,7 +88,7 @@ export default function PaneTabs({
   onPress: (tab: PaneTab) => void;
 }) {
   const size = active === 'source' ? sourceSize(source, findings, openedFiles, running) : null;
-  const hasCode = active !== 'activity' && (source.kind === 'files' || source.kind === 'snippet');
+  const hasCode = active !== 'activity' && (source.kind === 'files' || source.kind === 'snippet' || hasDiff(source));
 
   return (
     <div

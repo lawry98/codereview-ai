@@ -4,6 +4,7 @@ import { memo } from 'react';
 
 import FindingState from '@/components/review/FindingState';
 import SeverityMark from '@/components/review/SeverityMark';
+import { findingHeadline } from '@/core/review/title';
 import { categoryLabel, SEVERITY_LABELS } from '@/lib/categories';
 import { formatLines, formatShortLocation } from '@/lib/format';
 import type { FindingView } from '@/lib/review-model';
@@ -62,7 +63,7 @@ function FindingRow({
           <span className="sr-only">{SEVERITY_LABELS[finding.severity] ?? finding.severity}:</span>
         </span>{' '}
         <span className={cn('text-base leading-5 [overflow-wrap:anywhere]', flagged === null ? 'line-clamp-2' : 'truncate')}>
-          {finding.issue}
+          {findingHeadline(finding)}
         </span>{' '}
         {flagged !== null && (
           <>

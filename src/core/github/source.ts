@@ -13,6 +13,11 @@
  * the caller's signal is passed to every request. Metadata, changed files and the tree are memoised per source
  * (failures are evicted); file contents are memoised by `cachedSource` (src/core/source/cache.ts).
  *
+ * With `publicOnly`, the first request of a target also decides whether anything else is read: its answer says whether the
+ * repository is public. It is the answer that counts, not the name asked for, because GitHub redirects a renamed or
+ * transferred repository. For a pull request that is the base repository: its diff is as public as the page it is on,
+ * whatever became of the fork.
+ *
  * Only `api.github.com` is contacted: pagination requests explicit page numbers instead of following `link`
  * headers, and the client's base URL is fixed (src/core/github/client.ts).
  */
@@ -32,7 +37,7 @@ import {
   type SourceFile,
   type SourceInfo,
 } from "../source/types";
-import { type GitHubClient, toSourceError } from "./client";
+import { type GitHubClient, notFoundError, toSourceError } from "./client";
 import { formatTargetLabel } from "./url";
 
 export { PATCH_TRUNCATED_MARKER };
@@ -66,6 +71,11 @@ export interface GitHubSourceOptions {
    * omitted.
    */
   authenticated?: boolean;
+  /**
+   * Refuse a repository that is not public, before anything but its metadata is read, with the error of one that does not
+   * exist. For surfaces that strangers use: the server's token may read more than they may. Default false.
+   */
+  publicOnly?: boolean;
 }
 
 interface TreeIndex {
@@ -73,13 +83,20 @@ interface TreeIndex {
   sizes: Map<string, number>;
 }
 
+/** Structural view of the fields that say who can read a repository. */
+interface RepoAccessData {
+  private?: unknown;
+  visibility?: unknown;
+}
+
 /** Structural view of the fields read from `pulls.get`. */
 interface PullData {
   title?: unknown;
   body?: unknown;
   html_url?: unknown;
+  changed_files?: unknown;
   head?: { sha?: unknown };
-  base?: { sha?: unknown };
+  base?: { sha?: unknown; repo?: RepoAccessData | null };
 }
 
 /** Structural view of the fields read from `pulls.listFiles` items. */
@@ -101,7 +118,7 @@ interface TreeEntryData {
 }
 
 /** Structural view of the fields read from `repos.get`. */
-interface RepoData {
+interface RepoData extends RepoAccessData {
   description?: unknown;
   default_branch?: unknown;
   html_url?: unknown;
@@ -124,6 +141,10 @@ function count(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
 }
 
+function wholeNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
 /** Normalised path, or null when GitHub reports a path `normaliseSourcePath` rejects (it can never be read). */
 function safePath(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -136,6 +157,12 @@ function safePath(value: unknown): string | null {
 
 function positiveInt(value: number | undefined, fallback: number): number {
   return value !== undefined && Number.isInteger(value) && value > 0 ? value : fallback;
+}
+
+/** `public` only when GitHub says so in every field it sends; an `internal` repository is not. */
+function visibilityOf(repo: RepoAccessData | null | undefined): "public" | "private" {
+  const isPublic = repo?.private === false && (repo.visibility === undefined || repo.visibility === "public");
+  return isPublic ? "public" : "private";
 }
 
 /** Maps GitHub's file status (`added`, `removed`, `modified`, `renamed`, `copied`, `changed`, `unchanged`). */
@@ -235,7 +262,7 @@ function memoise<T>(load: (signal: AbortSignal | undefined) => Promise<T>): (sig
  * for every other failure.
  */
 export function createGitHubSource(target: GitHubTarget, options: GitHubSourceOptions): CodeSource {
-  const { client, maxFileBytes } = options;
+  const { client, maxFileBytes, publicOnly = false } = options;
   const maxChangedFiles = positiveInt(options.maxChangedFiles, DEFAULT_MAX_CHANGED_FILES);
   const maxTreeEntries = positiveInt(options.maxTreeEntries, DEFAULT_MAX_TREE_ENTRIES);
   const { owner, repo } = target;
@@ -263,11 +290,31 @@ export function createGitHubSource(target: GitHubTarget, options: GitHubSourceOp
     }
   }
 
+  /** The first request of a target. With `publicOnly`, a refusal must not say more than a 404 would. */
+  const firstRequest: typeof github = async (signal, request) => {
+    try {
+      return await github(signal, request);
+    } catch (error) {
+      // GitHub answers 403, not 404, for a private repository behind single sign-on.
+      const forbidden = error instanceof SourceError && error.kind === "auth" && error.status === 403;
+      if (publicOnly && forbidden) throw notFoundError({ authenticated: await isAuthenticated() });
+      throw error;
+    }
+  };
+
+  async function checkVisibility(repository: RepoAccessData | null | undefined): Promise<"public" | "private"> {
+    const visibility = visibilityOf(repository);
+    if (publicOnly && visibility !== "public") throw notFoundError({ authenticated: await isAuthenticated() });
+    return visibility;
+  }
+
   async function loadPullInfo(pr: GitHubPrTarget, signal: AbortSignal | undefined): Promise<SourceInfo> {
-    const { data } = await github(signal, (request) =>
+    const { data } = await firstRequest(signal, (request) =>
       client.pulls.get({ owner, repo, pull_number: pr.number, request }),
     );
     const pull = data as PullData;
+    const visibility = await checkVisibility(pull.base?.repo);
+    const changedFileCount = wholeNumber(pull.changed_files);
     return {
       kind: "github_pr",
       label: formatTargetLabel(pr),
@@ -276,12 +323,15 @@ export function createGitHubSource(target: GitHubTarget, options: GitHubSourceOp
       ref: requiredString(pull.head?.sha),
       baseRef: stringOrNull(pull.base?.sha),
       url: stringOrNull(pull.html_url),
+      visibility,
+      ...(changedFileCount === null ? {} : { changedFileCount }),
     };
   }
 
   async function loadRepoInfo(repoTarget: GitHubRepoTarget, signal: AbortSignal | undefined): Promise<SourceInfo> {
-    const { data } = await github(signal, (request) => client.repos.get({ owner, repo, request }));
+    const { data } = await firstRequest(signal, (request) => client.repos.get({ owner, repo, request }));
     const repoData = data as RepoData;
+    const visibility = await checkVisibility(repoData);
     const ref = repoTarget.ref ?? requiredString(repoData.default_branch);
     const commit = await github(signal, (request) =>
       client.repos.getCommit({ owner, repo, ref, mediaType: { format: "sha" }, request }),
@@ -297,6 +347,7 @@ export function createGitHubSource(target: GitHubTarget, options: GitHubSourceOp
       ref: requiredString(sha),
       baseRef: null,
       url: stringOrNull(repoData.html_url),
+      visibility,
     };
   }
 
@@ -307,6 +358,7 @@ export function createGitHubSource(target: GitHubTarget, options: GitHubSourceOp
 
   const loadChangedFiles = memoise(async (signal): Promise<ChangedFile[] | null> => {
     if (target.kind !== "github_pr") return null;
+    if (publicOnly) await loadInfo(signal);
     const perPage = Math.min(LIST_FILES_PAGE_SIZE, maxChangedFiles);
     const files: ChangedFile[] = [];
     let seen = 0;

@@ -57,7 +57,10 @@ export function scoreFromFindings(findings: readonly Pick<Finding, "severity">[]
   return Math.max(1, 10 - penalty);
 }
 
-/** Duplicate key: normalised file, line and the issue text trimmed and lower-cased. */
+/**
+ * Duplicate key: normalised file, line and the issue text trimmed and lower-cased. The title is not part of it: the same
+ * problem under another title is still the same problem.
+ */
 function duplicateKey(file: string, line: number | null, issue: string): string {
   return `${file}\u0000${line ?? ""}\u0000${issue.trim().toLowerCase()}`;
 }

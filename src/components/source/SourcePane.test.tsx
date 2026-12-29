@@ -404,7 +404,7 @@ describe('SourcePane without code', () => {
 
   it('is a report by file with every note open, and never shows a diff or a line of the source', () => {
     const { container } = github(REPO);
-    expect(screen.getByText('Source code is not shown for GitHub reviews. Each location opens the file on GitHub.')).toBeInTheDocument();
+    expect(screen.getByText('Source code is not shown for repository reviews. Each location opens the file on GitHub.')).toBeInTheDocument();
     expect(screen.getAllByRole('region').map((section) => section.id)).toEqual(['f1', 'f2', 'f8', 'f4', 'f5', 'f7']);
     expect(container.querySelector('[data-line], [data-row], [class*="bg-diff"]')).toBeNull();
     expect(container).not.toHaveTextContent(/unchanged line|New file|Added:|Removed:/);

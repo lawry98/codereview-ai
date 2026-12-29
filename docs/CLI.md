@@ -97,8 +97,8 @@ codereview --demo ts-sql-injection --fail-on warning
   ([WEB_APP.md](WEB_APP.md#multi-agent-review-and-verification)). It uses a sandbox for proofs only when
   `SANDBOX_PROVIDER` finds one on this machine ([WEB_APP.md](WEB_APP.md#sandbox-proofs)); otherwise it runs without
   proofs.
-- `GITHUB_TOKEN` (read-only) is used for GitHub targets: private repositories and 5,000 requests/hour instead of the
-  anonymous 60. It is not needed for local paths or `--demo`.
+- `GITHUB_TOKEN` (read-only) is used for GitHub targets: the private repositories it can read, which the website refuses,
+  and 5,000 requests/hour instead of the anonymous 60. It is not needed for local paths or `--demo`.
 - The CLI reads its process environment only; it does not load `.env` or `.env.local` files.
 - Every run has the product's hard limits: 20 model turns, 60 tool calls, 400,000 tokens, 240 seconds, 200,000 bytes
   per file and 200 distinct file reads. A run that hits one ends with the findings so far and names the limit in
@@ -110,13 +110,14 @@ stdout carries only the report; everything else goes to stderr.
 
 - **Text (default).** stderr shows the Mock notice (when the Mock runs) and one progress line per step (`> <step>`, or
   `> [<agent>] <step>` in multi-agent mode). stdout gets the report: label and status, a `SIMULATED: ...` line for Mock
-  runs, provider, model and mode, the summary, the score out of 10, and the findings from critical to info as
-  `- [severity] category file:line issue` with the suggestion indented below (`No findings.` when there are none).
+  runs, provider, model and mode, the summary, the score out of 10, the cost at list price when it is known, and the
+  findings from critical to info as `- [severity] category file:line title` with the issue and the suggestion indented
+  below (`No findings.` when there are none). A finding without a title has the issue in its place.
 - **`--json`.** stdout is exactly one JSON document followed by a newline: the run report described below. No
   progress lines are printed; the Mock notice and error lines still go to stderr.
-- Everything printed (stdout and stderr) is redacted of the configured keys and tokens and of key-shaped strings. In
-  the text report and the progress lines, model and file-name text is flattened to one line with control and
-  bidirectional-override characters removed.
+- Everything printed (stdout and stderr) is redacted of the configured keys and tokens and of key-shaped strings
+  ([rules](DEPLOYMENT.md#what-is-redacted)). In the text report and the progress lines, model and file-name text is
+  flattened to one line with control and bidirectional-override characters removed.
 
 What a simulated run looks like (`codereview --demo ts-sql-injection --provider mock --fail-on warning`, exit code 1;
 one finding of three shown):
@@ -130,7 +131,8 @@ Summary: Simulated review (Mock provider, pattern heuristics only; not a real AI
 Score: 1/10
 
 Findings (3):
-- [critical] security src/routes/products.ts:37 SQL query appears to be built with string concatenation or interpolation, which allows SQL injection.
+- [critical] security src/routes/products.ts:37 SQL is built from strings, which allows injection
+    Issue: SQL query appears to be built with string concatenation or interpolation, which allows SQL injection.
     Suggestion: Use parameterized queries or prepared statements and pass user values as bound parameters.
 ```
 
@@ -151,16 +153,17 @@ The run report (`RunReport`, version 1, defined in `src/core/agent/report.ts`) i
 | `simulated` | boolean | `true` for the Mock provider: pattern heuristics, not an AI review. |
 | `mode` | `"single-agent"` \| `"multi-agent"` | The review mode. |
 | `summary`, `overallScore` | string, 1-10, or null | The summary and score (null for an error run). |
-| `findings` | array | Kept findings: `id`, `category` (`bug`, `security`, `performance`, `best_practice`, `refactoring`), `severity` (`critical`, `warning`, `info`), `file`, `line`, `endLine`, `issue`, `suggestion`, `fixedCode`. Findings the multi-agent verifier dropped are left out. |
+| `findings` | array | Kept findings: `id`, `category` (`bug`, `security`, `performance`, `best_practice`, `refactoring`), `severity` (`critical`, `warning`, `info`), `file`, `line`, `endLine`, `title` (at most 80 characters; no key when the model gave none), `issue`, `suggestion`, `fixedCode`. Findings the multi-agent verifier dropped are left out. |
 | `droppedCount` | integer | How many findings the verifier dropped (0 in single-agent mode). |
 | `usage` | object or null | Token usage: `inputTokens`, `outputTokens`, optional `cacheReadTokens` / `cacheWriteTokens`. The Mock provider's figures are not billed usage. |
+| `costUsd` | number or null | What `usage` costs in US dollars at the list prices in `src/core/llm/pricing.ts`. Null when that is not fully known: simulated runs, failed runs and models without a price. |
 | `durationMs` | number or null | Run wall time. |
 | `stopReason` | string or null | `finished`, `step_limit`, `tool_call_limit`, `token_limit`, `time_limit` or `no_tool_call`. |
 | `sandbox` | string or null | Multi-agent runs: `docker`, `vercel` or `off`. |
 | `error` | object or null | Error runs: `{ code, message, retryable }` with a fixed message (never a key or a provider's raw text). |
 
 ```bash
-codereview https://github.com/<owner>/<repo>/pull/<n> --json | jq -r '.findings[] | "\(.severity) \(.file):\(.line) \(.issue)"'
+codereview https://github.com/<owner>/<repo>/pull/<n> --json | jq -r '.findings[] | "\(.severity) \(.file):\(.line) \(.title // .issue)"'
 ```
 
 ## Exit codes

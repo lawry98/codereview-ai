@@ -9,8 +9,9 @@
  *   review body.
  * - Findings, summaries, categories, file names and model names are untrusted model or PR text: every such string goes
  *   through `sanitizeMarkdown` (no @-mention pings, no HTML or HTML comments, no images, no fence that could swallow
- *   the rest of the review). `fixedCode` is shown verbatim in a plain fenced block whose fence is longer than any
- *   backtick run inside it, never as a one-click `suggestion` block.
+ *   the rest of the review), and a finding's title through `escapeInline`, so it stays plain words in its bold label.
+ *   `fixedCode` is shown verbatim in a plain fenced block whose fence is longer than any backtick run inside it, never
+ *   as a one-click `suggestion` block.
  * - Mock reviews carry the Simulated banner in the body and the `[Simulated]` prefix on every comment (P5-plan-09).
  * - The body ends with `reviewMarker(commitId)`, which the poster uses to post at most one review per head commit;
  *   `hasReviewMarker` accepts the marker only as the body's last line, so a forged marker inside a code block never
@@ -203,6 +204,8 @@ export function commentableLines(patch: string | null): DiffHunk[] {
 // C0 controls except tab and line feed, DEL, C1 controls, and the bidirectional embedding/override/isolate characters
 // that can reorder what a reader sees.
 const UNSAFE_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+/** The `&` of a character reference (`&#64;`, `&#x40;`, `&commat;`), which Markdown would decode. */
+const CHARACTER_REFERENCE = /&(?=#\d|#x[0-9a-f]|[a-z][a-z0-9]{0,31};)/gi;
 const REPLACEMENT_CHAR = "\ufffd";
 const ZWSP = "\u200b";
 
@@ -214,6 +217,7 @@ function cleanText(text: string): string {
 /**
  * Makes untrusted text (model output, PR-derived names) safe to render in a GitHub comment:
  * - `@name` -> `@\u200bname`: no user or team mention, so nobody is pinged (also stops e-mail autolinks);
+ * - `&` before a character reference -> `&amp;`: `&commat;name` cannot turn into a mention, and `&lt;` reads as written;
  * - `<` -> `&lt;`: no HTML, no `<img>`, no HTML comment, so the review marker cannot be forged;
  * - runs of three or more backticks or tildes get a U+200B after their first character, so no code fence can open and
  *   swallow the rest of the review;
@@ -225,6 +229,7 @@ function cleanText(text: string): string {
 export function sanitizeMarkdown(text: string): string {
   return cleanText(text)
     .replace(/@(?!\u200b)/g, `@${ZWSP}`)
+    .replace(CHARACTER_REFERENCE, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/`{3,}|~{3,}/g, (run) => `${run[0]}${ZWSP}${run.slice(1)}`)
     .replace(/!\[/g, `!${ZWSP}[`)
@@ -234,6 +239,14 @@ export function sanitizeMarkdown(text: string): string {
 /** Sanitised text on one line (whitespace runs collapsed), for headings, labels and list positions. */
 function sanitizeLine(text: string): string {
   return sanitizeMarkdown(text).replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Untrusted text as plain words inside a line of Markdown, for a finding's title in a bold label: sanitised, on one line,
+ * and with every mark that could end the label or start a code span, emphasis, link or table cell escaped.
+ */
+export function escapeInline(text: string): string {
+  return sanitizeLine(text).replace(/[\\`*_[\]~|]/g, "\\$&");
 }
 
 /** Longest run of `char` in `text`. */
@@ -375,10 +388,14 @@ function findingLocation(finding: FindingWithId): string {
   return `${finding.file}:${finding.line}${end}`;
 }
 
-/** A comment body: label, issue, suggestion and the fixed code, capped at `MAX_REVIEW_BODY_CHARS`. */
+/**
+ * A comment body: label (with the title, if any), issue, suggestion and the fixed code, capped at
+ * `MAX_REVIEW_BODY_CHARS`.
+ */
 function renderFindingComment(finding: FindingWithId, simulated: boolean): string {
   const severity = SEVERITY_LABELS[finding.severity] ?? sanitizeLine(String(finding.severity));
-  const label = `**${severity} - ${sanitizeLine(String(finding.category))}**`;
+  const title = finding.title === undefined ? "" : `: ${escapeInline(finding.title)}`;
+  const label = `**${severity} - ${sanitizeLine(String(finding.category))}${title}**`;
   const parts = [simulated ? `${SIMULATED_COMMENT_PREFIX} ${label}` : label, sanitizeMarkdown(finding.issue).trim()];
   parts.push(`**Suggestion:** ${sanitizeMarkdown(finding.suggestion).trim()}`);
   if (typeof finding.fixedCode === "string" && finding.fixedCode.trim() !== "") {

@@ -1,31 +1,51 @@
 'use client';
 
-import { memo, useMemo, type ReactNode } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { memo, useMemo } from 'react';
 
 import type { ReviewTarget } from '@/core/source/types';
 import SeverityMark from '@/components/review/SeverityMark';
 import { BracketLine } from '@/components/source/CodeRow';
 import FileHeader from '@/components/source/FileHeader';
 import FindingNote from '@/components/source/FindingNote';
+import { FileLink, LinesLink } from '@/components/source/GitHubLinks';
 import { languageOfPath } from '@/components/source/highlight';
+import { CODE_INSET } from '@/components/source/layout-classes';
 import { useFileChoices, type OpenRequest } from '@/components/source/use-file-choices';
-import { usePathHash } from '@/components/source/use-path-hash';
 import { RunningDot } from '@/components/ui/running-dot';
 import { formatLines, pluralise } from '@/lib/format';
 import { compareFindings, type FindingView, type OpenedFile } from '@/lib/review-model';
-import { linesHref } from '@/lib/source-links';
 import { cn } from '@/lib/utils';
 
+/**
+ * Why there is no code beside these findings.
+ *
+ * On GitHub: a whole `repository` has no change to show. The diff of a pull request is not in the review (`no-diff`: it
+ * has not come yet, or the saved run has none), GitHub did not send it (`not-sent`), or it was left out (`too-large`,
+ * `redacted`). For a demo: an old recording kept no code (`not-saved`), or it did not load (`not-loaded`).
+ *
+ * Next to the files of a change, the findings name no file (`general`), one that is not among them (`elsewhere`), or one
+ * that a list cut short may be missing (`unlisted`).
+ */
+export type NoCodeReason =
+  | 'repository'
+  | 'no-diff'
+  | 'not-sent'
+  | 'too-large'
+  | 'redacted'
+  | 'not-saved'
+  | 'not-loaded'
+  | 'general'
+  | 'elsewhere'
+  | 'unlisted';
+
 export interface GitHubReportProps {
-  /**
-   * Why there is no code: it never reaches the browser (`github`), an old recording kept none (`not-saved`), it did not
-   * load (`not-loaded`), or, next to the files of a change, the findings name no file (`general`) or one that is not among
-   * them (`elsewhere`).
-   */
-  reason: 'github' | 'not-saved' | 'not-loaded' | 'general' | 'elsewhere';
+  reason: NoCodeReason;
   /** Null: locations are plain text. */
   target: ReviewTarget | null;
+  /** The reviewed commit, so links open the files as they were reviewed. */
+  headSha?: string | null;
+  /** Paths that commit does not have: deleted files, and the old names of renamed ones. */
+  gone?: ReadonlySet<string>;
   findings: readonly FindingView[];
   openedFiles: readonly OpenedFile[];
   selectedId: string | null;
@@ -36,16 +56,26 @@ export interface GitHubReportProps {
   filtered: boolean;
 }
 
-const REASONS: Readonly<Record<GitHubReportProps['reason'], string | null>> = {
-  github: 'Source code is not shown for GitHub reviews. Each location opens the file on GitHub.',
+const NONE_GONE: ReadonlySet<string> = new Set();
+
+const REASONS: Readonly<Record<NoCodeReason, string | null>> = {
+  repository: 'Source code is not shown for repository reviews.',
+  'no-diff': 'The diff was not kept with this review.',
+  'not-sent': 'GitHub sent no diff for this pull request.',
+  'too-large': 'The diff is left out because it is too large to show here.',
+  redacted: 'The diff is left out because it may contain a key.',
   'not-saved': 'Source code was not saved with this review.',
   'not-loaded': 'The source code could not be loaded, so findings are shown without it.',
   general: null,
   elsewhere: 'The findings below name files that are not part of this change, so there is no code to show.',
+  unlisted: 'The findings below name files that are not listed above, so there is no code to show.',
 };
 
+/** For the reasons of a review on GitHub, once a finding names a place. */
+const LOCATIONS = 'Each location opens the file on GitHub.';
+
 /** Prose of the report, in line with the notes. */
-const PROSE = 'pr-(--pane-end) pl-(--pane-text) text-sm text-muted-foreground @max-[600px]/pane:pl-4';
+const PROSE = cn(CODE_INSET, 'text-sm text-muted-foreground');
 
 /**
  * Findings by file where there is no code to put them in. It keeps the gutter and the brackets, with the line numbers at
@@ -55,6 +85,8 @@ const PROSE = 'pr-(--pane-end) pl-(--pane-text) text-sm text-muted-foreground @m
 export default function GitHubReport({
   reason,
   target,
+  headSha = null,
+  gone = NONE_GONE,
   findings,
   openedFiles,
   selectedId,
@@ -88,16 +120,31 @@ export default function GitHubReport({
   }, [findings, openedFiles, running]);
 
   const renderFinding = (view: FindingView, level: 3 | 4) => (
-    <ReportFinding key={view.finding.id} view={view} target={target} current={view.finding.id === selectedId} level={level} />
+    <ReportFinding
+      key={view.finding.id}
+      view={view}
+      target={target}
+      headSha={headSha}
+      removed={view.finding.file !== null && gone.has(view.finding.file)}
+      current={view.finding.id === selectedId}
+      level={level}
+    />
   );
   // Before the first finding there is no location to open. The line about the files is in its place then, about as long,
   // so what stands below does not move when that finding lands.
   const waiting = running && findings.length === 0;
-  const reasonText = reason === 'github' && findings.length === 0 && !filtered ? null : REASONS[reason];
+  const besideNoFiles = reason !== 'general' && reason !== 'elsewhere' && reason !== 'unlisted';
+  const reasonText = [
+    // The diff can still come while the review goes on.
+    reason === 'no-diff' && running ? null : REASONS[reason],
+    target !== null && besideNoFiles && findings.length > 0 ? LOCATIONS : null,
+  ]
+    .filter((sentence) => sentence !== null)
+    .join(' ');
 
   return (
     <>
-      {(waiting || reasonText !== null) && (
+      {(waiting || reasonText !== '') && (
         <p className={cn('border-b border-border py-2.5', PROSE)}>
           {waiting ? (
             <>
@@ -122,7 +169,12 @@ export default function GitHubReport({
               path={path}
               open={open}
               onToggle={() => choose(path, !open)}
-              link={<FileLink target={target} path={path} />}
+              // Each note below links to the same file, so a phone keeps the room for the path.
+              link={
+                target !== null && (
+                  <FileLink file={{ target, path, headSha, removed: gone.has(path) }} className="@max-[600px]/pane:hidden" />
+                )
+              }
               note={pluralise(views.length, 'finding')}
             />
             {open && views.map((view) => renderFinding(view, 4))}
@@ -167,53 +219,24 @@ function ReadLabel({ file: { startLine, endLine, reading } }: { file: OpenedFile
   return startLine === endLine ? `Read line ${startLine}` : `Read lines ${startLine} to ${endLine}`;
 }
 
-/** Opens in a new tab: a finished run lives in this page's memory. */
-function GitHubLink({ href, className, children }: { href: string; className?: string; children: ReactNode }) {
-  return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={cn(
-        // Above the file header's own button, which fills the whole bar.
-        'touch-target relative z-1 inline-flex items-center gap-1 rounded-sm whitespace-nowrap text-foreground underline decoration-border-strong underline-offset-3 hover:decoration-current',
-        className,
-      )}
-    >
-      {/* The space keeps the words apart in the accessible name; a flex row does not show it. */}
-      {children} <span className="sr-only">on GitHub</span>
-      <ExternalLink aria-hidden className="size-3.5 shrink-0" />
-    </a>
-  );
-}
-
-function FileLink({ target, path }: { target: ReviewTarget | null; path: string }) {
-  const hash = usePathHash(target?.kind === 'github_pr' ? path : null);
-  const href = target === null ? null : linesHref(target, path, null, null, hash);
-  // Each note below links to the same file, so a phone keeps the room for the path.
-  return href !== null && (
-    <GitHubLink href={href} className="@max-[600px]/pane:hidden">
-      Open file
-    </GitHubLink>
-  );
-}
-
 const ReportFinding = memo(function ReportFinding({
   view,
   target,
+  headSha,
+  removed,
   current,
   level,
 }: {
   view: FindingView;
   target: ReviewTarget | null;
+  headSha: string | null;
+  removed: boolean;
   current: boolean;
   level: 3 | 4;
 }) {
   const { file, line, endLine, severity } = view.finding;
-  const hash = usePathHash(target?.kind === 'github_pr' ? file : null);
   const isRange = line !== null && endLine !== null && endLine > line;
   const label = line !== null ? formatLines(line, endLine) : file !== null ? 'Whole file' : 'Whole review';
-  const href = target === null || file === null ? null : linesHref(target, file, line, endLine, hash);
 
   return (
     <div
@@ -242,7 +265,13 @@ const ReportFinding = memo(function ReportFinding({
         level={level}
         current={current}
         language={file === null ? null : languageOfPath(file)}
-        location={href === null ? <span>{label}</span> : <GitHubLink href={href}>{label}</GitHubLink>}
+        location={
+          target === null || file === null ? (
+            <span>{label}</span>
+          ) : (
+            <LinesLink file={{ target, path: file, headSha, removed }} line={line} endLine={endLine} label={label} />
+          )
+        }
       />
     </div>
   );

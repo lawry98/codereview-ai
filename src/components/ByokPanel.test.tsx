@@ -127,7 +127,7 @@ describe('ByokPanel', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenCalledWith({ provider: 'anthropic', apiKey: KEY });
     expect(screen.getByRole('status')).toHaveTextContent(
-      "Using your Anthropic key. It stays in this tab's memory and is never saved.",
+      "Using your Anthropic key. It is kept only while this page is open and is never saved.",
     );
     // The field and its button are gone, so focus moves to what replaced them, and back again.
     expect(screen.getByRole('button', { name: 'Forget key' })).toHaveFocus();

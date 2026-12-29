@@ -5,20 +5,18 @@
  * `/api/review` stored (`getRun`); anything else, and expired runs, is a 404 (`not-found.tsx`). The page is the review
  * workspace on the finished run, rendered on the server: the result, every finding and, for a demo, its code are in
  * the HTML, so it is meaningful without JavaScript and to curl. "Replay" plays the run in the browser; `?speed=`
- * (clamped to 0.5..8) starts it on load. No key, no credits. Never indexed: share links can point at
- * private-repository runs.
+ * (clamped to 0.5..8) starts it on load. No key, no credits. Never indexed: a link is for the people it was sent to.
  */
 import { cache } from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 
-import RunReplay from '@/components/RunReplay';
-import type { WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
+import RunReplay, { type RunReplayProps } from '@/components/RunReplay';
 import { clampReplaySpeed, getConfig, getRun, getStore, listDemoExamples, type RunRecording } from '@/core';
 import { DEMO_RECORDING_ID_PREFIX, type DemoExampleSummary } from '@/core/demo/schema';
 import { exampleName } from '@/lib/demo-examples';
-import type { DemoSourceBody } from '@/lib/demo-source';
 import { getDemoSource } from '@/lib/demo-source.server';
+import { reviewTitle } from '@/lib/page-titles';
 import { matchPlantedBugs } from '@/lib/planted-bugs';
 import { savedModel } from '@/lib/saved-review';
 
@@ -40,7 +38,7 @@ export async function generateMetadata({ params }: RunPageProps): Promise<Metada
   const { id } = await params;
   const recording = await loadRun(id);
   return {
-    title: recording ? `Review of ${titleOf(recording, exampleOf(recording))}` : 'Review not available',
+    title: recording ? reviewTitle(titleOf(recording, exampleOf(recording))) : 'Review not available',
     robots: ROBOTS,
   };
 }
@@ -59,15 +57,15 @@ export default async function RunPage({ params, searchParams }: RunPageProps) {
       title={titleOf(recording, example)}
       kind={recording.id.startsWith(DEMO_RECORDING_ID_PREFIX) ? 'demo' : 'shared'}
       planted={await plantedOf(recording, example)}
-      source={sourceOf(recording, demoSourceOf(recording))}
+      demoFiles={demoFilesOf(recording)}
       autoplaySpeed={speed === undefined ? null : clampReplaySpeed(speed)}
     />
   );
 }
 
-/** The code of a demo run, bundled or shared: the one kind of target whose source this server has. Never its answers. */
-function demoSourceOf({ target }: RunRecording): DemoSourceBody | null {
-  return target?.kind === 'demo' ? getDemoSource(target.slug) : null;
+/** The code of a demo run, bundled or shared. The diff of any other run is part of its recording. Never the answers. */
+function demoFilesOf({ target }: RunRecording): RunReplayProps['demoFiles'] {
+  return target?.kind === 'demo' ? (getDemoSource(target.slug)?.files ?? null) : null;
 }
 
 /** The entry of a demo in the list of examples. Of its planted bugs, only their number may reach the page. */
@@ -88,11 +86,6 @@ async function plantedOf(
 /** An example has the same name here as on the start page. */
 function titleOf(recording: RunRecording, example: DemoExampleSummary | null): string {
   return example === null ? recording.label : exampleName(example);
-}
-
-function sourceOf({ target }: RunRecording, demo: DemoSourceBody | null): WorkspaceSource {
-  if (demo !== null) return { kind: 'files', files: demo.files };
-  return target === null || target.kind === 'demo' ? { kind: 'none' } : { kind: 'github', target, reviewed: null };
 }
 
 function firstValue(value: string | string[] | undefined): string | undefined {

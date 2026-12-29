@@ -32,7 +32,8 @@ Each tool result has:
 
 - **`structuredContent`**: the run report, the same shape as the CLI's `--json` output (see
   [CLI.md, JSON report](CLI.md#json-report---json): `status`, `provider`, `model`, `simulated`, `mode`, `summary`,
-  `overallScore`, `findings`, `droppedCount`, `usage`, `durationMs`, `stopReason`, `sandbox`, `error`, ...), plus:
+  `overallScore`, `findings`, `droppedCount`, `usage`, `costUsd`, `durationMs`, `stopReason`, `sandbox`, `error`, ...),
+  plus:
   - `shareId`: the id to pass to `get_run` later, or `null` when the run was not saved;
   - `shareUrl`: `<base>/r/<shareId>`, the run's share page, or `null`.
 
@@ -48,7 +49,13 @@ is a normal result whose report says `status: "error"`.
 
 Runs are saved (done and failed runs alike) when the server has a store; a failed save, or a run too large to save,
 gives `shareId: null` and the tool still succeeds. Cancelled runs are not saved. Anyone with a share link can view that
-run, including runs of private repositories.
+run. For a public repository its page also shows the reviewed diff, which is not part of the tool's result.
+
+**Private repositories.** The local server reviews whatever its `GITHUB_TOKEN` can read. With a shared store, such a run is
+saved like any other, without its diff, but findings can quote the code: keep the `shareId` to yourself. The remote
+endpoint reviews public repositories only, with or without a bearer token, because the token of the deployment may read
+more than its callers may. There a private repository gives the error of one that does not exist (`source_not_found`), and
+the tool descriptions say "Public repositories only."
 
 **Simulated results.** Without an AI key the Mock provider runs: `simulated: true`, the `SIMULATED` line, and a
 "Simulated review" summary. Its findings come from pattern checks, not an AI. The tool descriptions tell the client's
@@ -86,7 +93,7 @@ The client passes these in the server's `env` (all optional):
 | Variable | Effect |
 | --- | --- |
 | `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (+ `AI_PROVIDER`, `ANTHROPIC_MODEL`, `OPENAI_MODEL`) | Your provider key. Without one the Mock provider runs, labelled simulated. Reviews run on your key: there are no demo credits and no `MCP_AUTH_TOKEN` on stdio. |
-| `GITHUB_TOKEN` | Read-only GitHub token: private repositories and 5,000 requests/hour instead of the anonymous 60. |
+| `GITHUB_TOKEN` | Read-only GitHub token: the private repositories it can read, and 5,000 requests/hour instead of the anonymous 60. |
 | `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` | A shared store, so `get_run` finds runs across processes (for example the store of your deployment). Without them runs are kept in this process's memory only. |
 | `PUBLIC_BASE_URL` | Base URL of your deployment for `shareUrl`. Used only together with Upstash; with the memory store `shareUrl` is always `null`, because the web app could never open such a link. |
 | `SHARE_TTL_DAYS` | Days a saved run stays available (default 30). |
@@ -136,7 +143,8 @@ so client configs, which start servers in another directory, should use the buil
   `codereview-mcp: AI_PROVIDER is "anthropic" but ANTHROPIC_API_KEY is not set.` and nothing on stdout.
 - Closing stdin, SIGINT or SIGTERM stops the server and aborts running reviews. A stdin message over 1 MiB closes the
   connection.
-- Everything printed or returned is redacted of the configured keys and tokens.
+- Everything printed or returned is redacted of the configured keys and tokens
+  ([rules](DEPLOYMENT.md#what-is-redacted)).
 
 A manual check with no client and no key (what the build's `check-bins` step also does):
 
@@ -165,6 +173,7 @@ Any deployment of this app serves MCP at `/api/mcp` (setup: [DEPLOYMENT.md](DEPL
   connectors (Claude, ChatGPT) and local clients can.
 - **Duration.** The route allows 300 seconds per request (on Vercel this needs Fluid compute).
 - **No bring-your-own-key.** Remote reviews run on the deployment's AI key, or on the Mock provider without one.
+- **Public repositories only**, in both modes below ([why](#output)).
 
 ### Authentication
 

@@ -14,6 +14,13 @@ describe('visitorFailure', () => {
     expect(failure).toMatchObject({ code, retryable });
   });
 
+  it('does not blame the address for a token that GitHub refuses', () => {
+    const { code, message, retryable } = new SourceError('auth');
+    expect(visitorFailure({ code, message, retryable })?.message).toBe(
+      'GitHub refused this request. Try again later, or watch a recorded review.',
+    );
+  });
+
   it('leaves every other failure alone', () => {
     const failure = { code: 'source_not_found', message: 'Repository or pull request not found.', retryable: false };
     expect(visitorFailure(failure)).toBe(failure);

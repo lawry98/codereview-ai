@@ -120,7 +120,7 @@ const TOOL_DESCRIPTIONS: Record<AgentToolName, string> = {
   search_code:
     "Literal, case-insensitive text search across the code (changed files first), optionally under a path. Returns up to 50 matches as path:line: text.",
   report_finding:
-    "Records one confirmed problem. file must be an existing file's exact path and line a 1-based line number in it; endLine is the last line of a multi-line problem or null; fixedCode is a short fix snippet or null.",
+    "Records one confirmed problem. title states it in a few plain words and issue explains it; file must be an existing file's exact path and line a 1-based line number in it; endLine is the last line of a multi-line problem or null; fixedCode is a short fix snippet or null.",
   finish:
     "Ends the review with a short summary and an overall score from 1 to 10. Call it exactly once, after reporting every finding.",
 };

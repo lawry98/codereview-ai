@@ -24,6 +24,7 @@ describe('highlight', () => {
     const lines = highlight('/* one\ntwo */\nx', 'javascript')!;
     expect(lines[1]).toEqual([{ text: 'two */', className: 'text-code-comment' }]);
     expect(lines[2]).toEqual([{ text: 'x', className: null }]);
+    expect(classOf('/** The id. */', 'javascript', 'The id')).toBe('text-code-comment');
   });
 
   it('shows what a template puts into a string as code', () => {

@@ -23,6 +23,7 @@ import {
   singleRun,
   stampRun,
   step,
+  titledFinding,
   verdict,
 } from '@/test/run-fixtures';
 
@@ -86,6 +87,16 @@ describe('ActivityView', () => {
     expect(within(list).getByText('Review finished: score 3/10, 2 findings')).toBeInTheDocument();
     expect(screen.queryByRole('list', { name: 'Specialist reviewers' })).not.toBeInTheDocument();
     expect(screen.getByText(/6 tool calls, 1 failed/)).toBeInTheDocument();
+  });
+
+  it('names a reported finding by its title, in the row and in what the row opens', async () => {
+    const finding = titledFinding({ id: 'f1' });
+    show([...TOOL_STEPS, ...report('step-2', 'c9', finding), done({ findingCount: 1 })]);
+    const reported = row(/^Token signatures are never checked/);
+    expect(reported).toHaveTextContent('Reported f1');
+    expect(reported).not.toHaveTextContent(finding.issue);
+    await userEvent.setup().click(within(reported).getByRole('button'));
+    expect(within(reported).getByText('Finding', { selector: 'dt' }).nextElementSibling).toHaveTextContent(finding.title!);
   });
 
   it('says "Fetching" while that goes on, or when the run ended in the middle of it, and "Fetched" after it', () => {

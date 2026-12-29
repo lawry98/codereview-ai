@@ -3,12 +3,15 @@
 import { useCallback, useEffect, useMemo, useState, type ComponentType } from 'react';
 
 import type { ReplayedRun, ReplayerProps } from '@/components/Replayer';
-import ReviewWorkspace, { type ReviewWorkspaceProps, type WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
+import ReviewWorkspace, { type ReviewWorkspaceProps } from '@/components/workspace/ReviewWorkspace';
 import { usePlantedBugList } from '@/components/workspace/use-planted-bug-list';
 import type { RunRecording } from '@/core/runs/recording';
 import { clampReplaySpeed } from '@/core/runs/replay';
+import type { DemoSourceFile } from '@/lib/demo-source';
+import { claimEntry } from '@/lib/history-place';
 import { buildReviewModel } from '@/lib/review-model';
 import { forVisitor, savedModel } from '@/lib/saved-review';
+import { savedSource } from '@/lib/workspace-source';
 
 /**
  * A saved run (a shared link or a bundled demo recording) in the review workspace. It opens on the finished result,
@@ -25,7 +28,8 @@ export interface RunReplayProps {
   kind: 'demo' | 'shared';
   /** How many bugs were planted in the example, and how many of them it found. Which ones is never part of the page. */
   planted?: { count: number; found: number } | null;
-  source: WorkspaceSource;
+  /** The files of the demo it reviewed; null for every other run, whose diff is in the recording. */
+  demoFiles: readonly DemoSourceFile[] | null;
   /** Starts the replay on load at this speed (clamped to 0.5..8). Null: only "Replay" starts it, at normal speed. */
   autoplaySpeed?: number | null;
 }
@@ -40,7 +44,7 @@ export default function RunReplay({
   title,
   kind,
   planted = null,
-  source,
+  demoFiles,
   autoplaySpeed = null,
 }: RunReplayProps) {
   const speed = clampReplaySpeed(autoplaySpeed ?? 1);
@@ -48,6 +52,9 @@ export default function RunReplay({
   const [request, setRequest] = useState(0);
   /** Null until a replay starts: until then the saved events are on screen, all of them. */
   const [run, setRun] = useState<ReplayedRun | null>(null);
+
+  // Later than this effect: Next.js only hears of changes to the history once its own have run.
+  useEffect(() => queueMicrotask(claimEntry), []);
 
   const [replayError, setReplayError] = useState<string | null>(null);
 
@@ -98,6 +105,7 @@ export default function RunReplay({
           ),
     [recording, run],
   );
+  const source = useMemo(() => savedSource(recording, demoFiles), [recording, demoFiles]);
   const { target } = recording;
   const [asked, setAsked] = useState(false);
   const ask = useCallback(() => setAsked(true), []);

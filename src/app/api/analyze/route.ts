@@ -67,6 +67,8 @@ export async function POST(request: NextRequest) {
       simulated: outcome.simulated,
       provider: outcome.provider,
       model: outcome.model,
+      usage: outcome.usage,
+      ...(outcome.costUsd === undefined ? {} : { costUsd: outcome.costUsd }),
       // A BYOK review is not capped, so it reports no remaining count.
       ...(access.byok ? {} : { rateLimit: { remaining: access.remaining, limit: config.rateLimitPerDay } }),
     };

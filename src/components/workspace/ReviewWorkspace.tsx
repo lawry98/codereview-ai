@@ -70,6 +70,8 @@ export interface ReviewWorkspaceProps {
    */
   startedAt?: number | null;
   shareId: string | null;
+  /** A live run that ended without being saved, so there is no link to it. */
+  notSaved?: boolean;
   /** Why a replay did not start. */
   replayError?: string | null;
   /** Demo examples only: what was planted in the code. It is shown once the review is finished. */
@@ -117,6 +119,7 @@ export default function ReviewWorkspace({
   replaySpeed,
   startedAt = null,
   shareId,
+  notSaved = false,
   replayError = null,
   planted = null,
   saved,
@@ -143,8 +146,8 @@ export default function ReviewWorkspace({
   const [ranHere, setRanHere] = useState(running);
   if (running && !ranHere) setRanHere(true);
 
-  // Null until the visitor picks a tab, or does something that needs one. A GitHub review has no code to show, so while
-  // it has found nothing the steps of the run are all there is to see.
+  // Null until the visitor picks a tab, or does something that needs one. A GitHub review starts without its diff, and may
+  // have none, so until it has found something the steps of the run are what there is to see.
   const [chosenTab, setTab] = useState<PaneTab | null>(null);
   const tabs = paneTabs(source, model.timeline !== null);
   const firstTab: PaneTab = source.kind === 'github' && ranHere && model.tally.reported === 0 ? 'activity' : 'source';
@@ -519,7 +522,7 @@ export default function ReviewWorkspace({
             onOpenChange={setLeftOutOpen}
             onOpenFinding={openFinding}
           />
-          <RunDetails model={model} saved={saved} />
+          <RunDetails model={model} saved={saved} notSaved={notSaved} />
         </div>
         <div className="mt-auto shrink-0 px-4 pt-4 pb-3.5 md:px-5 pointer-coarse:max-lg:hidden">
           {/* Nobody presses a key on a screen without a keyboard. */}

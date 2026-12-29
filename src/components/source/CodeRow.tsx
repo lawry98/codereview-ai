@@ -1,11 +1,11 @@
-import { memo } from 'react';
+import { memo, type ReactNode } from 'react';
 
 import type { Severity } from '@/core/review/schema';
 import SeverityMark from '@/components/review/SeverityMark';
 import { hangingIndent } from '@/components/source/hanging-indent';
 import { MAX_LINE_CHARS, renderLine, type LineTokens } from '@/components/source/highlight';
-import { PROSE_IN_CODE } from '@/components/source/layout-classes';
-import { formatNumber, pluralise } from '@/lib/format';
+import { PINNED, PROSE_IN_CODE } from '@/components/source/layout-classes';
+import { pluralise } from '@/lib/format';
 import type { RowBracket, SourceRow } from '@/lib/source-rows';
 import { cn } from '@/lib/utils';
 
@@ -158,11 +158,23 @@ export function PlantedLine({ place }: { place: PlantedPlace }) {
   );
 }
 
-/** Lines that are missing from a patch without its file: nothing to open, so it only says so. */
-export function GapRow({ count }: { count: number }) {
+/** A remark in the place of lines that are not here. It looks like a fold, without the arrow: there is nothing to open. */
+export function RemarkRow({ bar = null, children }: { bar?: Severity | null; children: ReactNode }) {
   return (
-    <p className={cn('py-1 pl-(--pane-text) text-xs text-muted-foreground', PROSE_IN_CODE)}>
-      {count === 1 ? '1 line' : `${formatNumber(count)} lines`} not shown
-    </p>
+    <div
+      className={cn(
+        'relative grid min-h-[30px] grid-cols-[var(--gutter)_minmax(0,1fr)] items-center text-xs text-muted-foreground select-none',
+        PROSE_IN_CODE,
+        PINNED,
+      )}
+    >
+      {bar !== null && <BracketLine severity={bar} start={false} end={false} crossed={false} />}
+      <p className="col-start-2 flex flex-wrap gap-x-3 pr-(--pane-end) pl-0.5">{children}</p>
+    </div>
   );
+}
+
+/** Unchanged lines that a patch leaves out. `bar`: the bracket of a finding goes on past them. */
+export function GapRow({ count, bar }: { count: number; bar: Severity | null }) {
+  return <RemarkRow bar={bar}>{pluralise(count, 'unchanged line')} not shown</RemarkRow>;
 }
