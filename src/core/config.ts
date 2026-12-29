@@ -93,6 +93,37 @@ export interface McpConfig {
   authTokenInvalid: boolean;
 }
 
+/** Shortest accepted `SESSION_SECRET`: every key of the accounts (cookies, stored GitHub tokens) is derived from it. */
+export const MIN_SESSION_SECRET_LENGTH = 32;
+
+/**
+ * Accounts: sign-in with the GitHub App. Holds the client secret and the session secret. An invalid value reads as null;
+ * `accountsStatus` says whether sign-in can run.
+ */
+export interface AccountsConfig {
+  /** `GITHUB_APP_CLIENT_ID`. An identifier, not a secret. */
+  clientId: string | null;
+  /** `GITHUB_APP_CLIENT_SECRET`. */
+  clientSecret: string | null;
+  /** `SESSION_SECRET` (>= 32 characters). */
+  sessionSecret: string | null;
+  /** `GITHUB_APP_SLUG`: the App's name in its address on GitHub, for the "Install" link. */
+  appSlug: string | null;
+  /** One of the first three variables has a value, valid or not: somebody wants accounts here. */
+  requested: boolean;
+}
+
+/** What can keep sign-in off. `UPSTASH_REDIS_REST_URL` stands for both Upstash variables. */
+export type AccountsProblem =
+  | "GITHUB_APP_CLIENT_ID"
+  | "GITHUB_APP_CLIENT_SECRET"
+  | "SESSION_SECRET"
+  | "PUBLIC_BASE_URL"
+  | "UPSTASH_REDIS_REST_URL";
+
+/** Whether sign-in can run. `problems` is empty when nobody asked for accounts, so there is nothing to report. */
+export type AccountsStatus = { enabled: true } | { enabled: false; problems: AccountsProblem[] };
+
 /** `githubAppStatus` result: configured, or the names (never values) of the missing or invalid variables. */
 export type GithubAppStatus = { configured: true } | { configured: false; missing: GithubAppVar[] };
 
@@ -125,6 +156,10 @@ export interface CoreConfig {
   mcp: McpConfig;
   /** `PUBLIC_BASE_URL` (P5): origin (and optional path) for absolute share links, no trailing slash. */
   publicBaseUrl: string | null;
+  /** Accounts: the GitHub App's client id and secret, and the session secret. */
+  accounts: AccountsConfig;
+  /** `NODE_ENV=production`. Accounts are stricter there: a public address and a shared store are required. */
+  production: boolean;
 }
 
 /** Environment shape accepted by `getConfig` (`process.env` fits). */
@@ -244,6 +279,102 @@ function getPublicBaseUrl(env: Env): string | null {
   return `${url.origin}${url.pathname}`.replace(/\/+$/, "");
 }
 
+const CLIENT_ID_PATTERN = /^[A-Za-z0-9._-]{8,64}$/;
+const CLIENT_SECRET_PATTERN = /^\S{20,200}$/;
+const APP_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,99}$/;
+
+/** The accounts part of the configuration, every value trimmed; never throws, because a bad one must not stop reviews. */
+function getAccountsConfig(env: Env): AccountsConfig {
+  const clientId = envText(env, "GITHUB_APP_CLIENT_ID");
+  const clientSecret = envText(env, "GITHUB_APP_CLIENT_SECRET");
+  const sessionSecret = envText(env, "SESSION_SECRET");
+  const appSlug = envText(env, "GITHUB_APP_SLUG");
+  return {
+    clientId: clientId !== null && CLIENT_ID_PATTERN.test(clientId) ? clientId : null,
+    clientSecret: clientSecret !== null && CLIENT_SECRET_PATTERN.test(clientSecret) ? clientSecret : null,
+    sessionSecret: sessionSecret !== null && sessionSecret.length >= MIN_SESSION_SECRET_LENGTH ? sessionSecret : null,
+    appSlug: appSlug !== null && APP_SLUG_PATTERN.test(appSlug) ? appSlug : null,
+    requested: clientId !== null || clientSecret !== null || sessionSecret !== null,
+  };
+}
+
+/** Hosts a browser treats as safe without https. */
+const LOCAL_HOSTS: readonly string[] = ["localhost", "127.0.0.1", "[::1]"];
+
+/**
+ * The origin that sign-in runs on: the one of `PUBLIC_BASE_URL`, when that is https or this computer. Null otherwise; in
+ * development the origin of the request takes its place, in production accounts are off then.
+ */
+export function accountsOrigin(config: Pick<CoreConfig, "publicBaseUrl">): string | null {
+  if (config.publicBaseUrl === null) return null;
+  const url = new URL(config.publicBaseUrl);
+  return url.protocol === "https:" || LOCAL_HOSTS.includes(url.hostname) ? url.origin : null;
+}
+
+/**
+ * Whether people can sign in. Needs a valid client id, client secret and session secret, and in production also a public
+ * https address and Upstash, because the memory of one instance would forget everybody. `problems` holds names only.
+ */
+export function accountsStatus(
+  config: Pick<CoreConfig, "accounts" | "publicBaseUrl" | "store" | "production">,
+): AccountsStatus {
+  const { accounts, production, store } = config;
+  if (!accounts.requested) return { enabled: false, problems: [] };
+  const problems: AccountsProblem[] = [];
+  if (accounts.clientId === null) problems.push("GITHUB_APP_CLIENT_ID");
+  if (accounts.clientSecret === null) problems.push("GITHUB_APP_CLIENT_SECRET");
+  if (accounts.sessionSecret === null) problems.push("SESSION_SECRET");
+  if (production && accountsOrigin(config) === null) problems.push("PUBLIC_BASE_URL");
+  if (production && store.kind !== "upstash") problems.push("UPSTASH_REDIS_REST_URL");
+  return problems.length === 0 ? { enabled: true } : { enabled: false, problems };
+}
+
+export interface AccountsCredentials {
+  clientId: string;
+  clientSecret: string;
+  sessionSecret: string;
+}
+
+/** What sign-in works with; null while accounts are off. Holds two secrets: never log or return it. */
+export function accountsCredentials(
+  config: Pick<CoreConfig, "accounts" | "publicBaseUrl" | "store" | "production">,
+): AccountsCredentials | null {
+  const { clientId, clientSecret, sessionSecret } = config.accounts;
+  if (!accountsStatus(config).enabled || clientId === null || clientSecret === null || sessionSecret === null) {
+    return null;
+  }
+  return { clientId, clientSecret, sessionSecret };
+}
+
+/** On `globalThis`, because Next.js bundles routes and pages apart and each copy would write the line again. */
+const ACCOUNTS_WARNING_KEY = Symbol.for("codereview-ai.core.accounts-warning");
+type GlobalWithWarning = typeof globalThis & { [ACCOUNTS_WARNING_KEY]?: true };
+
+/**
+ * `accountsStatus` as a yes or no, for routes and pages. When somebody set up only a part of it, one line per process
+ * tells the owner of the server what is missing.
+ */
+export function accountsEnabled(
+  config: Pick<CoreConfig, "accounts" | "publicBaseUrl" | "store" | "production">,
+): boolean {
+  const status = accountsStatus(config);
+  if (status.enabled) return true;
+  const holder = globalThis as GlobalWithWarning;
+  if (status.problems.length > 0 && !holder[ACCOUNTS_WARNING_KEY]) {
+    holder[ACCOUNTS_WARNING_KEY] = true;
+    const names = status.problems.flatMap((name) =>
+      name === "UPSTASH_REDIS_REST_URL" ? [name, "UPSTASH_REDIS_REST_TOKEN"] : [name],
+    );
+    console.warn(`Sign-in is off: missing or invalid ${names.join(", ")}`);
+  }
+  return false;
+}
+
+/** Lets the next half-configured `accountsEnabled` write its line again. Tests only. */
+export function resetAccountsWarningForTests(): void {
+  delete (globalThis as GlobalWithWarning)[ACCOUNTS_WARNING_KEY];
+}
+
 /**
  * Whether the GitHub App can run: every credential in `GITHUB_APP_REQUIRED_VARS` is set and valid. Lists the
  * missing or invalid variables by name only (safe to log or show; never values).
@@ -278,7 +409,8 @@ const KEY_VARS: Record<Exclude<ProviderId, "mock">, string> = {
  * `GITHUB_APP_WEBHOOK_SECRET` (invalid -> null, see `githubAppStatus`), `GITHUB_APP_REVIEW_MODE` (default
  * single-agent), `GITHUB_APP_DAILY_LIMIT` (default 20); `MCP_AUTH_TOKEN` (shorter than 32 characters ->
  * `authTokenInvalid`, so `/api/mcp` fails closed); `PUBLIC_BASE_URL` (http(s), trailing slashes stripped; invalid ->
- * null).
+ * null). Accounts never throw either: `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `SESSION_SECRET` (at least 32
+ * characters) and `GITHUB_APP_SLUG`, invalid -> null, see `accountsStatus`.
  *
  * Error messages name variables, never their values.
  */
@@ -338,17 +470,23 @@ export function getConfig(env: Env = process.env): CoreConfig {
     githubApp: getGithubAppConfig(env),
     mcp: getMcpConfig(env),
     publicBaseUrl: getPublicBaseUrl(env),
+    accounts: getAccountsConfig(env),
+    production: env.NODE_ENV === "production",
   };
 }
 
 /**
  * Every secret value in `config` (Anthropic and OpenAI keys, GitHub token, Upstash token, demo signing secret, Vercel
- * token, GitHub App private key and webhook secret, MCP token) of at least `MIN_REDACTED_SECRET_LENGTH` characters,
- * deduplicated. Redaction (`redactSecrets`) uses it so no configured secret can reach a stored run, a shared run, a
- * stream, a posted review or printed output. Never pass it as `cutSecrets` (see `RedactOptions`), log it or return it.
+ * token, GitHub App private key, webhook secret and client secret, session secret, MCP token) of at least
+ * `MIN_REDACTED_SECRET_LENGTH` characters, deduplicated. Redaction (`redactSecrets`) uses it so no configured secret can
+ * reach a stored run, a shared run, a stream, a posted review or printed output. Never pass it as `cutSecrets` (see
+ * `RedactOptions`), log it or return it.
  */
 export function secretValues(
-  config: Pick<CoreConfig, "anthropic" | "openai" | "github" | "store" | "demo" | "sandbox" | "githubApp" | "mcp">,
+  config: Pick<
+    CoreConfig,
+    "anthropic" | "openai" | "github" | "store" | "demo" | "sandbox" | "githubApp" | "mcp" | "accounts"
+  >,
 ): string[] {
   const values = [
     config.anthropic.apiKey,
@@ -360,6 +498,8 @@ export function secretValues(
     config.githubApp.privateKey,
     config.githubApp.webhookSecret,
     config.mcp.authToken,
+    config.accounts.clientSecret,
+    config.accounts.sessionSecret,
   ];
   const long = (value: string | null): value is string => (value?.trim().length ?? 0) >= MIN_REDACTED_SECRET_LENGTH;
   return [...new Set(values.filter(long))];

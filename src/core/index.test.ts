@@ -35,6 +35,32 @@ describe("core public API", () => {
     expect(core.getClientIdentifier(new Headers({ "x-real-ip": "192.0.2.1" }))).toBe("192.0.2.1");
   });
 
+  it("exposes what accounts are built on", async () => {
+    for (const name of [
+      "accountsStatus",
+      "accountsEnabled",
+      "accountsOrigin",
+      "accountsCredentials",
+      "accountRunsKey",
+      "sessionKey",
+      "rateCounterKey",
+      "parseTriageField",
+      "parseRecord",
+      "parseRecords",
+      "commitWrite",
+    ]) {
+      expect(typeof core[name as keyof typeof core], name).toBe("function");
+    }
+    expect(core.accountsEnabled(core.getConfig({}))).toBe(false);
+    expect(core.MAX_HISTORY_ENTRIES).toBe(300);
+    expect(core.parseRecord(core.AccountSettingsSchema, core.DEFAULT_ACCOUNT_SETTINGS)).toEqual({
+      v: 1,
+      reviewMode: "single-agent",
+    });
+    const store: core.AccountStore = core.createStore({ kind: "memory" });
+    expect(await store.setIfAbsent("k", 1, { ttlSeconds: 1 })).toBe(true);
+  });
+
   it("exposes the agent, source and GitHub entry points (P1)", () => {
     for (const name of [
       "reviewTarget",

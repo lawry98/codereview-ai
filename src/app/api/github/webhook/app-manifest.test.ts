@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { INSTALLATION_TOKEN_PERMISSIONS } from '@/core';
+import { PULLS_PATH, SIGN_IN_CALLBACK_PATH } from '@/lib/account-protocol';
 
 /**
  * Checks the GitHub App manifest `app.yml` at the repository root, read as text (no YAML dependency). The parser below
@@ -95,12 +96,16 @@ const manifest = parseManifest(readFileSync(MANIFEST_PATH, 'utf8'));
 describe('app.yml (GitHub App manifest)', () => {
   it('has exactly the manifest fields the App needs, nothing more', () => {
     expect(Object.keys(manifest).sort()).toEqual([
+      'callback_urls',
       'default_events',
       'default_permissions',
       'description',
       'hook_attributes',
       'name',
       'public',
+      'request_oauth_on_install',
+      'setup_on_update',
+      'setup_url',
       'url',
     ]);
   });
@@ -127,6 +132,14 @@ describe('app.yml (GitHub App manifest)', () => {
     expect(hook.protocol).toBe('https:');
     expect(hook.pathname).toBe('/api/github/webhook');
     expect(existsSync(ROUTE_PATH)).toBe(true);
+  });
+
+  it('brings people back to the sign-in, and to their pull requests after installing', () => {
+    expect(manifest.callback_urls).toEqual([`https://<your-deployment>${SIGN_IN_CALLBACK_PATH}`]);
+    expect(manifest.setup_url).toBe(`https://<your-deployment>${PULLS_PATH}`);
+    expect(manifest.setup_on_update).toBe(true);
+    // Only a sign-in that began on the site has the cookie the callback asks for.
+    expect(manifest.request_oauth_on_install).toBe(false);
   });
 
   it('has a name GitHub accepts, a description and an https homepage', () => {

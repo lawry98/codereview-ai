@@ -15,7 +15,7 @@
  * (`@/core/review/schema`, `@/core/review/title`, `@/core/events`, `@/core/source/types`, `@/core/source/reviewed`,
  * `@/core/agent/types`, `@/core/agent/specialists`, `@/core/agent/report`, `@/core/sandbox/types`,
  * `@/core/runs/recording`, `@/core/byok`, `@/core/runs/replay`, `@/core/evals/{published,schema,rules}`,
- * `@/core/llm/pricing`), and use `import type` for types.
+ * `@/core/llm/pricing`, `@/core/account/limits`), and use `import type` for types.
  */
 
 // Review engine
@@ -259,7 +259,7 @@ export { createGitHubClient, type GitHubClient, type GitHubClientOptions } from 
 export { createGitHubSource, type GitHubSourceOptions } from "./github/source";
 
 // GitHub App (P5): webhook verification and parsing, installation tokens, the review builder and poster, and the
-// orchestrator the webhook route defers to (`handleAppReview`, never throws). Only the App writes to GitHub.
+// orchestrator the webhook route defers to (`handleAppReview`, never throws).
 export {
   MAX_WEBHOOK_BODY_BYTES,
   parseWebhookEvent,
@@ -387,6 +387,10 @@ export type {
 
 // Configuration
 export {
+  accountsCredentials,
+  accountsEnabled,
+  accountsOrigin,
+  accountsStatus,
   DEFAULT_ANTHROPIC_MODEL,
   DEFAULT_DEMO_DAILY_LIMIT,
   DEFAULT_GITHUB_APP_DAILY_LIMIT,
@@ -401,9 +405,15 @@ export {
   MAX_SHARE_TTL_DAYS,
   MIN_DEMO_SIGNING_SECRET_LENGTH,
   MIN_MCP_AUTH_TOKEN_LENGTH,
+  MIN_SESSION_SECRET_LENGTH,
   PROVIDER_IDS,
+  resetAccountsWarningForTests,
   SANDBOX_PROVIDER_SETTINGS,
   secretValues,
+  type AccountsConfig,
+  type AccountsCredentials,
+  type AccountsProblem,
+  type AccountsStatus,
   type CoreConfig,
   type Env,
   type GithubAppConfig,
@@ -422,6 +432,7 @@ export {
   createUpstashStore,
   getStore,
   resetStoreForTests,
+  type AccountStore,
   type KeyValueStore,
   type StoreKind,
 } from "./store";
@@ -545,6 +556,77 @@ export {
   type Byok,
   type ByokProvider,
 } from "./byok";
+
+// Accounts: store keys, records and limits, and the way every write is made. What works on them comes from the four modules
+// at the end, each with its own list of names.
+export {
+  ACCOUNT_ID_PATTERN,
+  ACCOUNT_TTL_SECONDS,
+  accountEpochKey,
+  accountPreviewKey,
+  accountRunsKey,
+  accountSessionsKey,
+  accountSettingsKey,
+  accountTallyKey,
+  accountTriageKey,
+  commentField,
+  FINDING_ID_PATTERN,
+  INITIAL_EPOCH,
+  parseTriageField,
+  postedField,
+  postLockKey,
+  rateCounterKey,
+  RECORD_ID_PATTERN,
+  refreshLockKey,
+  SESSION_HASH_PATTERN,
+  sessionKey,
+  sessionTokenKey,
+  statusField,
+  triageTtlSeconds,
+  type TriageField,
+} from "./account/keys";
+export {
+  HISTORY_DAYS,
+  MAX_COMMENT_CHARS,
+  MAX_COMMENTS_PER_RUN,
+  MAX_HISTORY_ENTRIES,
+  MAX_POST_BYTES,
+  MAX_POST_FINDINGS,
+  MAX_SESSIONS,
+  SESSION_DAYS,
+} from "./account/limits";
+export {
+  AccountIdSchema,
+  AccountSettingsSchema,
+  CommentFieldSchema,
+  DEFAULT_ACCOUNT_SETTINGS,
+  HistoryEntrySchema,
+  LoginSchema,
+  parseRecord,
+  parseRecords,
+  PostedFieldSchema,
+  PostPreviewRecordSchema,
+  SessionListEntrySchema,
+  SessionRecordSchema,
+  StatusFieldSchema,
+  TallyFieldSchema,
+  UserTokensSchema,
+  type AccountSettings,
+  type CommentField,
+  type HistoryEntry,
+  type PostedField,
+  type PostPreviewRecord,
+  type SessionListEntry,
+  type SessionRecord,
+  type StatusField,
+  type TallyField,
+  type UserTokens,
+} from "./account/types";
+export { commitWrite, type CommitSteps } from "./account/commit";
+export * from "./account/security-api";
+export * from "./account/data-api";
+export * from "./account/posting-api";
+export * from "./github/account-api";
 
 // Demo examples (P2): the bundled catalog (server-only). The builder and fs reader are for scripts and tests only.
 export { getBundledRecording, getDemoExample, isDemoSlug, listDemoExamples } from "./demo/catalog";

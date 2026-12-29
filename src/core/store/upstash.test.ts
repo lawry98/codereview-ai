@@ -21,6 +21,8 @@ const TOKEN = "upstash-test-secret-token";
  */
 function createFakeClient() {
   const data = new Map<string, string>();
+  /** Answers to `hgetall`, as the SDK gives them. What hashes do is in contract.test.ts. */
+  const hashes = new Map<string, unknown>();
   const ttls = new Map<string, number>();
   const calls: Array<[string, ...unknown[]]> = [];
 
@@ -29,8 +31,9 @@ function createFakeClient() {
       calls.push(["get", key]);
       return (data.get(key) ?? null) as TData | null;
     },
-    async set(key: string, value: string, opts?: { ex: number }) {
+    async set(key: string, value: string, opts?: { ex: number } | { ex: number; nx: true }) {
       calls.push(opts === undefined ? ["set", key, value] : ["set", key, value, opts]);
+      if (opts !== undefined && "nx" in opts && data.has(key)) return null;
       data.set(key, value);
       if (opts) ttls.set(key, opts.ex);
       else ttls.delete(key);
@@ -53,8 +56,30 @@ function createFakeClient() {
       ttls.delete(key);
       return existed ? 1 : 0;
     },
+    async getdel<TData>(key: string) {
+      calls.push(["getdel", key]);
+      const value = data.get(key) ?? null;
+      data.delete(key);
+      return value as TData | null;
+    },
+    async hget<TData>(key: string, field: string) {
+      calls.push(["hget", key, field]);
+      return null as TData | null;
+    },
+    async hgetall(key: string) {
+      calls.push(["hgetall", key]);
+      return hashes.get(key) ?? [];
+    },
+    async hset(key: string, values: Record<string, string>) {
+      calls.push(["hset", key, values]);
+      return 1;
+    },
+    async hdel(key: string, ...fields: string[]) {
+      calls.push(["hdel", key, ...fields]);
+      return fields.length;
+    },
   };
-  return { client, data, ttls, calls };
+  return { client, data, hashes, ttls, calls };
 }
 
 beforeEach(() => {
@@ -145,6 +170,39 @@ describe("createUpstashStore", () => {
     data.set("foreign", "not json");
     const store = createUpstashStore({ client });
     expect(await store.get("foreign")).toBe("not json");
+  });
+
+  it("sends one command for each operation of an account, and two for hashSet", async () => {
+    const { client, calls } = createFakeClient();
+    const store = createUpstashStore({ client });
+    expect(await store.setIfAbsent("lock", "me", { ttlSeconds: 20 })).toBe(true);
+    expect(await store.setIfAbsent("lock", "you", { ttlSeconds: 20 })).toBe(false);
+    expect(await store.take("lock")).toBe("me");
+    await store.hashSet("h", "f", { n: 1 }, { ttlSeconds: 60 });
+    await store.hashDelete("h", ["f", "g"]);
+    expect(await store.hashDelete("h", [])).toBe(0);
+    expect(calls).toEqual([
+      ["set", "lock", '"me"', { ex: 20, nx: true }],
+      ["set", "lock", '"you"', { ex: 20, nx: true }],
+      ["getdel", "lock"],
+      ["hset", "h", { f: '{"n":1}' }],
+      ["expire", "h", 60],
+      ["hdel", "h", "f", "g"],
+    ]);
+  });
+
+  it("reads a hash from the flat list the SDK gives, and refuses any other form", async () => {
+    const { client, hashes } = createFakeClient();
+    const store = createUpstashStore({ client });
+    hashes.set("h", ["a", '"1"', "b", "not json"]);
+    expect([...(await store.hashGetAll("h"))]).toEqual([
+      ["a", "1"],
+      ["b", "not json"],
+    ]);
+    hashes.set("h", null);
+    expect((await store.hashGetAll("h")).size).toBe(0);
+    hashes.set("h", { a: '"1"' });
+    await expect(store.hashGetAll("h")).rejects.toThrow(TypeError);
   });
 
   it("propagates client errors", async () => {
