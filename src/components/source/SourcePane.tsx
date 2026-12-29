@@ -15,6 +15,7 @@ import { pluralise } from '@/lib/format';
 import { compareFindings, type FindingView, type OpenedFile } from '@/lib/review-model';
 import { plainRows } from '@/lib/source-rows';
 import { cn } from '@/lib/utils';
+import { whenIdle } from '@/lib/when-idle';
 
 /** A planted bug of a demo, once it is revealed: a dotted bracket and the words, without a note. */
 export interface SourceMark {
@@ -127,16 +128,6 @@ export default function SourcePane({
       {content}
     </div>
   );
-}
-
-/** Runs `task` once the browser has nothing better to do (Safari: after a moment). Returns how to call it off. */
-function whenIdle(task: () => void): () => void {
-  if (typeof requestIdleCallback === 'undefined') {
-    const timer = setTimeout(task, 1_000);
-    return () => clearTimeout(timer);
-  }
-  const handle = requestIdleCallback(task, { timeout: 3_000 });
-  return () => cancelIdleCallback(handle);
 }
 
 function Snippet({

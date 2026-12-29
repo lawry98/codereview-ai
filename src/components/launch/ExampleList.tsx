@@ -2,7 +2,8 @@
 
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 
-import { DEMO_EXAMPLES_MESSAGES, exampleLanguages, type UseDemoExamples } from '@/components/launch/use-demo-examples';
+import { DEMO_EXAMPLES_MESSAGES } from '@/components/launch/load-demo-examples';
+import { exampleLanguages, type UseDemoExamples } from '@/components/launch/use-demo-examples';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { DemoExampleSummary } from '@/core/demo/schema';

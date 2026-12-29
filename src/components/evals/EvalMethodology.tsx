@@ -145,7 +145,7 @@ export default function EvalMethodology() {
                     <th
                       key={column}
                       scope="col"
-                      className={cn('px-2.5 py-2 font-normal whitespace-nowrap first:pl-0', isPrice(index) && 'text-right')}
+                      className={cn('px-2 py-2 font-normal whitespace-nowrap first:pl-0', isPrice(index) && 'text-right')}
                     >
                       {column}
                     </th>
@@ -156,19 +156,19 @@ export default function EvalMethodology() {
             <tbody>
               {PRICE_ROWS.map((row) => (
                 <tr key={`${row.provider}/${row.model}`} className="border-t border-border align-top text-foreground">
-                  <th scope="row" className="py-2 pr-2.5 font-normal">
+                  <th scope="row" className="py-2 pr-2 font-normal">
                     {PROVIDER_NAMES[row.provider]}
                   </th>
-                  <td className="px-2.5 py-2 font-mono text-[0.94em] whitespace-nowrap">{row.model}</td>
+                  <td className="px-2 py-2 font-mono text-[0.94em] whitespace-nowrap">{row.model}</td>
                   {[row.inputPerMTok, row.outputPerMTok, row.cacheReadPerMTok, row.cacheWritePerMTok].map(
                     (price, index) => (
-                      <td key={index} className="px-2.5 py-2 text-right">
+                      <td key={index} className="px-2 py-2 text-right">
                         {formatPrice(price)}
                       </td>
                     ),
                   )}
-                  <td className="px-2.5 py-2 whitespace-nowrap">{row.asOf}</td>
-                  <td className="min-w-40 px-2.5 py-2 text-muted-foreground max-md:min-w-72">{publicSource(row.source)}</td>
+                  <td className="px-2 py-2 whitespace-nowrap">{row.asOf}</td>
+                  <td className="min-w-40 py-2 pl-2 text-muted-foreground max-md:min-w-72">{publicSource(row.source)}</td>
                 </tr>
               ))}
             </tbody>

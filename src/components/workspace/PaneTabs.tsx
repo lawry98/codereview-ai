@@ -69,6 +69,7 @@ export default function PaneTabs({
   running,
   wrap,
   onWrapChange,
+  onPress,
 }: {
   tabs: { value: PaneTab; label: string }[];
   active: PaneTab;
@@ -78,6 +79,8 @@ export default function PaneTabs({
   running: boolean;
   wrap: boolean;
   onWrapChange: (wrap: boolean) => void;
+  /** A tab was pressed, also the one that is open: whoever does that wants to stay there. */
+  onPress: (tab: PaneTab) => void;
 }) {
   const size = active === 'source' ? sourceSize(source, findings, openedFiles, running) : null;
   const hasCode = active !== 'activity' && (source.kind === 'files' || source.kind === 'snippet');
@@ -93,7 +96,7 @@ export default function PaneTabs({
       {/* The first label starts at the file paths below it. */}
       <TabsList aria-label="Source" className="pl-[calc(var(--gutter-mark)-8px)]">
         {tabs.map(({ value, label }) => (
-          <TabsTrigger key={value} value={value}>
+          <TabsTrigger key={value} value={value} onClick={() => onPress(value)}>
             {label}
           </TabsTrigger>
         ))}

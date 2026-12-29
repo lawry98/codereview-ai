@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import ExampleList, { type ExampleListProps } from '@/components/launch/ExampleList';
 import { makeExample } from '@/test/example-fixture';
-import { DEMO_EXAMPLES_MESSAGES } from '@/components/launch/use-demo-examples';
+import { DEMO_EXAMPLES_MESSAGES } from '@/components/launch/load-demo-examples';
 
 const SQL = makeExample();
 const GO = makeExample({

@@ -221,6 +221,7 @@ in front of live scripts behind an HTTPS proxy. `GET /api/health` reports the ac
 | --- | --- |
 | [docs/WEB_APP.md](docs/WEB_APP.md) | Web app guide: demo, credits, BYOK, share links, PR reviews, multi-agent mode, sandbox proofs, HTTP API |
 | [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) | The interface: colours, type, components, code surfaces, motion, accessibility rules |
+| [docs/UI_PROPOSALS.md](docs/UI_PROPOSALS.md) | Interface ideas that are not built, and what each would need |
 | [docs/CLI.md](docs/CLI.md) | The `codereview` command line |
 | [docs/MCP.md](docs/MCP.md) | The MCP server, local and remote |
 | [docs/GITHUB_APP.md](docs/GITHUB_APP.md) | Registering, configuring and running the GitHub App |

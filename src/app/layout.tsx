@@ -5,7 +5,7 @@ import Header from "@/components/shell/Header";
 import SkipLink from "@/components/shell/SkipLink";
 import ThemeProvider from "@/components/ThemeProvider";
 import { CopyStatusRegion } from "@/components/ui/copied";
-import { Toaster } from "@/components/ui/sonner";
+import { LazyToaster } from "@/components/ui/lazy-toaster";
 
 const splineSans = Spline_Sans({
   variable: "--font-spline-sans",
@@ -51,7 +51,7 @@ export default function RootLayout({
             {children}
           </main>
           <CopyStatusRegion />
-          <Toaster position="bottom-right" />
+          <LazyToaster position="bottom-right" />
         </ThemeProvider>
       </body>
     </html>

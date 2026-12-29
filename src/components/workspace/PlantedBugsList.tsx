@@ -13,7 +13,7 @@ import type { PlantedBug, PlantedBugs } from '@/lib/planted-bugs';
  * is a bug is on the launch screen: here it would push the findings out of view.
  */
 export default function PlantedBugsList({
-  planted: { count, bugs, failed = false },
+  planted: { count, found: foundCount, bugs, failed = false },
   found,
   open,
   onOpenChange,
@@ -29,17 +29,19 @@ export default function PlantedBugsList({
   onShowLines: ((bug: PlantedBug) => void) | null;
   onOpenFinding: (id: string) => void;
 }) {
+  const caught = found?.size ?? foundCount;
   return (
     <Disclosure
       summary="Planted bugs"
-      meta={found === null ? String(count) : `${found.size} of ${count} found`}
+      meta={caught === undefined ? String(count) : `${caught} of ${count} found`}
       open={open}
       // Opened before React took over.
       suppressHydrationWarning
       onToggle={(event) => onOpenChange(event.currentTarget.open)}
       summaryClassName="font-medium text-foreground"
     >
-      {bugs === null ? (
+      {/* Not in the page before it is asked for: find in page would open the list, and give a bug away. */}
+      {!open ? null : bugs === null ? (
         <p className="pr-2 pb-2 pl-[26px] text-sm text-muted-foreground">
           {failed ? 'The list could not be loaded. Reload the page to try again.' : 'Loading the list'}
         </p>

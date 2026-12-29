@@ -23,7 +23,7 @@ export default function SheetTools({
   shareId: string | null;
   actions: ReviewWorkspaceProps['actions'];
 }) {
-  const { newReview, onStop, onSkip, onReplay, onRunAgain, onEditCode } = actions;
+  const { newReview, onStop, onSkip, onReplay, onReplaySoon, onRunAgain, onEditCode } = actions;
 
   return (
     // As tall as the pane bar beside it. The margin lets the sheet's own edge show beside the bar's background.
@@ -77,7 +77,14 @@ export default function SheetTools({
               </Button>
             )}
             {onReplay && (
-              <Button type="button" variant="quiet" size="sm" onClick={onReplay}>
+              <Button
+                type="button"
+                variant="quiet"
+                size="sm"
+                onPointerEnter={onReplaySoon}
+                onFocus={onReplaySoon}
+                onClick={onReplay}
+              >
                 <RotateCcw aria-hidden className="size-3.5" />
                 Replay
               </Button>

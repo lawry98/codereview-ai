@@ -13,7 +13,7 @@ import {
   PROVIDER_NAMES,
   scoreBand,
 } from '@/lib/format';
-import type { ReviewModel } from '@/lib/review-model';
+import { judgedScore, type ReviewModel } from '@/lib/review-model';
 
 const ENDINGS: Readonly<Record<NonNullable<RunEventOf<'done'>['stopReason']>, string>> = {
   finished: 'Finished',
@@ -33,7 +33,8 @@ const SANDBOXES: Readonly<Record<NonNullable<RunEventOf<'done'>['sandbox']>, str
 /** Who reviewed and what it took. Closed at first; only facts the run reported. Renders nothing while it runs. */
 export default function RunDetails({ model, saved }: { model: ReviewModel; saved: ReviewWorkspaceProps['saved'] }) {
   if (model.phase === 'running') return null;
-  const { done, reviewer, tally, score, multiAgent } = model;
+  const { done, reviewer, tally, multiAgent } = model;
+  const score = judgedScore(model);
 
   const rows: [string, ReactNode][] = [];
   if (reviewer !== null) {

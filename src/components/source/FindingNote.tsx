@@ -2,7 +2,6 @@
 
 import type { ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
-import { toast } from 'sonner';
 
 import CodeBlock from '@/components/review/CodeBlock';
 import SeverityLabel from '@/components/review/SeverityLabel';
@@ -17,6 +16,7 @@ import { CopiedStatus } from '@/components/ui/copied';
 import { useCopy } from '@/hooks/use-copy';
 import { categoryLabel, SEVERITY_LABELS } from '@/lib/categories';
 import { asSentence, reportedBy } from '@/lib/format';
+import { notify } from '@/lib/notify';
 import type { FindingView } from '@/lib/review-model';
 import { cn } from '@/lib/utils';
 
@@ -195,7 +195,7 @@ function CopyFinding({ view }: { view: FindingView }) {
   const { copied, copy } = useCopy();
   const copyFinding = async () => {
     if (!(await copy(findingMarkdown(view.finding)))) {
-      toast.error('Your browser blocked copying. Select the text and copy it by hand.');
+      void notify('error', 'Your browser blocked copying. Select the text and copy it by hand.');
     }
   };
   return (

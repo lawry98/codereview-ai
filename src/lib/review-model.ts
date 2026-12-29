@@ -1,6 +1,7 @@
 /**
  * The one view model of a review: everything the workspace shows about a run, derived from its events (live, replayed
- * or saved) or from a snippet result. Pure, no React, client-safe (SDK-free core imports only).
+ * or saved) or from a snippet result. Pure, no React, client-safe: from core only types and modules without the schema
+ * library, because a saved review shows its result without checking anything in the browser.
  *
  * Rules that must hold for every surface:
  * - The first `done` or `error` event ends a run. Events after it are ignored, as the live hook and core's
@@ -13,15 +14,15 @@
  *
  * Finding text, paths and reasons are untrusted: render them as plain text only.
  */
-import { isTerminalEvent, type RunEvent, type RunEventOf } from '@/core/events';
-import { FINDING_CATEGORIES, SEVERITIES, type FindingWithId, type Severity } from '@/core/review/schema';
+import type { RunEvent, RunEventOf } from '@/core/events';
+import type { FindingWithId, Severity } from '@/core/review/schema';
 import {
   SANDBOX_PROOF_STATUSES,
   sandboxProofStatus,
   type SandboxProofStatus,
 } from '@/core/sandbox/types';
 import { SPECIALIST_IDS } from '@/core/agent/specialists';
-import { categoryLabel, SEVERITY_LABELS } from '@/lib/categories';
+import { CATEGORIES, categoryLabel, SEVERITIES, SEVERITY_LABELS } from '@/lib/categories';
 import { fileName, pluralise, stopReasonNote } from '@/lib/format';
 import {
   asString,
@@ -129,6 +130,7 @@ export interface ReviewModel {
   /** Set for `failed` (the run's error) and `interrupted` (the hook's message). */
   failure: { message: string; code: string | null; retryable: boolean } | null;
   summary: string | null;
+  /** As the run gave it. Show `judgedScore`. */
   score: number | null;
   simulated: boolean;
   /** Who wrote the result: known once it is finished, for runs and snippets alike. */
@@ -154,7 +156,7 @@ const NEXT_AFTER_VERIFY = 'Next: run proofs if a sandbox is available.';
 
 /** The model of an agent run, from the events seen so far and the hook's (or a saved run's) status. */
 export function buildReviewModel(input: BuildReviewModelInput): ReviewModel {
-  const terminal = input.events.findIndex(isTerminalEvent);
+  const terminal = input.events.findIndex(({ type }) => type === 'done' || type === 'error');
   const events = terminal === -1 ? input.events : input.events.slice(0, terminal + 1);
   const timeline = buildTimeline(events);
   const { done, error } = timeline;
@@ -205,6 +207,16 @@ export function buildReviewModel(input: BuildReviewModelInput): ReviewModel {
     simulated: done?.simulated ?? input.simulated ?? false,
     reviewer: done === null ? null : { provider: done.provider, model: done.model },
   };
+}
+
+/** The score to show: none for a simulated review that found nothing, because patterns that did not match judge no code. */
+export function judgedScore({
+  score,
+  simulated,
+  done,
+  tally,
+}: Pick<ReviewModel, 'score' | 'simulated' | 'done' | 'tally'>): number | null {
+  return simulated && (done?.findingCount ?? tally.kept) === 0 ? null : score;
 }
 
 /** The model of a finished snippet review (`POST /api/analyze`): no events, no verification, no left-out findings. */
@@ -657,7 +669,7 @@ export function filterOptions(model: ReviewModel, filters: FindingFilters): Filt
   }));
 
   const byCategory = filterFindings(model, { ...filters, category: NO_FILTERS.category });
-  const categories = new Set<string>([...FINDING_CATEGORIES, ...all.map((view) => view.finding.category)]);
+  const categories = new Set<string>([...CATEGORIES, ...all.map((view) => view.finding.category)]);
   const category = [...categories].map((value) => ({
     value,
     label: categoryLabel(value),

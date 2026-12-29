@@ -1,5 +1,4 @@
 import type { ReviewModel } from '@/lib/review-model';
-import { REVIEW_RUN_MESSAGES } from '@/lib/use-review-run';
 
 /** What visitors read instead of server advice: they cannot set the server's GITHUB_TOKEN. */
 const VISITOR_MESSAGES: Readonly<Record<string, string>> = {
@@ -12,13 +11,23 @@ const VISITOR_MESSAGES: Readonly<Record<string, string>> = {
 
 const FALLBACK = 'GitHub refused this request. Try again later, or watch a recorded review.';
 
-/** How a review broke off, without the words of the protocol it came through. */
+/**
+ * How `use-review-run` says that a stream broke off: its `REVIEW_RUN_MESSAGES` `incomplete`, `connectionLost` and (the
+ * start of) `malformed`. Written out, because the module comes with the schema library and a saved review has no stream.
+ */
+const STREAM_BROKE_OFF: readonly string[] = [
+  'The review stream ended before the run finished. Please try again.',
+  'The connection to the server was lost before the review finished. Please try again.',
+];
+const STREAM_MALFORMED = 'The review stream was malformed';
+
+/** The same without the words of the protocol it came through. */
 const BROKEN_OFF = 'The connection was lost before the review finished. Please try again.';
 const UNREADABLE = 'The server sent a reply that this page could not read. Please try again.';
 
 function withoutProtocol(message: string): string {
-  if (message === REVIEW_RUN_MESSAGES.incomplete || message === REVIEW_RUN_MESSAGES.connectionLost) return BROKEN_OFF;
-  return message.startsWith(REVIEW_RUN_MESSAGES.malformed) ? UNREADABLE : message;
+  if (STREAM_BROKE_OFF.includes(message)) return BROKEN_OFF;
+  return message.startsWith(STREAM_MALFORMED) ? UNREADABLE : message;
 }
 
 /**

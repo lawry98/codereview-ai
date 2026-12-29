@@ -4,8 +4,30 @@
  * Paths come from the model and the reviewed repository, so they are untrusted: every segment is encoded, and a path
  * that could walk out of the repository (`..`) or is not a plain relative path gets no link at all.
  */
-import { targetUrl } from '@/core/github/url';
-import type { ReviewTarget } from '@/core/source/types';
+import type { GitHubTarget, ReviewTarget } from '@/core/source/types';
+
+/**
+ * `formatTargetLabel` and `targetUrl` of `@/core/github/url`, for screens that only show a target. Core's come with the
+ * parser for what a visitor enters, and so with the schema library.
+ */
+export function targetLabel(target: ReviewTarget): string {
+  switch (target.kind) {
+    case 'demo':
+      return `demo/${target.slug}`;
+    case 'github_pr':
+      return `${target.owner}/${target.repo}#${target.number}`;
+    case 'github_repo':
+      return `${target.owner}/${target.repo}${target.ref === null ? '' : `@${target.ref}`}`;
+  }
+}
+
+export function targetUrl(target: GitHubTarget): string {
+  const repository = `https://github.com/${target.owner}/${target.repo}`;
+  if (target.kind === 'github_pr') return `${repository}/pull/${target.number}`;
+  return target.ref === null ? repository : `${repository}/tree/${encodeRef(target.ref)}`;
+}
+
+const encodeRef = (ref: string) => ref.split('/').map(encodeURIComponent).join('/');
 
 /** The hex SHA-256 of a file's path: GitHub's anchor for that file on a pull request's "Files changed" page. */
 const PATH_HASH = /^[0-9a-f]{64}$/;
@@ -45,7 +67,7 @@ export function fileHref(target: ReviewTarget, path: string): string | null {
       const encoded = encodePath(path);
       if (encoded === null) return null;
       const repository = targetUrl({ ...target, ref: null });
-      const ref = target.ref === null ? 'HEAD' : target.ref.split('/').map(encodeURIComponent).join('/');
+      const ref = target.ref === null ? 'HEAD' : encodeRef(target.ref);
       return `${repository}/blob/${ref}/${encoded}`;
     }
   }

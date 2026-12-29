@@ -429,7 +429,7 @@ src/
 │   ├── source/                # The code with its findings: files, diff rows, notes, GitHub report, sandbox proof
 │   ├── activity/              # Every step and tool call of a run, by specialist
 │   ├── evals/, not-found/     # The evals page and the two not-found pages
-│   └── ByokPanel.tsx, CreditsNotice.tsx, LanguageSelector.tsx, RunReplay.tsx, ThemeProvider.tsx
+│   └── ByokPanel.tsx, CreditsNotice.tsx, LanguageSelector.tsx, RunReplay.tsx (with Replayer.tsx), ThemeProvider.tsx
 ├── core/                      # Framework-agnostic review engine (no Next.js imports)
 │   ├── agent/                 # Review agent: tools, loop with hard limits, reviewTarget(); multi-agent specialists, merge, verifier
 │   ├── sandbox/               # Sandbox proofs: Docker and Vercel Sandbox adapters, detection, prover flow, sandbox:check

@@ -221,7 +221,7 @@ const EndRow = memo(function EndRow({
 }) {
   if (running) return null;
   const stopped = done !== null && done.stopReason !== undefined && done.stopReason !== 'finished';
-  // The Mock provider only matches patterns: a high score for code in which nothing matched would be no judgement.
+  // As `judgedScore` in lib/review-model.ts, which speaks for the result.
   const scored = done !== null && !(done.simulated === true && done.findingCount === 0);
   return (
     <li

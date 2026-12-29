@@ -15,10 +15,12 @@ import { notFound } from 'next/navigation';
 import RunReplay from '@/components/RunReplay';
 import type { WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
 import { clampReplaySpeed, getConfig, getRun, getStore, listDemoExamples, type RunRecording } from '@/core';
-import type { DemoExampleSummary } from '@/core/demo/schema';
+import { DEMO_RECORDING_ID_PREFIX, type DemoExampleSummary } from '@/core/demo/schema';
 import { exampleName } from '@/lib/demo-examples';
 import type { DemoSourceBody } from '@/lib/demo-source';
 import { getDemoSource } from '@/lib/demo-source.server';
+import { matchPlantedBugs } from '@/lib/planted-bugs';
+import { savedModel } from '@/lib/saved-review';
 
 // Stored runs come from the shared store at request time: never prerendered.
 export const runtime = 'nodejs';
@@ -55,7 +57,8 @@ export default async function RunPage({ params, searchParams }: RunPageProps) {
     <RunReplay
       recording={recording}
       title={titleOf(recording, example)}
-      plantedCount={example?.bugCount}
+      kind={recording.id.startsWith(DEMO_RECORDING_ID_PREFIX) ? 'demo' : 'shared'}
+      planted={await plantedOf(recording, example)}
       source={sourceOf(recording, demoSourceOf(recording))}
       autoplaySpeed={speed === undefined ? null : clampReplaySpeed(speed)}
     />
@@ -70,6 +73,16 @@ function demoSourceOf({ target }: RunRecording): DemoSourceBody | null {
 /** The entry of a demo in the list of examples. Of its planted bugs, only their number may reach the page. */
 function exampleOf({ target }: RunRecording): DemoExampleSummary | null {
   return target?.kind === 'demo' ? (listDemoExamples().find(({ slug }) => slug === target.slug) ?? null) : null;
+}
+
+/** How many bugs were planted, and how many the review found. Which ones, the visitor's browser asks for on request. */
+async function plantedOf(
+  recording: RunRecording,
+  example: DemoExampleSummary | null,
+): Promise<{ count: number; found: number } | null> {
+  if (example === null || example.bugCount === 0) return null;
+  const found = await matchPlantedBugs(example.bugs, savedModel(recording).kept);
+  return { count: example.bugCount, found: found.size };
 }
 
 /** An example has the same name here as on the start page. */

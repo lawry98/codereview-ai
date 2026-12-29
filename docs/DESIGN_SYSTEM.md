@@ -111,8 +111,8 @@ Severity owns colour, in one mark and one word. No tinted rows and no filled bad
   call failed.
 - **Category** is plain muted text. **Score** is a figure without a colour; its word is in Run details.
 - **Simulated** is one sentence (`SimulatedNote`), once per page, from the first event of a run on. It is not amber,
-  because amber is a warning finding. Its score is a "simulated score", and a run without findings "reported nothing": it
-  never says that there are no issues.
+  because amber is a warning finding. Its score is a "simulated score", and a run without findings "reported nothing" and has
+  no score (`judgedScore`): it never says that there are no issues.
 
 ## Components
 
@@ -137,9 +137,11 @@ icon, and `CopiedStatus` for screen readers. **Toast** only for what has no cont
 an error stands beside the control that caused it, in the same words once. Toasts are at the bottom, because Stop and New
 review are at the top, and they are no tab stops.
 
-**On demand.** What a first view does not show loads later: `LazyActivityView`, `LazyImprovedCode` (both made with
-[`source/on-demand.tsx`](../src/components/source/on-demand.tsx)), the highlighter and the changed words. Client code
-imports no values from a schema module it does not need: they bring the whole schema library.
+**On demand.** What a first view does not show loads later: `LazyActivityView`, `LazyImprovedCode` and, on the start page,
+`LazyReviewWorkspace` (all made with [`source/on-demand.tsx`](../src/components/source/on-demand.tsx)), the theme menu, the
+toaster (use `notify`), the highlighter, the changed words, and on `/r/[id]` the `Replayer` and the planted bugs. Client code
+imports no values from a schema module it does not need: they bring the whole schema library
+([`client-code.test.ts`](../src/app/client-code.test.ts) checks `/evals` and `/r/[id]`).
 
 **Text** comes from [`lib/format.ts`](../src/lib/format.ts) (locations, durations, dates, plurals) and
 [`lib/categories.ts`](../src/lib/categories.ts), so a value looks the same everywhere. State that a run implies comes from
@@ -175,7 +177,8 @@ imports no values from a schema module it does not need: they bring the whole sc
 | A finding landing in the list, once | `--dur-3` | 240ms |
 | `RunningDot`, the only loop | | 1.6s |
 
-Selection, scrolling, tabs and the theme change at once, and so does a note that the list or the keyboard goes to. No entrances on load and no shimmer. With reduced motion every
+A finding that is pressed in the source stays under the pointer, although the open note above it closes. Selection,
+scrolling, tabs and the theme change at once, and so does a note that the list or the keyboard goes to. No entrances on load and no shimmer. With reduced motion every
 duration is zero and the dot is still.
 
 ## Accessibility rules

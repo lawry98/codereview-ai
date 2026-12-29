@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ExamplePane, { ExampleDetails, type ExampleViewProps } from '@/components/launch/ExamplePane';
 import { makeExample } from '@/test/example-fixture';
-import { DEMO_EXAMPLES_MESSAGES } from '@/components/launch/use-demo-examples';
+import { DEMO_EXAMPLES_MESSAGES } from '@/components/launch/load-demo-examples';
 import type { UseDemoSource } from '@/components/source/use-demo-source';
 
 const SQL = makeExample();

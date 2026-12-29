@@ -15,7 +15,8 @@ interface Score {
 
 /**
  * The planted bugs of a demo example once its review is finished, and never before: until then the page only says how
- * many there are, on the launch screen. `marks` are for the source, while the list is open.
+ * many there are, on the launch screen. `found` says which finding reported each; null until the bugs are there and that
+ * is worked out. `marks` are for the source, while the list is open.
  */
 export function usePlantedBugs(planted: PlantedBugs | null, { phase, kept }: Pick<ReviewModel, 'phase' | 'kept'>) {
   const finished = phase === 'done' || phase === 'stopped_early';
@@ -39,6 +40,10 @@ export function usePlantedBugs(planted: PlantedBugs | null, { phase, kept }: Pic
   }, [bugs, kept]);
 
   const [open, setOpen] = useState(false);
+  const onOpen = planted?.onOpen;
+  useEffect(() => {
+    if (open) onOpen?.();
+  }, [open, onOpen]);
   const marks = useMemo(() => (open && bugs !== null ? plantedMarks(bugs) : NO_MARKS), [open, bugs]);
 
   return { shown, found: score?.kept === kept ? score.found : null, open, setOpen, marks };

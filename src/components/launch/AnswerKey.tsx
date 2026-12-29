@@ -41,7 +41,12 @@ export default function AnswerKey({
                 <SeverityLabel severity={bug.severity} />
                 <span>{categoryLabel(bug.category)}</span>
                 <span>
-                  <code className="font-mono text-code [overflow-wrap:anywhere]">{bug.file}</code>,{' '}
+                  <code className="font-mono text-code [overflow-wrap:anywhere]">
+                    {/* A long path breaks before the file's name, not inside it. */}
+                    {bug.file.slice(0, bug.file.lastIndexOf('/') + 1)}
+                    <wbr />
+                    {bug.file.slice(bug.file.lastIndexOf('/') + 1)}
+                  </code>,{' '}
                   {sourceBelow ? (
                     <Button type="button" variant="link" size="sm" onClick={() => showLines(bug.id)}>
                       {lines}

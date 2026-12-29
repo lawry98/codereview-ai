@@ -2,12 +2,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  DEFAULT_EXAMPLE_SLUG,
-  DEMO_EXAMPLES_MESSAGES,
-  exampleLanguages,
-  useDemoExamples,
-} from '@/components/launch/use-demo-examples';
+import { DEMO_EXAMPLES_MESSAGES } from '@/components/launch/load-demo-examples';
+import { DEFAULT_EXAMPLE_SLUG, exampleLanguages, useDemoExamples } from '@/components/launch/use-demo-examples';
 import { makeExample } from '@/test/example-fixture';
 import { DEMO_EXAMPLES_ENDPOINT } from '@/lib/run-protocol';
 

@@ -8,10 +8,14 @@ export type PlantedBug = DemoExampleSummary['bugs'][number];
 /** The planted bugs of the example under review. */
 export interface PlantedBugs {
   count: number;
+  /** How many of them the finished review found, where that is known before the bugs are. */
+  found?: number;
   /** Null while they are not loaded. */
   bugs: readonly PlantedBug[] | null;
   /** They could not be loaded. */
   failed?: boolean;
+  /** Somebody asked which ones: time to load them. */
+  onOpen?: () => void;
 }
 
 /** The planted bugs as brackets in the source pane. */

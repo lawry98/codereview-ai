@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { cleanup, render, screen } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { notFound } from 'next/navigation';
 
-import { getDemoExample, getRun } from '@/core';
+import { buildRunReport, getDemoExample, getRun, listDemoExamples } from '@/core';
 import { createRunEmitter, type RunEvent, type RunEventInput } from '@/core/events';
+import { scoreCase } from '@/core/evals/match';
 import { RunRecordingSchema, type RunRecording } from '@/core/runs/recording';
 
 import { done, RICH_FINDINGS, SINGLE_INPUTS, stampRun } from '@/test/run-fixtures';
@@ -174,6 +176,21 @@ describe('/r/[id] page', () => {
       expect(stored.textContent).toContain(suggestion);
     }
   });
+
+  it.each(listDemoExamples().map(({ slug, bugCount }) => [slug, bugCount]))(
+    'says how many planted bugs of %s the review found, by the rule of the evals',
+    async (slug, bugCount) => {
+      const recording = RunRecordingSchema.parse(JSON.parse(readFileSync(`demo/recordings/${slug}.json`, 'utf8')));
+      const { findings } = buildRunReport(recording.events, {
+        label: recording.label,
+        runBy: { provider: recording.provider, model: recording.model, simulated: recording.simulated },
+      });
+      const found = scoreCase(findings, getDemoExample(slug)!.answerKey).tp;
+      const page = document.createElement('div');
+      page.innerHTML = renderToStaticMarkup(await stagedPage(recording));
+      expect(page.textContent).toContain(`Planted bugs ${found} of ${bugCount} found`);
+    },
+  );
 
   it('never sends the planted bugs of a demo to the browser', async () => {
     const example = getDemoExample('ts-sql-injection')!;

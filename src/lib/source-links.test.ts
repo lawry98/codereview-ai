@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
+import { formatTargetLabel, targetUrl as coreTargetUrl } from '@/core/github/url';
 import type { ReviewTarget } from '@/core/source/types';
-import { fileHref, linesHref } from '@/lib/source-links';
+import { fileHref, linesHref, targetLabel, targetUrl } from '@/lib/source-links';
 
 const PR: ReviewTarget = { kind: 'github_pr', owner: 'acme', repo: 'projects-api', number: 42 };
 const REPO: ReviewTarget = { kind: 'github_repo', owner: 'acme', repo: 'projects-api', ref: null };
@@ -10,6 +11,15 @@ const BRANCH: ReviewTarget = { ...REPO, ref: 'feat/tokens #2' };
 const DEMO: ReviewTarget = { kind: 'demo', slug: 'js-jwt-decode' };
 const PATH = 'src/middleware/auth.js';
 const HASH = createHash('sha256').update(PATH).digest('hex');
+
+describe('targets', () => {
+  it('are named and linked as everywhere else', () => {
+    for (const target of [PR, REPO, BRANCH, DEMO]) {
+      expect(targetLabel(target)).toBe(formatTargetLabel(target));
+      if (target.kind !== 'demo') expect(targetUrl(target)).toBe(coreTargetUrl(target));
+    }
+  });
+});
 
 describe('repository links', () => {
   it('opens the file at the reviewed ref, or at HEAD', () => {

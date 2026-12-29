@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { toast } from 'sonner';
 
 import type { Severity } from '@/core/review/schema';
 import type { ReviewTarget } from '@/core/source/types';
@@ -39,10 +38,12 @@ import { DESKTOP_QUERY } from '@/hooks/use-media-query';
 import { SEVERITY_LABELS } from '@/lib/categories';
 import type { DemoSourceFile } from '@/lib/demo-source';
 import { formatShortLocation, pluralise } from '@/lib/format';
+import { notify } from '@/lib/notify';
 import type { PlantedBugs } from '@/lib/planted-bugs';
 import {
   filterFindings,
   filterOptions,
+  judgedScore,
   NO_FILTERS,
   type FindingFilters,
   type FindingView,
@@ -78,6 +79,8 @@ export interface ReviewWorkspaceProps {
    */
   startedAt?: number | null;
   shareId: string | null;
+  /** Why a replay did not start. */
+  replayError?: string | null;
   /** Demo examples only: what was planted in the code. It is shown once the review is finished. */
   planted?: PlantedBugs | null;
   /** `/r/[id]` only. */
@@ -89,6 +92,8 @@ export interface ReviewWorkspaceProps {
     /** A replay. */
     onSkip?: () => void;
     onReplay?: () => void;
+    /** The visitor is about to press Replay: time to load what it needs. */
+    onReplaySoon?: () => void;
     onRunAgain?: () => void;
     /** A snippet. */
     onEditCode?: () => void;
@@ -121,6 +126,7 @@ export default function ReviewWorkspace({
   replaySpeed,
   startedAt = null,
   shareId,
+  replayError = null,
   planted = null,
   saved,
   actions,
@@ -193,9 +199,15 @@ export default function ReviewWorkspace({
     (id: string, byKeyboard: boolean) => select(id, 'push', { source: true, focus: byKeyboard ? 'note' : null }),
     [select],
   );
+  /** Where the finding pressed in the source stood in the window. */
+  const pressed = useRef<{ id: string; top: number } | null>(null);
   // The line that was pressed gives way to the note, so a press of the keyboard goes along to it.
   const selectInSource = useCallback(
-    (id: string, byKeyboard: boolean) => select(id, 'push', { source: false, focus: byKeyboard ? 'note' : null }),
+    (id: string, byKeyboard: boolean) => {
+      const line = findSource(paneRef.current, id);
+      pressed.current = line === null ? null : { id, top: line.getBoundingClientRect().top };
+      select(id, 'push', { source: false, focus: byKeyboard ? 'note' : null });
+    },
     [select],
   );
 
@@ -238,6 +250,18 @@ export default function ReviewWorkspace({
     setTab('source');
     setReveal({ id, source: true, focus: null });
   };
+
+  // The note that was open closes, and everything below it moves up: what was pressed stays under the pointer.
+  useLayoutEffect(() => {
+    const before = pressed.current;
+    pressed.current = null;
+    if (before === null) return;
+    const line = findSource(paneRef.current, before.id);
+    if (line === null) return;
+    const moved = line.getBoundingClientRect().top - before.top;
+    const scroll = moved + hiddenPart(findNote(paneRef.current, before.id), moved);
+    if (Math.abs(scroll) >= 1) window.scrollBy(0, scroll);
+  }, [reveal]);
 
   useEffect(() => {
     if (reveal === null) return;
@@ -347,9 +371,9 @@ export default function ReviewWorkspace({
     if (finding === undefined) return;
     const { fixedCode } = finding;
     if (await copyToClipboard(fixedCode || findingMarkdown(finding))) {
-      toast.success(fixedCode ? 'Code copied' : 'Finding copied');
+      void notify('success', fixedCode ? 'Code copied' : 'Finding copied');
     } else {
-      toast.error('Your browser blocked copying. Select the text and copy it by hand.');
+      void notify('error', 'Your browser blocked copying. Select the text and copy it by hand.');
     }
   };
 
@@ -423,6 +447,11 @@ export default function ReviewWorkspace({
         )}
       >
         <SheetTools running={running} offerRunAgain={finished} shareId={shareId} actions={sheetActions} />
+        {replayError !== null && (
+          <p role="alert" className="shrink-0 px-4 pt-3 text-sm text-destructive md:px-5">
+            {replayError}
+          </p>
+        )}
         <ReviewIdentity
           model={model}
           title={title}
@@ -462,7 +491,7 @@ export default function ReviewWorkspace({
             counts={model.counts}
             options={options.severity}
             selected={filters.severity}
-            score={model.score}
+            score={judgedScore(model)}
             simulated={model.simulated}
             onToggle={(severity: Severity) => toggleFilter('severity', severity)}
           />
@@ -539,6 +568,7 @@ export default function ReviewWorkspace({
             running={running}
             wrap={wrap}
             onWrapChange={setWrap}
+            onPress={setTab}
           />
           {/*
             The source stays mounted, so what was unfolded is still open when Activity is closed. The panels are no tab
@@ -561,34 +591,48 @@ export default function ReviewWorkspace({
               order={ranHere ? 'path' : 'severity'}
             />
           </TabsContent>
+          {/*
+            `forceMount`, and the content by hand: Radix adds it a moment after the panel, when the page has already been
+            scrolled to the tab's place, and is too short for it.
+          */}
           {source.kind === 'snippet' && source.improvedCode && (
-            <TabsContent value="improved" tabIndex={-1}>
-              <h2 className="sr-only">Improved version</h2>
-              <ImprovedCode
-                original={source.code}
-                improved={source.improvedCode}
-                language={source.language}
-                wrap={wrap}
-              />
+            <TabsContent value="improved" forceMount hidden={tab !== 'improved'} tabIndex={-1}>
+              {tab === 'improved' && (
+                <>
+                  <h2 className="sr-only">Improved version</h2>
+                  <ImprovedCode
+                    original={source.code}
+                    improved={source.improvedCode}
+                    language={source.language}
+                    wrap={wrap}
+                  />
+                </>
+              )}
             </TabsContent>
           )}
           {model.timeline !== null && (
             <TabsContent
               value="activity"
+              forceMount
+              hidden={tab !== 'activity'}
               tabIndex={-1}
               // Whoever uses something in here has chosen to be here: the first finding does not take it away.
               onFocus={() => setTab('activity')}
               onPointerDown={() => setTab('activity')}
             >
-              <h2 className="sr-only">Activity</h2>
-              <ActivityView timeline={model.timeline} running={running} onOpenFinding={openFinding} />
+              {tab === 'activity' && (
+                <>
+                  <h2 className="sr-only">Activity</h2>
+                  <ActivityView timeline={model.timeline} running={running} onOpenFinding={openFinding} />
+                </>
+              )}
             </TabsContent>
           )}
         </Tabs>
       </section>
 
       {/* In one column the end of the page is here, not between the summary and the code. */}
-      <FooterNote className="border-t border-border px-4 pt-3 pb-3.5 md:px-5 lg:hidden" />
+      <FooterNote className="-mt-px border-t border-border px-4 pt-3 pb-3.5 md:px-5 lg:hidden" />
       {visible.length > 0 && (
         <FindingBar
           position={visible.findIndex((view) => view.finding.id === selectedId) + 1}
@@ -642,7 +686,8 @@ function EmptyList({
   switch (model.phase) {
     case 'running':
       return (
-        <p className={noteClasses}>
+        // In one column the pane begins right below it.
+        <p className={cn(noteClasses, 'max-lg:pb-3.5')}>
           {model.timeline === null
             ? 'Findings appear here when the review is done.'
             : 'Findings appear here as they are reported.'}
@@ -726,13 +771,29 @@ function focusRow(row: HTMLElement, { show }: { show: boolean }): void {
 
 /** Brings the first line of a finding's range to the top of the pane, at once. Its scroll margin leaves the context. */
 function scrollSourceTo(pane: HTMLElement | null, id: string): void {
-  const first = byFindingId(pane, 'data-finding-start', id) ?? findNote(pane, id);
-  first?.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+  findSource(pane, id)?.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+}
+
+/** The first line of a finding's range, or its note where it has no line. */
+function findSource(pane: HTMLElement | null, id: string): HTMLElement | null {
+  return byFindingId(pane, 'data-finding-start', id) ?? findNote(pane, id);
 }
 
 function findNote(pane: HTMLElement | null, id: string): HTMLElement | null {
   const element = document.getElementById(id);
   return element !== null && pane?.contains(element) ? element : null;
+}
+
+/** As much of a note that has just opened as has to be in view, or a press low in the window seems to do nothing. */
+const NOTE_IN_VIEW = 200;
+
+/** How far the page has to go on, once it has moved by `moved`, for the start of a note to clear the lower edge. */
+function hiddenPart(note: HTMLElement | null, moved: number): number {
+  if (note === null) return 0;
+  const { top, height } = note.getBoundingClientRect();
+  // The bar that walks the findings stands there on small screens; the page's own scrolling allows for it too.
+  const bar = Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0;
+  return Math.max(0, top - moved + Math.min(height, NOTE_IN_VIEW) - (window.innerHeight - bar));
 }
 
 /** Moves focus to the heading of an open note; false when there is none to take it. */

@@ -29,7 +29,7 @@ export default function ReviewSummary({ summary }: { summary: string }) {
   }, [expanded, text]);
 
   return (
-    <div className="mt-2.5">
+    <div className="relative mt-2.5">
       <p
         ref={paragraph}
         id="review-summary-text"
@@ -48,7 +48,12 @@ export default function ReviewSummary({ summary }: { summary: string }) {
           aria-expanded={expanded}
           aria-controls="review-summary-text"
           aria-label={expanded ? 'Less of the summary' : 'More of the summary'}
-          className="text-sm text-muted-foreground [@media(scripting:none)]:hidden"
+          className={cn(
+            'text-sm text-muted-foreground [@media(scripting:none)]:hidden',
+            // At the end of the last line, which fades out before it: a line of its own would push the findings down.
+            !expanded &&
+              'absolute right-0 bottom-0 h-(--lh-base) bg-background before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:w-10 before:bg-linear-to-r before:from-transparent before:to-background before:content-[""]',
+          )}
           onClick={() => setExpanded(!expanded)}
         >
           {expanded ? 'Less' : 'More'}

@@ -2,7 +2,6 @@
 
 import { ExternalLink } from 'lucide-react';
 
-import { formatTargetLabel, targetUrl } from '@/core/github/url';
 import type { ReviewTarget } from '@/core/source/types';
 import SimulatedNote from '@/components/review/SimulatedNote';
 import { Button } from '@/components/ui/button';
@@ -10,6 +9,7 @@ import ReviewSummary from '@/components/workspace/ReviewSummary';
 import type { ReviewWorkspaceProps, WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
 import { formatDate, stopReasonNote } from '@/lib/format';
 import type { ReviewModel } from '@/lib/review-model';
+import { targetLabel, targetUrl } from '@/lib/source-links';
 import { SUPPORTED_LANGUAGES } from '@/types';
 
 /** What was reviewed, where it came from, and the reviewer's summary. */
@@ -46,7 +46,7 @@ function Target({ title, target, source }: { title: string; target: ReviewTarget
     const language = SUPPORTED_LANGUAGES.find(({ value }) => value === source.language);
     return <span>{language?.label ?? source.language}</span>;
   }
-  const label = formatTargetLabel(target);
+  const label = targetLabel(target);
   return (
     <>
       {/* The title already is the label for a GitHub review: say it once. */}

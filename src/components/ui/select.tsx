@@ -4,7 +4,7 @@ import * as React from "react"
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
 import { Select as SelectPrimitive } from "radix-ui"
 
-import { popoverMotion } from "@/components/ui/dropdown-menu"
+import { popoverMotion } from "@/components/ui/popover-motion"
 import { cn } from "@/lib/utils"
 
 /** For a trigger in a form: as tall as an `Input` and the `field` button beside it. */

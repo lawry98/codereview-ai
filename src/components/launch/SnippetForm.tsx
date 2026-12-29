@@ -8,9 +8,10 @@ import SnippetEditor from '@/components/launch/SnippetEditor';
 import { SNIPPET_SAMPLE } from '@/components/launch/snippet-sample';
 import LanguageSelector from '@/components/LanguageSelector';
 import { Button } from '@/components/ui/button';
+import { MAX_CODE_LENGTH } from '@/core/review/schema';
 import { formatNumber } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { MAX_CODE_LENGTH, type SupportedLanguage } from '@/types';
+import type { SupportedLanguage } from '@/types';
 
 export const EMPTY_CODE_MESSAGE = 'Paste some code to review.';
 

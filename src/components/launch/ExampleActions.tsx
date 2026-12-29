@@ -5,7 +5,7 @@ import { Play } from 'lucide-react';
 
 import type { CreditsSummary } from '@/components/CreditsNotice';
 import FieldError from '@/components/launch/FieldError';
-import { DEMO_EXAMPLES_MESSAGES } from '@/components/launch/use-demo-examples';
+import { DEMO_EXAMPLES_MESSAGES } from '@/components/launch/load-demo-examples';
 import { Button } from '@/components/ui/button';
 import type { DemoExampleSummary } from '@/core/demo/schema';
 import { capitalise } from '@/lib/format';

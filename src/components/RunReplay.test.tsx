@@ -38,13 +38,26 @@ const SIMULATED = makeRecording(
 
 const FILES: RunReplayProps['source'] = { kind: 'files', files: getDemoSource('js-jwt-decode')!.files };
 const replayOf = (recording: RunRecording, props: Partial<RunReplayProps> = {}) => (
-  <RunReplay recording={recording} title="Require sign-in for the projects API" source={FILES} {...props} />
+  <RunReplay
+    recording={recording}
+    title="Require sign-in for the projects API"
+    kind="demo"
+    source={FILES}
+    {...props}
+  />
 );
 
 const phase = () => document.querySelector('[data-phase]')?.getAttribute('data-phase');
 const findings = () => screen.queryByRole('list', { name: 'Findings' });
 const findingIds = () =>
   [...(findings()?.querySelectorAll<HTMLElement>('[data-finding-id]') ?? [])].map((row) => row.dataset.findingId);
+
+/** What plays a recording is loaded with the first replay. */
+const loaded = () => act(() => vi.dynamicImportSettled());
+async function replay() {
+  fireEvent.click(screen.getByRole('button', { name: 'Replay' }));
+  await loaded();
+}
 
 function advance(ms: number) {
   act(() => {
@@ -81,12 +94,12 @@ describe('RunReplay', () => {
     expect(findingIds()).toEqual(['f1', 'f4']);
   });
 
-  it('replays on request, at the pace of the recording, and ends on the same result', () => {
+  it('replays on request, at the pace of the recording, and ends on the same result', async () => {
     render(replayOf(SIMULATED));
     const delays = replayDelays(SIMULATED.events, { speed: 1 });
     const reported = SIMULATED.events.findIndex((event) => event.type === 'finding');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Replay' }));
+    await replay();
     expect(phase()).toBe('running');
     expect(findingIds()).toEqual([]);
     expect(screen.queryByText(SUMMARY)).not.toBeInTheDocument();
@@ -103,21 +116,22 @@ describe('RunReplay', () => {
     expect(findingIds()).toEqual(['f1', 'f4']);
   });
 
-  it('shows the rest at once with "Skip to results", and can be replayed again', () => {
+  it('shows the rest at once with "Skip to results", and can be replayed again', async () => {
     render(replayOf(SIMULATED));
-    fireEvent.click(screen.getByRole('button', { name: 'Replay' }));
+    await replay();
     advance(replayDelays(SIMULATED.events)[0]);
     fireEvent.click(screen.getByRole('button', { name: 'Skip to results' }));
     expect(phase()).toBe('done');
     expect(findingIds()).toEqual(['f1', 'f4']);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Replay' }));
+    await replay();
     expect(phase()).toBe('running');
     expect(findingIds()).toEqual([]);
   });
 
-  it('starts by itself only when a speed was asked for, and says how fast it goes', () => {
+  it('starts by itself only when a speed was asked for, and says how fast it goes', async () => {
     render(replayOf(SIMULATED, { autoplaySpeed: 2 }));
+    await loaded();
     expect(phase()).toBe('running');
     expect(screen.getByText(/at 2x speed/)).toBeInTheDocument();
     const fast = replayDelays(SIMULATED.events, { speed: 2 });
@@ -125,16 +139,18 @@ describe('RunReplay', () => {
     expect(phase()).toBe('done');
   });
 
-  it('clamps the speed', () => {
+  it('clamps the speed', async () => {
     render(replayOf(SIMULATED, { autoplaySpeed: 100 }));
+    await loaded();
     expect(screen.getByText(/at 8x speed/)).toBeInTheDocument();
   });
 
-  it('says once that a run was simulated, from the first moment of its replay to the end', () => {
+  it('says once that a run was simulated, from the first moment of its replay to the end', async () => {
     render(replayOf(SIMULATED));
     const simulated = () => screen.getAllByText(/^Simulated\.?$/);
     expect(simulated()).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Replay' }));
+    await replay();
+    expect(phase()).toBe('running');
     expect(simulated()).toHaveLength(1);
   });
 
@@ -181,8 +197,9 @@ describe('RunReplay', () => {
     expect(screen.getByRole('link', { name: 'Review your own code' })).toHaveAttribute('href', '/');
   });
 
-  it('stops the replay when unmounted', () => {
+  it('stops the replay when unmounted', async () => {
     const { unmount } = render(replayOf(SIMULATED, { autoplaySpeed: 1 }));
+    await loaded();
     expect(vi.getTimerCount()).toBeGreaterThan(0);
     unmount();
     expect(vi.getTimerCount()).toBe(0);
@@ -191,7 +208,7 @@ describe('RunReplay', () => {
   it.each([
     ['as saved', null],
     ['with a replay on load', 4],
-  ])('has the whole result in its server HTML and hydrates without a mismatch (%s)', (_case, autoplaySpeed) => {
+  ])('has the whole result in its server HTML and hydrates without a mismatch (%s)', async (_case, autoplaySpeed) => {
     const element = replayOf(SIMULATED, { autoplaySpeed });
     const html = renderToString(element);
     expect(html).toContain(SUMMARY);
@@ -206,6 +223,8 @@ describe('RunReplay', () => {
     act(() => {
       root = hydrateRoot(container, element, { onRecoverableError });
     });
+    expect(container.querySelector('[data-phase]')).toHaveAttribute('data-phase', 'done');
+    await loaded();
     expect(onRecoverableError).not.toHaveBeenCalled();
     expect(consoleError).not.toHaveBeenCalled();
     expect(container.querySelector('[data-phase]')).toHaveAttribute(
@@ -216,28 +235,64 @@ describe('RunReplay', () => {
     container.remove();
   });
 
-  it('counts the planted bugs of a demo once they are loaded, and says so when they cannot be', async () => {
-    const bug = { ...makeExample().bugs[0], file: RICH_FINDINGS.f1.file!, startLine: 23, endLine: 28 };
-    const example = makeExample({ slug: 'js-jwt-decode', bugCount: 2, bugs: [bug, { ...bug, id: 'b2', startLine: 90, endLine: 91 }] });
-    const fetchMock = vi.fn(async () => Response.json({ examples: [example] }));
-    vi.stubGlobal('fetch', fetchMock);
-    const { unmount } = render(replayOf(SIMULATED, { plantedCount: 2 }));
-    const row = () => screen.getByText('Planted bugs').closest('summary')!;
-    expect(row()).toHaveTextContent('Planted bugs 2'); // as in the server's HTML
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.dynamicImportSettled();
+  it('says when the replay cannot be loaded, and keeps the result', async () => {
+    vi.doMock('@/components/Replayer', () => {
+      throw new Error('offline');
     });
-    expect(row()).toHaveTextContent('1 of 2 found');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(replayOf(SIMULATED));
+    await replay();
+    expect(screen.getByRole('alert')).toHaveTextContent('The replay could not be loaded.');
+    expect(phase()).toBe('done');
+    expect(findingIds()).toEqual(['f1', 'f4']);
+    vi.doUnmock('@/components/Replayer');
+  });
 
-    // Not while it is played again.
-    fireEvent.click(screen.getByRole('button', { name: 'Replay' }));
-    expect(screen.queryByText('Planted bugs')).not.toBeInTheDocument();
-    unmount();
+  describe('the planted bugs of a demo', () => {
+    const bug = { ...makeExample().bugs[0], file: RICH_FINDINGS.f1.file!, startLine: 23, endLine: 28 };
+    const bugs = [bug, { ...bug, id: 'b2', startLine: 90, endLine: 91 }];
+    const example = makeExample({ slug: 'js-jwt-decode', bugCount: 2, bugs });
+    const planted = { count: 2, found: 1 };
+    const row = () => screen.getByText('Planted bugs').closest('summary')!;
+    const open = async () => {
+      const details = row().closest('details')!;
+      details.open = true;
+      fireEvent(details, new Event('toggle'));
+      await loaded();
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      await loaded();
+    };
 
-    fetchMock.mockResolvedValue(Response.json({}, { status: 500 }));
-    render(replayOf(SIMULATED, { plantedCount: 2 }));
-    await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(row().parentElement).toHaveTextContent('The list could not be loaded.');
+    it('are counted from the start, and asked for only when the list is opened', async () => {
+      const fetchMock = vi.fn(async () => Response.json({ examples: [example] }));
+      vi.stubGlobal('fetch', fetchMock);
+      render(replayOf(SIMULATED, { planted }));
+      expect(row()).toHaveTextContent('Planted bugs 1 of 2 found'); // as in the server's HTML
+      await loaded();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(screen.queryByText(bug.title)).not.toBeInTheDocument();
+
+      await open();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const items = within(screen.getByRole('list', { name: 'Planted bugs' })).getAllByRole('listitem');
+      expect(items[0]).toHaveTextContent(bug.title);
+      expect(items[0]).toHaveTextContent('Found as f1');
+      expect(items[1]).toHaveTextContent('Missed');
+      expect(row()).toHaveTextContent('1 of 2 found');
+
+      // Not while it is played again, and closed after it.
+      await replay();
+      expect(screen.queryByText('Planted bugs')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Skip to results' }));
+      expect(row()).toHaveTextContent('1 of 2 found');
+      expect(screen.queryByRole('list', { name: 'Planted bugs' })).not.toBeInTheDocument();
+    });
+
+    it('say so when they cannot be loaded', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status: 500 })));
+      render(replayOf(SIMULATED, { planted }));
+      await open();
+      expect(row().parentElement).toHaveTextContent('The list could not be loaded.');
+    });
   });
 });

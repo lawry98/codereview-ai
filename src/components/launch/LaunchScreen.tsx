@@ -16,7 +16,7 @@ import type { Refusal, ReviewOrigin, ReviewSession } from '@/components/launch/u
 import FooterNote from '@/components/shell/FooterNote';
 import type { UseDemoSource } from '@/components/source/use-demo-source';
 import { Skeleton } from '@/components/ui/skeleton';
-import { tabClasses } from '@/components/ui/tabs';
+import { tabClasses } from '@/components/ui/tab-classes';
 import Splitter from '@/components/workspace/Splitter';
 import { useSheetWidth } from '@/components/workspace/use-sheet-width';
 import type { Byok } from '@/core/byok';
@@ -222,7 +222,7 @@ export default function LaunchScreen({
           ))}
         </div>
 
-        <div className="px-5 pt-4 max-md:px-4">
+        <div className={cn('px-5 pt-4 max-md:px-4', snippetMode && 'pb-5')}>
           {snippetMode ? (
             <SnippetForm
               code={code}
@@ -314,7 +314,7 @@ export default function LaunchScreen({
             </div>
           )}
       {/* In one column the page ends here, below the code. */}
-      <FooterNote className="border-t border-border px-5 pt-3 pb-3.5 max-md:px-4 lg:hidden" />
+      <FooterNote className="-mt-px border-t border-border px-5 pt-3 pb-3.5 max-md:px-4 lg:hidden" />
     </div>
   );
 }

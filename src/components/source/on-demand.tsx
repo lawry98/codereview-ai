@@ -59,5 +59,17 @@ export function onDemand<Props extends object>(
     if (Loaded === null || Loaded === 'loading') return <div aria-busy="true" className="min-h-dvh" />;
     return <Loaded {...props} />;
   }
-  return { OnDemand, preload };
+
+  /** Whether there is something to show at once: the component, or why it did not load. */
+  function useIsThere(): boolean {
+    return useSyncExternalStore(
+      (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      () => state !== null && state !== 'loading',
+      () => false,
+    );
+  }
+  return { OnDemand, preload, useIsThere };
 }

@@ -2,13 +2,11 @@
  * Web-app types. Review data shapes and limits come from the review engine in `src/core/`; only UI-specific
  * metadata (language labels, Prism grammar names) lives here.
  *
- * This module is imported by client components, so values come from `@/core/review/schema` (zod only) and
- * everything else from core is `import type` (the `@/core` barrel pulls in the provider SDKs).
+ * This module is imported by client components of every page, so all of core is `import type` here: the `@/core` barrel
+ * pulls in the provider SDKs, and `@/core/review/schema` the schema library.
  */
 import type { Byok, ProviderId, ReviewResultWithIds } from '@/core';
-import { LANGUAGE_IDS, type FindingWithId, type LanguageId } from '@/core/review/schema';
-
-export { MAX_CODE_LENGTH } from '@/core/review/schema';
+import type { FindingWithId, LanguageId } from '@/core/review/schema';
 
 // Core analysis types
 
@@ -51,7 +49,7 @@ export interface LanguageOption {
   prismLang: string;
 }
 
-/** UI labels per language id. Typed as a full record so a language added in core cannot be missed here. */
+/** UI labels per language id, in core's order. Typed as a full record so a language added in core cannot be missed here. */
 const LANGUAGE_META: Record<SupportedLanguage, Omit<LanguageOption, 'value'>> = {
   javascript: { label: 'JavaScript', prismLang: 'javascript' },
   typescript: { label: 'TypeScript', prismLang: 'typescript' },
@@ -68,7 +66,7 @@ const LANGUAGE_META: Record<SupportedLanguage, Omit<LanguageOption, 'value'>> = 
 };
 
 /** Languages in core's order (`LANGUAGE_IDS`), with their UI labels. */
-export const SUPPORTED_LANGUAGES: LanguageOption[] = LANGUAGE_IDS.map((value) => ({
+export const SUPPORTED_LANGUAGES: LanguageOption[] = (Object.keys(LANGUAGE_META) as SupportedLanguage[]).map((value) => ({
   value,
   ...LANGUAGE_META[value],
 }));

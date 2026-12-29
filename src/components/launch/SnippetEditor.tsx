@@ -4,9 +4,10 @@ import { memo, useEffect, useRef, type ReactNode } from 'react';
 import Editor from 'react-simple-code-editor';
 
 import { useHighlight, type LineTokens } from '@/components/source/highlight';
+import { MAX_CODE_LENGTH } from '@/core/review/schema';
 import { pluralise } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { MAX_CODE_LENGTH, SUPPORTED_LANGUAGES, type SupportedLanguage } from '@/types';
+import { SUPPORTED_LANGUAGES, type SupportedLanguage } from '@/types';
 
 /** DOM id of the text area, for its label and for moving focus to it. */
 export const SNIPPET_EDITOR_ID = 'code-input';

@@ -2,7 +2,6 @@
 
 import { useMemo } from 'react';
 import { Copy } from 'lucide-react';
-import { toast } from 'sonner';
 
 import { STICKY_TOP } from '@/components/source/FileHeader';
 import LineCounts from '@/components/source/LineCounts';
@@ -11,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { CopiedStatus, CopyLabel } from '@/components/ui/copied';
 import { useCopy } from '@/hooks/use-copy';
 import { rewriteRows } from '@/lib/changed-words';
+import { notify } from '@/lib/notify';
 import { cn } from '@/lib/utils';
 import type { SupportedLanguage } from '@/types';
 
@@ -31,7 +31,8 @@ export default function ImprovedCode({ original, improved, language, wrap = true
   const removed = source.rows.filter((row) => row.type === 'del').length;
 
   const copyImproved = async () => {
-    if (!(await copy(improved))) toast.error('Your browser blocked copying. Select the code and copy it by hand.');
+    if (await copy(improved)) return;
+    void notify('error', 'Your browser blocked copying. Select the code and copy it by hand.');
   };
 
   return (

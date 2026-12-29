@@ -1,13 +1,13 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { toast } from 'sonner';
 
 import CodeLines from '@/components/review/CodeLines';
 import { HANGING_LINES } from '@/components/source/hanging-indent';
 import { Button } from '@/components/ui/button';
 import { CopiedStatus, CopyLabel } from '@/components/ui/copied';
 import { useCopy } from '@/hooks/use-copy';
+import { notify } from '@/lib/notify';
 import { cn } from '@/lib/utils';
 
 export interface CodeBlockProps {
@@ -41,7 +41,8 @@ export default function CodeBlock({
 
   // A copy that worked says so on the button. One that did not needs a sentence, and the bar has no room for it.
   const copyCode = async () => {
-    if (!(await copy(code))) toast.error('Your browser blocked copying. Select the code and copy it by hand.');
+    if (await copy(code)) return;
+    void notify('error', 'Your browser blocked copying. Select the code and copy it by hand.');
   };
 
   return (

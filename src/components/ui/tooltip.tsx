@@ -3,7 +3,7 @@
 import * as React from "react"
 import { Tooltip as TooltipPrimitive } from "radix-ui"
 
-import { popoverMotion } from "@/components/ui/dropdown-menu"
+import { popoverMotion } from "@/components/ui/popover-motion"
 import { cn } from "@/lib/utils"
 
 /**

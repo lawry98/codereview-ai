@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { toast } from 'sonner';
 
 import { creditsTone, useCredits } from '@/components/CreditsNotice';
 import LaunchScreen, { type LaunchInputs } from '@/components/launch/LaunchScreen';
@@ -16,15 +15,18 @@ import {
 } from '@/components/launch/use-review-session';
 import { visitorFailure } from '@/lib/visitor-errors';
 import { useDemoSource, type UseDemoSource } from '@/components/source/use-demo-source';
-import ReviewWorkspace, { type WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
+import ReviewWorkspace, { preloadWorkspace, useWorkspaceIsThere } from '@/components/workspace/LazyReviewWorkspace';
+import type { WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
 import type { DemoExampleSummary } from '@/core/demo/schema';
 import { formatTargetLabel } from '@/core/github/url';
 import type { ReviewTarget } from '@/core/source/types';
 import { COARSE_POINTER_QUERY, matchesQuery } from '@/hooks/use-media-query';
 import { exampleName } from '@/lib/demo-examples';
 import { pluralise } from '@/lib/format';
+import { notify } from '@/lib/notify';
 import type { PlantedBugs } from '@/lib/planted-bugs';
 import type { ReviewModel } from '@/lib/review-model';
+import { whenIdle } from '@/lib/when-idle';
 
 const INITIAL_INPUTS: LaunchInputs = {
   inputMode: 'target',
@@ -55,7 +57,13 @@ export default function Home() {
   const { byok, reviewMode, exampleSlug } = inputs;
 
   const review = useReviewSession();
-  const { run, shown, open, refusal, starting, busy } = review;
+  const { run, shown, refusal, busy } = review;
+  // The first view has no review, so its screen comes later. It is there long before a review has something to show; on a
+  // slow line this screen stays, with the review still starting.
+  useEffect(() => whenIdle(() => void preloadWorkspace()), []);
+  const workspaceIsThere = useWorkspaceIsThere();
+  const open = review.open && workspaceIsThere;
+  const starting = review.starting ?? (review.open && !workspaceIsThere ? (shown?.session ?? null) : null);
   const examples = useDemoExamples();
   const { credits: status, refresh: refreshCredits } = useCredits();
 
@@ -99,6 +107,7 @@ export default function Home() {
 
   /** `byok` is read here and not kept with the review, so a forgotten key is never used again. */
   const begin = (subject: ReviewSubject, fromWorkspace = false) => {
+    void preloadWorkspace();
     if (subject.origin !== 'replay' && !fromWorkspace && needsKey()) {
       // The server would only refuse. The key is the way on, so the button leads there.
       setKeyRequest({});
@@ -392,7 +401,7 @@ function useFewRunsToast(freeRuns: { remaining: number } | null) {
     if (freeRuns === null || freeRuns === announced.current) return;
     announced.current = freeRuns;
     const { remaining } = freeRuns;
-    if (remaining === 0) toast.info('No free runs left today');
-    else if (remaining <= FEW_FREE_RUNS) toast.info(`${pluralise(remaining, 'free run')} left today`);
+    if (remaining === 0) void notify('info', 'No free runs left today');
+    else if (remaining <= FEW_FREE_RUNS) void notify('info', `${pluralise(remaining, 'free run')} left today`);
   }, [freeRuns]);
 }

@@ -79,6 +79,14 @@ describe('the tab a review opens on', () => {
     expect(activeTab()).toBe('Activity');
   });
 
+  it('stays on Activity for a visitor who pressed the tab that was open already', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(workspace(nothingYet, 'running'));
+    await user.click(screen.getByRole('tab', { name: 'Activity' }));
+    rerender(workspace(firstFinding, 'running'));
+    expect(activeTab()).toBe('Activity');
+  });
+
   it('stays on Activity for a visitor who is using it', async () => {
     const user = userEvent.setup();
     const { rerender } = render(workspace(nothingYet, 'running'));
@@ -128,6 +136,20 @@ describe('a tab that is opened far down the page', () => {
     expect(window_.get()).toBe(2_600);
     await user.click(screen.getByRole('tab', { name: 'Activity' }));
     expect(window_.get()).toBe(1_500);
+  });
+
+  it('has its content in the page before the page goes back to its place, or it would be too short for that', async () => {
+    const user = userEvent.setup();
+    render(workspace(richRun(), 'done', { playback: 'saved' }));
+    await user.click(screen.getByRole('tab', { name: 'Activity' }));
+    await screen.findByRole('list', { name: 'Run steps' });
+    const window_ = scrolledTo(1_500);
+    await user.click(screen.getByRole('tab', { name: 'Findings by file' }));
+    const steps = vi.fn();
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => steps(screen.queryByRole('list', { name: 'Run steps' })));
+    window_.set(200);
+    await user.click(screen.getByRole('tab', { name: 'Activity' }));
+    expect(steps).toHaveBeenCalledExactlyOnceWith(expect.any(HTMLElement));
   });
 
   it('comes into view in one column when the bar with the tabs stands low in the window', async () => {
@@ -186,6 +208,40 @@ describe('focus', () => {
     await user.click(stub('f1'));
     expect(pane().querySelector('#f1 [data-finding-heading]')).toBeInTheDocument();
     expect(pane().querySelector('#f1 [data-finding-heading]')).not.toHaveFocus();
+  });
+
+  describe('a finding pressed in the source', () => {
+    /** Its first line stands at `before`, and `after` once the note above it has closed; its note is 640px high. */
+    function lineMoves(before: number, after: number) {
+      let pressed = false;
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        const top = pressed ? after : before;
+        pressed ||= this.dataset.findingStart === 'f2';
+        return { top: this.id === 'f2' ? top + 20 : top, bottom: top + 660, height: 640 } as DOMRect;
+      });
+      const scrollBy = vi.fn();
+      vi.stubGlobal('scrollBy', scrollBy);
+      return scrollBy;
+    }
+    const press = async () => {
+      const user = userEvent.setup();
+      render(workspace(twoFindings, 'done', { source: FILES }));
+      return () => user.click(pane().querySelector<HTMLElement>('a[data-select="f2"]')!);
+    };
+
+    it('stays where it was pressed, although the open note above it closes', async () => {
+      const click = await press();
+      const scrollBy = lineMoves(300, -340);
+      await click();
+      expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, -640);
+    });
+
+    it('moves up as far as its note needs, when it was pressed at the lower edge of the window', async () => {
+      const click = await press();
+      const scrollBy = lineMoves(window.innerHeight - 30, window.innerHeight - 30);
+      await click();
+      expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 190);
+    });
   });
 
   it('opens a file that was closed by hand when its finding is chosen again', async () => {
@@ -271,12 +327,23 @@ describe('the summary', () => {
 });
 
 describe('a simulated review', () => {
-  it('claims nothing about the code: not that it is free of issues, and not that the score is a judgement', () => {
+  it('claims nothing about code in which no pattern matched: not that it is free of issues, and no score', async () => {
+    const user = userEvent.setup();
     const mock = done({ findingCount: 0, overallScore: 9, simulated: true, provider: 'mock', model: 'mock-reviewer' });
     render(workspace(stampRun([...RICH_STAGES.source, mock]), 'done'));
     expect(screen.getByText('The Mock provider reported nothing.')).toBeInTheDocument();
     expect(screen.queryByText('No issues found.')).not.toBeInTheDocument();
     expect(screen.getByText(/It only matches patterns/)).toBeInTheDocument();
-    expect(screen.getByText(/simulated score/)).toHaveTextContent('9/10 simulated score');
+    expect(screen.queryByText(/score/)).not.toBeInTheDocument();
+    await user.click(screen.getByText('Run details'));
+    expect(screen.getByText('Provider')).toBeInTheDocument();
+    expect(screen.queryByText('Score')).not.toBeInTheDocument();
+  });
+
+  it('says whose score it is when something was found', () => {
+    const mock = done({ findingCount: 1, overallScore: 4, simulated: true, provider: 'mock', model: 'mock-reviewer' });
+    const events = [step('s', 'Step 1', 'review'), ...report('s', '1', makeFinding({ id: 'f1', line: 1 })), mock];
+    render(workspace(stampRun(events), 'done'));
+    expect(screen.getByText(/simulated score/)).toHaveTextContent('4/10 simulated score');
   });
 });

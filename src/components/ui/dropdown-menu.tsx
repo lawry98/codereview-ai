@@ -4,6 +4,7 @@ import * as React from "react"
 import { Check } from "lucide-react"
 import { DropdownMenu as MenuPrimitive } from "radix-ui"
 
+import { popoverMotion } from "@/components/ui/popover-motion"
 import { cn } from "@/lib/utils"
 
 /**
@@ -43,13 +44,6 @@ function DropdownMenuContent({
     </MenuPrimitive.Portal>
   )
 }
-
-/** Opacity and 4px of travel from the trigger, 160ms in and 100ms out. Shared by menus, selects and tooltips. */
-const popoverMotion = cn(
-  "duration-(--dur-2) ease-out data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:duration-(--dur-out)",
-  "data-[state=open]:animate-in data-[state=open]:fade-in-0",
-  "data-[side=bottom]:slide-in-from-top-1 data-[side=left]:slide-in-from-right-1 data-[side=right]:slide-in-from-left-1 data-[side=top]:slide-in-from-bottom-1"
-)
 
 const itemClasses = cn(
   "relative flex min-h-8 cursor-default items-center gap-2 rounded-sm px-2 py-1 text-sm outline-offset-[-2px] select-none",
@@ -163,5 +157,4 @@ export {
   DropdownMenuRadioItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  popoverMotion,
 }
