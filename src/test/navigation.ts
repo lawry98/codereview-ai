@@ -27,16 +27,22 @@ export function usePathname(): string {
   return useSyncExternalStore(subscribe, () => window.location.pathname);
 }
 
-export const router = { replace: vi.fn<(href: string) => void>() };
+export function useSearchParams(): URLSearchParams {
+  return new URLSearchParams(useSyncExternalStore(subscribe, () => window.location.search));
+}
+
+export const router = { replace: vi.fn<(href: string) => void>(), push: vi.fn<(href: string) => void>() };
 
 export function useRouter(): typeof router {
   return router;
 }
 
 /** A new entry without anything of the page in it, unless the address stays the same: then the entry is written anew. */
-export function Link({ href, ...props }: ComponentProps<'a'> & { href: string }) {
+export function Link({ href, ...props }: ComponentProps<'a'> & { href: string; prefetch?: boolean }) {
+  const attributes = { ...props };
+  delete attributes.prefetch;
   return createElement('a', {
-    ...props,
+    ...attributes,
     href,
     onClick: (event: React.MouseEvent) => {
       event.preventDefault();

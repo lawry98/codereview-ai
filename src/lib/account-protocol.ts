@@ -150,6 +150,8 @@ export interface CommentView {
 /** What the owner of a review noted on one finding. */
 export interface FindingTriage {
   status: FindingStatus;
+  /** When it was resolved or dismissed, ISO 8601; null while it is open. */
+  statusAt: string | null;
   /** Oldest first. */
   comments: CommentView[];
   /** `unconfirmed`: it was sent, and GitHub did not say that it arrived. */

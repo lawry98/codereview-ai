@@ -49,6 +49,8 @@ export interface FindingComment {
 /** The notes on one finding. A finding without any is open. */
 export interface FindingNotes {
   status: "open" | StatusField["status"];
+  /** When it was resolved or dismissed, ISO 8601; null while it is open. */
+  statusAt: string | null;
   /** Oldest first. */
   comments: FindingComment[];
   /** `unconfirmed`: it was sent, and GitHub has not said that it arrived. */
@@ -266,6 +268,7 @@ async function readNotes(store: AccountStore, accountId: string, runId: string):
       const record = parseRecord(StatusFieldSchema, value);
       if (record === null) continue;
       notes.status = record.status;
+      notes.statusAt = record.at;
     } else if (field.kind === "comment") {
       const record = parseRecord(CommentFieldSchema, value);
       if (record === null || record.id !== field.commentId) continue;
@@ -317,7 +320,7 @@ function countComments(fields: ReadonlyMap<string, unknown>): number {
 }
 
 function noNotes(): FindingNotes {
-  return { status: "open", comments: [], posted: null };
+  return { status: "open", statusAt: null, comments: [], posted: null };
 }
 
 // Control characters except tab and line feed, and the bidirectional controls that can reorder what a line shows.

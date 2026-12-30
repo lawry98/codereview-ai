@@ -12,6 +12,7 @@ import { languageOfPath } from '@/components/source/highlight';
 import { CODE_INSET } from '@/components/source/layout-classes';
 import { useFileChoices, type OpenRequest } from '@/components/source/use-file-choices';
 import { RunningDot } from '@/components/ui/running-dot';
+import type { WorkspaceAccount } from '@/components/workspace/workspace-account';
 import { formatLines, pluralise } from '@/lib/format';
 import { compareFindings, type FindingView, type OpenedFile } from '@/lib/review-model';
 import { cn } from '@/lib/utils';
@@ -54,6 +55,8 @@ export interface GitHubReportProps {
   running: boolean;
   /** A filter is hiding findings, so nothing may say that a file has none. */
   filtered: boolean;
+  /** What the owner of the review can do in a note. */
+  account?: WorkspaceAccount | null;
 }
 
 const NONE_GONE: ReadonlySet<string> = new Set();
@@ -93,6 +96,7 @@ export default function GitHubReport({
   openRequest,
   running,
   filtered,
+  account = null,
 }: GitHubReportProps) {
   const { choices, choose } = useFileChoices(
     selectedId,
@@ -128,6 +132,7 @@ export default function GitHubReport({
       removed={view.finding.file !== null && gone.has(view.finding.file)}
       current={view.finding.id === selectedId}
       level={level}
+      account={account}
     />
   );
   // Before the first finding there is no location to open. The line about the files is in its place then, about as long,
@@ -226,6 +231,7 @@ const ReportFinding = memo(function ReportFinding({
   removed,
   current,
   level,
+  account,
 }: {
   view: FindingView;
   target: ReviewTarget | null;
@@ -233,6 +239,7 @@ const ReportFinding = memo(function ReportFinding({
   removed: boolean;
   current: boolean;
   level: 3 | 4;
+  account: WorkspaceAccount | null;
 }) {
   const { file, line, endLine, severity } = view.finding;
   const isRange = line !== null && endLine !== null && endLine > line;
@@ -264,6 +271,7 @@ const ReportFinding = memo(function ReportFinding({
         variant="plain"
         level={level}
         current={current}
+        account={account}
         language={file === null ? null : languageOfPath(file)}
         location={
           target === null || file === null ? (

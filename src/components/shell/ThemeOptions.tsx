@@ -1,8 +1,8 @@
 'use client';
 
-import type { RefObject } from 'react';
 import { useTheme } from 'next-themes';
 
+import type { MenuOnDemandProps } from '@/components/shell/use-menu-on-demand';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,12 +17,7 @@ const THEMES = [
   { value: 'dark', label: 'Dark' },
 ] as const;
 
-export interface ThemeOptionsProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  /** The button of the menu, which was on the page before it. */
-  button: RefObject<HTMLButtonElement | null>;
-}
+export type ThemeOptionsProps = MenuOnDemandProps;
 
 /** The menu of `ThemeMenu`. Its own trigger is an empty box over the button, for the menu to stand under. */
 export default function ThemeOptions({ open, onOpenChange, button }: ThemeOptionsProps) {

@@ -13,6 +13,7 @@ import { CODE_INSET } from '@/components/source/layout-classes';
 import SandboxProof from '@/components/source/SandboxProof';
 import { Button } from '@/components/ui/button';
 import { CopiedStatus } from '@/components/ui/copied';
+import type { WorkspaceAccount } from '@/components/workspace/workspace-account';
 import { useCopy } from '@/hooks/use-copy';
 import { categoryLabel, SEVERITY_LABELS } from '@/lib/categories';
 import { asSentence, reportedBy } from '@/lib/format';
@@ -37,6 +38,8 @@ export interface FindingNoteProps {
   wrap?: boolean;
   /** It was just opened where it stands. */
   fades?: boolean;
+  /** What the owner of the review can do with it. */
+  account?: WorkspaceAccount | null;
   className?: string;
 }
 
@@ -51,12 +54,14 @@ export default function FindingNote({
   level = 4,
   wrap = true,
   fades = false,
+  account = null,
   className,
 }: FindingNoteProps) {
   const { id, severity, category, title, issue, suggestion, fixedCode } = view.finding;
   const plain = variant === 'plain';
   const hasFix = suggestion.trim() !== '' || Boolean(fixedCode);
   const Heading = level === 3 ? 'h3' : 'h4';
+  const actions = account?.renderActions(id) ?? null;
 
   return (
     <section
@@ -133,6 +138,11 @@ export default function FindingNote({
           </NoteRow>
         )}
         <Verifier view={view} level={level} />
+        {actions !== null && (
+          <NoteRow level={level} title="Your notes">
+            {actions}
+          </NoteRow>
+        )}
       </div>
     </section>
   );

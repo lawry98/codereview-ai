@@ -9,6 +9,7 @@ import { languageOfPath } from '@/components/source/highlight';
 import LineCounts from '@/components/source/LineCounts';
 import SourceCode from '@/components/source/SourceCode';
 import type { SourceMark } from '@/components/source/SourcePane';
+import type { WorkspaceAccount } from '@/components/workspace/workspace-account';
 import { pluralise } from '@/lib/format';
 import type { FindingView } from '@/lib/review-model';
 import type { SourceFile } from '@/lib/source-file';
@@ -29,6 +30,8 @@ export interface FileSectionProps {
   /** The pull request on GitHub that this file is from: the file and the findings in it get links. Null for a demo. */
   target?: ReviewTarget | null;
   headSha?: string | null;
+  /** The owner's marks. Null for a file without findings, so it stays as it is when one changes. */
+  account?: WorkspaceAccount | null;
 }
 
 /** One file of the change: its bar and, while it is open, its lines with the findings in place. */
@@ -43,6 +46,7 @@ function FileSection({
   note,
   target = null,
   headSha = null,
+  account = null,
 }: FileSectionProps) {
   const { path, status } = file;
   const linked = target === null ? null : { target, path, headSha, removed: status === 'removed' };
@@ -58,7 +62,15 @@ function FileSection({
         note={note}
       />
       {open && (
-        <FileText file={file} linked={linked} findings={findings} marks={marks} selectedId={selectedId} wrap={wrap} />
+        <FileText
+          file={file}
+          linked={linked}
+          findings={findings}
+          marks={marks}
+          selectedId={selectedId}
+          wrap={wrap}
+          account={account}
+        />
       )}
     </div>
   );
@@ -69,7 +81,7 @@ function FileText({
   file,
   linked,
   ...props
-}: Pick<FileSectionProps, 'file' | 'findings' | 'marks' | 'selectedId' | 'wrap'> & { linked: LinkedFile | null }) {
+}: Pick<FileSectionProps, 'file' | 'findings' | 'marks' | 'selectedId' | 'wrap' | 'account'> & { linked: LinkedFile | null }) {
   const source = useMemo(() => fileRows(file), [file]);
   return (
     <SourceCode

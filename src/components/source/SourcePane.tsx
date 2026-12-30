@@ -11,6 +11,7 @@ import { CODE_INSET } from '@/components/source/layout-classes';
 import SourceCode from '@/components/source/SourceCode';
 import { useFileChoices, type OpenRequest } from '@/components/source/use-file-choices';
 import { Skeleton } from '@/components/ui/skeleton';
+import type { WorkspaceAccount } from '@/components/workspace/workspace-account';
 import { pluralise } from '@/lib/format';
 import { compareFindings, type FindingView, type OpenedFile } from '@/lib/review-model';
 import type { SourceFile } from '@/lib/source-file';
@@ -48,6 +49,8 @@ export interface SourcePaneProps {
   order?: 'path' | 'severity';
   /** A filter is hiding findings, so nothing may say that a file has none. */
   filtered?: boolean;
+  /** What the owner of the review sees besides it. */
+  account?: WorkspaceAccount | null;
 }
 
 const NO_MARKS: readonly SourceMark[] = [];
@@ -73,6 +76,7 @@ export default function SourcePane({
   wrap = true,
   order = 'severity',
   filtered = false,
+  account = null,
 }: SourcePaneProps) {
   // The other tab of a review with steps. Its code is no part of the first view, and still there before anybody opens it.
   const hasActivity = source.kind !== 'snippet';
@@ -91,8 +95,8 @@ export default function SourcePane({
   const reviewed = source.kind === 'github' ? source.reviewed : null;
   const changed = useMemo(() => (reviewed === null ? [] : reviewedFiles(reviewed)), [reviewed]);
 
-  const report = { findings, openedFiles, selectedId, openRequest, running, filtered };
-  const inFiles = { findings, marks, selectedId, openRequest, running, wrap, order, filtered };
+  const report = { findings, openedFiles, selectedId, openRequest, running, filtered, account };
+  const inFiles = { findings, marks, selectedId, openRequest, running, wrap, order, filtered, account };
   let content;
   switch (source.kind) {
     case 'files':
@@ -214,6 +218,7 @@ interface FilesProps {
   wrap: boolean;
   order: 'path' | 'severity';
   filtered: boolean;
+  account: WorkspaceAccount | null;
   /** The pull request on GitHub the files are from. Null for a demo. */
   target?: ReviewTarget | null;
   headSha?: string | null;
@@ -231,6 +236,7 @@ function Files({
   wrap,
   order,
   filtered,
+  account,
   target = null,
   headSha = null,
   moreFiles = false,
@@ -285,6 +291,7 @@ function Files({
         openRequest={openRequest}
         running={false}
         filtered={filtered}
+        account={account}
       />
     );
   return (
@@ -307,6 +314,7 @@ function Files({
             note={fileNote(entry.findings.length, entry.marks.length, saysNone)}
             target={target}
             headSha={headSha}
+            account={entry.findings.length > 0 ? account : null}
           />
         );
       })}

@@ -20,15 +20,18 @@ import {
   resolveSandbox,
   type RunEventSink,
   type RunRecorder,
+  type RunRecording,
   type SandboxProvider,
   saveRun,
   secretValues,
   toErrorInfo,
 } from '@/core';
+import { optionalAccount } from '@/lib/account-guard';
 import { guardRunAccess, readJsonBody, setupErrorResponse, splitByok } from '@/lib/run-guard';
 import { SAVED_FRAME, type SavedFrame, SHARE_ID_HEADER, SOURCE_FRAME } from '@/lib/run-protocol';
 import { sseResponse } from '@/lib/sse';
 
+import { addToHistory } from './history';
 import { countOwnKeySave } from './save-limit';
 
 // Octokit, the provider SDKs and long-lived streams need the Node.js runtime; runs are per request, never cached.
@@ -59,6 +62,9 @@ const MAX_BODY_BYTES = 8 * 1024;
  * Only public repositories: `GITHUB_TOKEN` may read private code, and whoever sends a request here is a stranger. A
  * private one ends the run like one that does not exist. A body with `extras: true` also gets the frames of
  * `run-protocol.ts`: `source` before the first model call and `saved` once the share link works.
+ *
+ * A saved run also goes into the history of the person who is signed in. Nothing else depends on that: signed out, with a
+ * cookie that is no good, or with a store that fails, the review is the same.
  */
 export async function POST(request: NextRequest) {
   let setup: Awaited<ReturnType<typeof prepareRun>>;
@@ -71,6 +77,9 @@ export async function POST(request: NextRequest) {
 
   const { input, target, mode, extras, config, store, provider, byokKey, headers } = setup;
   const shareId = createShareId();
+  // Who starts the run counts, not who is there at its end. Never rejects, and nothing waits for it before the run is
+  // saved, so it cannot hold up a review.
+  const account = optionalAccount(request, config);
   return sseResponse(
     async (send, signal, frame) => {
       const secrets = [byokKey, ...secretValues(config)];
@@ -101,7 +110,7 @@ export async function POST(request: NextRequest) {
       }
 
       // Failed runs are shared too: their terminal `error` event is part of the story.
-      const expiresAt = await saveShareLink(store, recorder, {
+      const saved = await saveShareLink(store, recorder, {
         id: shareId,
         target,
         source,
@@ -111,15 +120,16 @@ export async function POST(request: NextRequest) {
         cutSecrets: [byokKey],
         maySave: async () => byokKey === null || countOwnKeySave(request, config, store),
       });
-      if (extras && expiresAt !== null) {
-        const saved: SavedFrame = {
+      if (saved === null) return;
+      const history = await addToHistory(await account, saved.recording, mode);
+      if (extras && history !== 'removed') {
+        frame(SAVED_FRAME, {
           id: shareId,
-          expiresAt,
+          expiresAt: saved.expiresAt,
           // On Vercel the next request can reach another instance, which has a memory of its own.
           durable: store.kind === 'upstash' || !config.sandbox.onVercel,
-          inHistory: false,
-        };
-        frame(SAVED_FRAME, saved);
+          inHistory: history === 'added',
+        } satisfies SavedFrame);
       }
     },
     { signal: request.signal, headers: { ...headers, [SHARE_ID_HEADER]: shareId } }
@@ -200,11 +210,15 @@ interface ShareLinkMeta {
 }
 
 /**
- * Saves the recorded run at its share id and returns when it expires, or null when it is not saved. Never throws: a
- * failure is logged by error name only (never a message, which could quote provider output) and the stream still closes
- * normally.
+ * Saves the recorded run at its share id and returns it as it was stored, with when it expires, or null when it is not
+ * saved. Never throws: a failure is logged by error name only (never a message, which could quote provider output) and
+ * the stream still closes normally.
  */
-async function saveShareLink(store: KeyValueStore, recorder: RunRecorder, meta: ShareLinkMeta): Promise<string | null> {
+async function saveShareLink(
+  store: KeyValueStore,
+  recorder: RunRecorder,
+  meta: ShareLinkMeta
+): Promise<{ recording: RunRecording; expiresAt: string } | null> {
   try {
     // A finished run's provider, model and simulated flag must match its `done` event (the model can be the one the
     // provider reported); a failed run has none, so the provider's own values are used.
@@ -231,7 +245,7 @@ async function saveShareLink(store: KeyValueStore, recorder: RunRecorder, meta: 
       secrets: meta.secrets,
       cutSecrets: meta.cutSecrets,
     });
-    if (result.saved) return result.expiresAt;
+    if (result.saved) return result;
     console.warn('Review run not saved as a share link:', result.reason);
   } catch (error) {
     console.error('Failed to save the review run:', error instanceof Error ? error.name : 'non-Error value thrown');

@@ -36,7 +36,12 @@ export default function RunDetails({
   model,
   saved,
   notSaved = false,
-}: { model: ReviewModel } & Pick<ReviewWorkspaceProps, 'saved' | 'notSaved'>) {
+  listed = null,
+}: {
+  model: ReviewModel;
+  /** Whether it is among the reviews of the account. Null without one. */
+  listed?: ReactNode;
+} & Pick<ReviewWorkspaceProps, 'saved' | 'notSaved'>) {
   if (model.phase === 'running') return null;
   const { done, reviewer, tally, multiAgent, usage, costUsd } = model;
   const score = judgedScore(model);
@@ -67,6 +72,7 @@ export default function RunDetails({
     if (saved.expiresAt !== null) rows.push(['Link expires', formatDate(saved.expiresAt)]);
   }
   if (notSaved) rows.push(['Link', 'Not saved. This review is only in this tab.']);
+  if (listed !== null) rows.push(['Your reviews', listed]);
   if (rows.length === 0) return null;
 
   const meta =

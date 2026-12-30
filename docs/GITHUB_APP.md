@@ -1,13 +1,19 @@
 # GitHub App
 
-The codereview-ai GitHub App reviews pull requests in the repositories it is installed on and posts the result as a
-pull request review. It runs on your deployment of this app (webhook `POST /api/github/webhook`) and uses the same
-review engine as the web app, the CLI and the MCP server.
+The codereview-ai GitHub App runs on your deployment of this app and does two things. Each has its own variables, and
+either works without the other.
+
+- **Automatic reviews.** It reviews pull requests in the repositories it is installed on and posts the result as a pull
+  request review (webhook `POST /api/github/webhook`), with the same engine as the web app, the CLI and the MCP server.
+  Most of this guide is about that: [What it does](#what-it-does), [Set up](#set-up).
+- **[Sign-in for the web app](#sign-in-for-the-web-app).** People sign in to the website with it, keep their reviews
+  there and post findings in their own name.
 
 > **Status.** In this build the App has only been exercised with the Mock provider (simulated reviews) and recorded or
-> hand-written GitHub API fixtures. It has never been registered on GitHub, has received no real webhook delivery and
-> has posted no real review. Registering it and the first live run are manual steps ([FOLLOWUPS](../.orchestrator/FOLLOWUPS.md)
-> P5-F01, then P5-F02 with a real AI key).
+> hand-written GitHub API fixtures, and sign-in and posting only against a fake GitHub. It has never been registered on
+> GitHub, has received no real webhook delivery, has signed nobody in and has posted no real review. Registering it and
+> the first live run are manual steps ([FOLLOWUPS](../.orchestrator/FOLLOWUPS.md) P5-F01, then P5-F02 with a real AI
+> key; for sign-in, [First tests](#first-tests)).
 
 ## What it does
 
@@ -71,14 +77,14 @@ wired up: register the App by hand with the same values. Go to GitHub → **Sett
 | --- | --- |
 | GitHub App name | `codereview-ai`. Names are unique on GitHub and at most 34 characters; pick another if it is taken. |
 | Homepage URL | `https://github.com/lawry98/codereview-ai` (or your fork). |
-| Callback URL, Setup URL, "Request user authorization (OAuth) during installation" | Leave empty / unchecked. |
+| Callback URL, Setup URL, "Expire user authorization tokens", "Request user authorization (OAuth) during installation" | For sign-in only: see [Settings on GitHub](#settings-on-github). Without sign-in leave the first two empty and the last one unchecked. |
 | Webhook → Active | Checked. |
 | Webhook URL | `https://<your-deployment>/api/github/webhook` |
 | Webhook secret | A new random value: `openssl rand -hex 32`. Keep it for `GITHUB_APP_WEBHOOK_SECRET`. |
 | Repository permissions | **Contents: Read-only**, **Metadata: Read-only**, **Pull requests: Read and write**. Nothing else. |
 | Organization and account permissions | None. |
 | Subscribe to events | **Pull request** only. |
-| Where can this GitHub App be installed? | **Only on this account** (`public: false` in `app.yml`). |
+| Where can this GitHub App be installed? | **Only on this account** (`public: false` in `app.yml`). It also decides [who can sign in](#who-can-sign-in). |
 
 Click **Create GitHub App**, then:
 
@@ -161,6 +167,96 @@ curl -s -X POST https://<your-deployment>/api/github/webhook -H 'content-type: a
 
 It prints `{"ok":true}`; with a wrong secret, `{"error":"Invalid signature."}` (`401`).
 
+## Sign-in for the web app
+
+What people get from it is in [WEB_APP.md](WEB_APP.md#accounts). It is off until you set it up, and needs neither the
+webhook nor the App's private key. How it behaves on a host (what the log says, addresses, proxies, what is stored) is
+in [DEPLOYMENT.md](DEPLOYMENT.md#accounts-sign-in-with-github).
+
+### Settings on GitHub
+
+[`app.yml`](../app.yml) has these values for an App that you register from now on. **An App that exists already does not
+follow the file:** open it under **Settings** → **Developer settings** → **GitHub Apps** → **Edit** and change it by
+hand.
+
+| Setting | Value |
+| --- | --- |
+| Callback URL | `https://<your-deployment>/api/auth/github/callback`, with the same host as `PUBLIC_BASE_URL`. If GitHub offers wildcard matching for it, leave that off. An App can have ten of them: add `http://localhost:3000/api/auth/github/callback` to try sign-in on your machine. |
+| Expire user authorization tokens | On. For an App that exists, it is under **Optional features**, "User-to-server token expiration". Apps registered from 5 January 2027 on have no other choice. |
+| Request user authorization (OAuth) during installation | Off. People authorize when they press **Sign in**. |
+| Setup URL | `https://<your-deployment>/pulls`, with **Redirect on update** checked. After installing the App or changing its repositories, people land on their pull requests. Leave it empty while sign-in is off, because that page is a `404` then. |
+| Permissions and events | The same as in [step 1](#1-register-the-app). Posting uses **Pull requests: Read and write**, which the App has already, so nobody who installed it has to approve anything. |
+| Client secrets | **Generate a new client secret**, on the **General** page. GitHub shows it once. The **Client ID** stands above it and is not the App ID. |
+
+### Variables for sign-in
+
+| Variable | Value |
+| --- | --- |
+| `GITHUB_APP_CLIENT_ID` | The Client ID (it starts with `Iv`). |
+| `GITHUB_APP_CLIENT_SECRET` | The client secret. |
+| `SESSION_SECRET` | A new random value of at least 32 characters: `openssl rand -base64 48`. Use it for nothing else. |
+| `PUBLIC_BASE_URL` | The address people open, `https://...`. Required in production. |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | The [shared store](DEPLOYMENT.md#shared-store-with-upstash). Required in production, because the memory of one instance would forget who is signed in. |
+| `GITHUB_APP_SLUG` | Optional: the App's name in its address, `https://github.com/apps/<slug>`. With it the site links to the page where people install the App; without it, it tells them to ask you. |
+
+On Vercel:
+
+```bash
+npx vercel@latest env add GITHUB_APP_CLIENT_ID production
+npx vercel@latest env add GITHUB_APP_CLIENT_SECRET production
+npx vercel@latest env add PUBLIC_BASE_URL production
+npx vercel@latest env add GITHUB_APP_SLUG production
+openssl rand -base64 48 | npx vercel@latest env add SESSION_SECRET production
+```
+
+Redeploy, then check:
+
+```bash
+curl -s https://<your-deployment>/api/health | jq .accounts
+```
+
+It must print `{ "enabled": true }`. With `false`, look for `Sign-in is off: missing or invalid ...` in the server log:
+it names the variables. `true` does not prove that GitHub accepts the client ID, the secret and the callback URL; the
+first sign-in does.
+
+### Who can sign in
+
+- **A private App (the default):** only the account that owns it, or the members of the organization that owns it.
+  GitHub answers everybody else with its own "404" page, so they never come back to your site with a reason. The site
+  cannot know who they are before, and shows **Sign in** to every visitor.
+- **A public App:** everybody with a GitHub account. But everybody can install it, too, and **each installation starts
+  automatic reviews on your AI key**. `GITHUB_APP_DAILY_LIMIT` counts per installation, no setting limits all of them
+  together, and `DEMO_DAILY_LIMIT` does not cover them. GitHub does not let you make the App private again while it is
+  installed on other accounts.
+
+Signing in costs nothing by itself: a review started on the site uses the same free runs, signed in or not.
+
+To let everybody sign in without paying for their automatic reviews, use **two Apps**: the private one with the webhook
+as above, and a second, public one with **Webhook → Active** unchecked, which needs only **Pull requests: Read and
+write** and **Metadata: Read-only**. Take the client ID, the client secret and the slug from the second one. The server
+treats them as independent; nobody has tried it on GitHub yet. With a single public App, turn its webhook off instead,
+or leave out `GITHUB_APP_WEBHOOK_SECRET`.
+
+### First tests
+
+Sign-in and posting have never met the real GitHub. Do this on a **public test repository**, with a pull request nobody
+minds, before you tell anybody about it. It works without an AI key; the posts then say that they are simulated.
+
+1. Press **Sign in**, once with **Cancel** on GitHub's page and once for real. Both times you are back where you were or
+   on the sign-in page with a reason, never on an error page.
+2. Open **Pull requests** and install the App on the test repository. You land on the list again, with the repository in
+   it. A private repository is only counted.
+3. Review a pull request from the list. Afterwards it is under **Reviews**. Resolve a finding, write a comment, and open
+   the review's link in a private window: neither may be there.
+4. Post two findings, one on a changed line and one outside the diff. Compare the review on GitHub with the preview: the
+   lines, code blocks and links, and whether the characters that disarm commands and links disturb the text. Then try to
+   post them again: they must read **Already posted**.
+5. Push a commit and post another finding. It must be refused until you review again.
+6. Post from an account that can sign in but only read the repository. Whether GitHub allows that is not known.
+7. Come back after more than eight hours. The list of pull requests must still load: the token was renewed.
+8. Press **Sign out everywhere** and look at
+   [github.com/settings/apps/authorizations](https://github.com/settings/apps/authorizations): the App must be gone.
+
 ## Responses
 
 | Status | Body | When |
@@ -239,8 +335,9 @@ Known limits:
   `subtle.verify` (constant time) before the JSON is parsed. Unsigned or mismatched deliveries get `401`. Without the
   App variables the route answers `503`; it never accepts unverified deliveries. Bodies over 1 MiB are refused before
   verification.
-- **Minimal permissions.** Contents read, Metadata read, Pull requests write, and only the `pull_request` event. The
-  App reads the pull request and its files and posts one `COMMENT` review per head commit; it writes nothing else.
+- **Minimal permissions.** Contents read, Metadata read, Pull requests write, and only the `pull_request` event. The App
+  reads the pull request and its files and posts one `COMMENT` review per head commit. For a person who signed in, it
+  posts one more when they have seen its exact text and pressed **Post**. It writes nothing else.
 - **Narrow tokens.** For each delivery the App signs a short-lived JWT (RS256, `node:crypto`, at most 10 minutes) and
   requests an installation token limited to the event's single repository and those three permissions. Tokens are kept
   in server memory until 5 minutes before they expire and are only sent to GitHub.
@@ -251,8 +348,10 @@ Known limits:
 - **Untrusted input.** Payload fields are validated before use; pull request text, code and model output are treated as
   untrusted: code reaches the model only inside fenced blocks marked untrusted, posted text is sanitised, and the App
   never executes pull request code.
-- **Abuse bound.** The App is private (`public: false`) until a Marketplace listing (FOLLOWUPS P5-F05), and the daily cap
-  bounds what one installation can spend on your AI key.
+- **Abuse bound.** The App is private (`public: false`) until a Marketplace listing (FOLLOWUPS P5-F05), and the daily
+  cap bounds what one installation can spend on your AI key. Nothing bounds all installations together: [Who can sign
+  in](#who-can-sign-in) says what going public means.
+- **Sign-in** has rules of its own: [ARCHITECTURE.md](../.orchestrator/ARCHITECTURE.md#accounts).
 
 ## Troubleshooting
 
@@ -265,3 +364,15 @@ Known limits:
 | `failed: source_auth` right after setup | Wrong App ID, a revoked key, or a key that is not RSA (EC or encrypted). Generate a new private key and set it again. |
 | `failed: source_not_found` | The App is not installed on that repository (or no longer has access); check **Install App**. |
 | No delivery at all | The webhook is not Active, the URL is wrong, the **Pull request** event is not subscribed, or the App is not installed on the repository. |
+
+Sign-in and posting:
+
+| Symptom | Check |
+| --- | --- |
+| No **Sign in** in the header | `/api/health` → `accounts.enabled`. If it is `true`, you are on another address than `PUBLIC_BASE_URL`; the page `/sign-in` names the right one. |
+| GitHub shows a "404" page after **Sign in** | The App is private and this person is not its owner or a member of the owning organization ([Who can sign in](#who-can-sign-in)), or the client ID is wrong. |
+| GitHub complains about the redirect URI, or the site says "GitHub did not complete the sign-in." | The callback URL must be `<PUBLIC_BASE_URL>/api/auth/github/callback`, letter for letter. If the log says `GitHub refused GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET or the callback URL`, the client secret can be wrong as well. |
+| "That took too long. Try again." at once | The browser did not send its sign-in cookie back: cookies are blocked, or GitHub returned to another host than the one where it began. |
+| "Too many attempts." for everybody | No proxy sets `X-Forwarded-For`, so all visitors count as one ([DEPLOYMENT.md](DEPLOYMENT.md#demo-credits-byok-and-share-links)). |
+| A repository is missing under **Pull requests** | It is private or archived, the App is not installed on it or is suspended, or its organization wants a single sign-on first. |
+| "GitHub did not confirm the review." | Look at the pull request. The findings stay marked as not confirmed; a preview after five minutes looks for the review on GitHub and corrects the marks. |

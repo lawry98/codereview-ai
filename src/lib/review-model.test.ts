@@ -19,6 +19,7 @@ import {
   type FindingFilters,
   type FindingView,
   type ReviewModel,
+  type StatusOf,
 } from '@/lib/review-model';
 import {
   call,
@@ -781,6 +782,7 @@ describe('filters', () => {
     category: new Set(overrides.category),
     file: new Set(overrides.file),
     status: new Set(overrides.status) as FindingFilters['status'],
+    handled: new Set(overrides.handled) as FindingFilters['handled'],
   });
   const shown = (overrides: Parameters<typeof filters>[0]) => ids(filterFindings(review, filters(overrides)));
   const counts = (options: { value: string; count: number }[]) =>
@@ -885,6 +887,27 @@ describe('filters', () => {
     expect(filterOptions(model(singleRun()), NO_FILTERS).status).toEqual([]);
     expect(filterOptions(model(richRun('review'), 'running'), NO_FILTERS).status).toEqual([]);
     expect(counts(filterOptions(model(richRun('merge'), 'running'), NO_FILTERS).status)).toEqual({ unchecked: 7, merged: 1 });
+  });
+
+  it('narrows by what the owner made of a finding, only where that is known', () => {
+    const statusOf: StatusOf = (id) => (id === 'f1' || id === 'f3' ? 'resolved' : id === 'f8' ? 'dismissed' : 'open');
+    const handled = (values: string[], more: Parameters<typeof filters>[0] = {}) =>
+      ids(filterFindings(review, filters({ handled: values, ...more }), statusOf));
+    expect(handled(['resolved'])).toEqual(['f1']);
+    expect(handled(['open'])).toEqual(['f4', 'f2', 'f5', 'f7']);
+    expect(handled(['resolved', 'dismissed'], { severity: ['warning'] })).toEqual(['f8']);
+    // Nobody can handle a finding that left the result.
+    expect(handled(['open', 'resolved'], { status: ['merged', 'dropped'] })).toEqual([]);
+    expect(shown({ handled: ['resolved'] })).toEqual(ids(review.kept));
+
+    const options = filterOptions(review, filters({ severity: ['critical', 'warning'], handled: ['dismissed'] }), statusOf);
+    expect(options.handled).toEqual([
+      { value: 'open', label: 'Open', count: 1 },
+      { value: 'resolved', label: 'Resolved', count: 1 },
+      { value: 'dismissed', label: 'Dismissed', count: 1 },
+    ]);
+    expect(counts(options.severity)).toEqual({ critical: 0, warning: 1, info: 0 });
+    expect(filterOptions(review, NO_FILTERS).handled).toEqual([]);
   });
 
   it('offers findings without a file next to those with one', () => {

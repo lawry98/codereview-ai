@@ -21,8 +21,8 @@ export function hasFilters(filters: FindingFilters): boolean {
 }
 
 /**
- * Category, file and status, each a menu of tick boxes with counts, and how many findings the list shows. Severity is
- * the fourth filter: the figures above are its switches.
+ * Category, file, status and, for the owner of the review, handled: each a menu of tick boxes with counts, and how many
+ * findings the list shows. Severity is a filter too: the figures above are its switches.
  */
 export default function FilterBar({
   options,
@@ -55,7 +55,14 @@ export default function FilterBar({
       <FilterMenu name="category" label="Category" options={options.category} selected={filters.category} onToggle={onToggle} />
       <FilterMenu name="file" label="File" options={options.file} selected={filters.file} onToggle={onToggle} code />
       <FilterMenu name="status" label="Status" options={options.status} selected={filters.status} onToggle={onToggle} />
-      <p className="ml-auto flex items-center gap-2.5 whitespace-nowrap">
+      <FilterMenu name="handled" label="Handled" options={options.handled} selected={filters.handled} onToggle={onToggle} />
+      <p
+        className={cn(
+          'ml-auto flex items-center gap-2.5 whitespace-nowrap',
+          // Four menus take the line of a phone. The figures above say how many findings there are.
+          options.handled.length > 0 && !filtered && 'max-md:hidden @max-[379px]/sheet:hidden',
+        )}
+      >
         <span data-testid="shown-count">
           {filtered ? `${shown} shown` : arriving ? `${shown} so far` : pluralise(shown, 'finding')}
         </span>

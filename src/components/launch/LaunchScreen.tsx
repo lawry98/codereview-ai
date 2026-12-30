@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import type { CreditsSummary } from '@/components/CreditsNotice';
 import BackToReview, { type BackToReviewProps } from '@/components/launch/BackToReview';
@@ -49,6 +49,8 @@ export interface LaunchInputs {
 
 export interface LaunchScreenProps {
   inputs: LaunchInputs;
+  /** Below the address, instead of addresses to try. */
+  urlHint: ReactNode;
   onInputsChange: (change: Partial<LaunchInputs>) => void;
   examples: UseDemoExamples;
   /** The example in view, and its files. */
@@ -87,6 +89,7 @@ export const BLOCKED_REASON = 'A review is running. Stop it to start another.';
  */
 export default function LaunchScreen({
   inputs,
+  urlHint,
   onInputsChange,
   examples,
   example,
@@ -205,7 +208,7 @@ export default function LaunchScreen({
         <div
           role="group"
           aria-label="Review input"
-          className="mt-3.5 flex h-[34px] gap-4 border-b border-border px-5 max-md:h-11 max-md:px-4 lg:mr-px"
+          className="mt-3.5 flex min-h-[34px] shrink-0 flex-wrap gap-x-4 border-b border-border px-5 max-md:min-h-11 max-md:px-4 lg:mr-px"
         >
           {INPUT_MODES.map(({ value, label }) => (
             <button
@@ -244,6 +247,7 @@ export default function LaunchScreen({
               onSubmit={onReviewTarget}
               onStop={onStop}
               state={formState}
+              hint={urlHint}
               refusal={
                 refusedSubject?.origin === 'url' && refusedSubject.url === url.trim() ? (refused?.message ?? null) : null
               }

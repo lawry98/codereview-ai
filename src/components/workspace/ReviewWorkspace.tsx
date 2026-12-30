@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import type { Severity } from '@/core/review/schema';
 import type { ReviewTarget } from '@/core/source/types';
+import AccountReviewLoader from '@/components/account/review/AccountReviewLoader';
 import ActivityView from '@/components/activity/LazyActivityView';
 import FooterNote from '@/components/shell/FooterNote';
 import { findingMarkdown } from '@/components/source/finding-markdown';
@@ -23,8 +24,8 @@ import { EndNote, ReviewIdentity } from '@/components/workspace/ReviewSheet';
 import RunDetails from '@/components/workspace/RunDetails';
 import RunStatusBlock from '@/components/workspace/RunStatusBlock';
 import SheetTools from '@/components/workspace/SheetTools';
-import ShortcutsDialog from '@/components/workspace/ShortcutsDialog';
 import Splitter from '@/components/workspace/Splitter';
+import { useModule } from '@/components/workspace/use-module';
 import { usePlantedBugs } from '@/components/workspace/use-planted-bugs';
 import {
   clearHashFinding,
@@ -34,6 +35,7 @@ import {
 } from '@/components/workspace/use-selection';
 import { useSheetWidth } from '@/components/workspace/use-sheet-width';
 import { useShortcuts, useShortcutsEnabled } from '@/components/workspace/use-shortcuts';
+import type { WorkspaceAccount } from '@/components/workspace/workspace-account';
 import { DESKTOP_QUERY } from '@/hooks/use-media-query';
 import { SEVERITY_LABELS } from '@/lib/categories';
 import { formatShortLocation, pluralise } from '@/lib/format';
@@ -48,6 +50,7 @@ import {
   type FindingView,
   type OpenedFile,
   type ReviewModel,
+  type StatusOf,
 } from '@/lib/review-model';
 import { cn, copyToClipboard } from '@/lib/utils';
 import type { WorkspaceSource } from '@/lib/workspace-source';
@@ -72,6 +75,8 @@ export interface ReviewWorkspaceProps {
   shareId: string | null;
   /** A live run that ended without being saved, so there is no link to it. */
   notSaved?: boolean;
+  /** A live run that was saved: whether it is in the reviews of the account that started it. */
+  inHistory?: boolean;
   /** Why a replay did not start. */
   replayError?: string | null;
   /** Demo examples only: what was planted in the code. It is shown once the review is finished. */
@@ -94,6 +99,8 @@ export interface ReviewWorkspaceProps {
 }
 
 const SHEET_ID = 'review-summary';
+
+const loadShortcutsDialog = () => import('@/components/workspace/ShortcutsDialog');
 
 /** A selection that has to be brought into view. A new object is a new request, even for the same finding. */
 interface Reveal {
@@ -120,6 +127,7 @@ export default function ReviewWorkspace({
   startedAt = null,
   shareId,
   notSaved = false,
+  inHistory,
   replayError = null,
   planted = null,
   saved,
@@ -127,14 +135,27 @@ export default function ReviewWorkspace({
 }: ReviewWorkspaceProps) {
   const running = model.phase === 'running';
 
+  // What the owner of this review sees besides it. Null for everybody else, and until it is there.
+  const [account, setAccount] = useState<WorkspaceAccount | null>(null);
+  const [listed, setListed] = useState<ReactNode>(null);
+
   const [filters, setFilters] = useState<FindingFilters>(NO_FILTERS);
+  // The statuses as they were when a filter last changed: a finding that is resolved while only open ones are listed
+  // stays where it is, or its note would close under the pointer.
+  const [filteredBy, setFilteredBy] = useState<{ statusOf: StatusOf } | null>(null);
+  if (account === null && filteredBy !== null) {
+    // The notes went with the sign-in. Nothing of them stays behind, and a filter by them would hide findings for good.
+    setFilteredBy(null);
+    if (filters.handled.size > 0) setFilters({ ...filters, handled: NO_FILTERS.handled });
+  }
   const filtered = hasFilters(filters);
   const visible = useStableList(
-    useMemo(() => filterFindings(model, filters), [model, filters]),
+    useMemo(() => filterFindings(model, filters, filteredBy?.statusOf), [model, filters, filteredBy]),
     sameItem,
   );
   const openedFiles = useStableList(model.openedFiles, sameOpenedFile);
-  const options = useMemo(() => filterOptions(model, filters), [model, filters]);
+  // The numbers in a menu say what a choice would show, and that goes by the statuses of now.
+  const options = useMemo(() => filterOptions(model, filters, account?.statusOf), [model, filters, account]);
 
   const hashId = useHashFinding();
   const selectedId = resolveSelection(model, visible, hashId, playback !== 'saved');
@@ -163,12 +184,18 @@ export default function ReviewWorkspace({
   const bugs = usePlantedBugs(planted, model);
 
   const [note, setNote] = useState<{ text: string } | null>(null);
+  const say = useCallback((text: string) => setNote({ text }), []);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const shortcutsOpener = useRef<HTMLElement | null>(null);
   const showShortcuts = () => {
     shortcutsOpener.current = document.activeElement as HTMLElement | null;
     setShortcutsOpen(true);
   };
+  const shortcuts = useModule(shortcutsOpen, loadShortcutsDialog, (error) => {
+    console.error('The list of shortcuts could not be loaded:', error);
+    setShortcutsOpen(false);
+    void notify('error', 'The list of shortcuts could not be loaded. Try again.');
+  });
   const shortcutsEnabled = useShortcutsEnabled();
   const { style: widthStyle } = useSheetWidth();
 
@@ -300,8 +327,9 @@ export default function ReviewWorkspace({
   /* ---- Filters ---- */
 
   const applyFilters = (next: FindingFilters) => {
-    const shown = filterFindings(model, next);
+    const shown = filterFindings(model, next, account?.statusOf);
     setFilters(next);
+    setFilteredBy(account && { statusOf: account.statusOf });
     setNote({ text: hasFilters(next) ? `${pluralise(shown.length, 'finding')} shown` : 'All findings shown' });
     // The address still names the finding that an empty list left without a row.
     if (shown.length === 0 || shown.some((view) => view.finding.id === (selectedId ?? hashId))) return;
@@ -377,6 +405,11 @@ export default function ReviewWorkspace({
     c: () => void copySelected(),
     a: toggleActivity,
     '?': showShortcuts,
+    ...(account !== null &&
+      selectedId !== null && {
+        r: () => account.toggleStatus(selectedId, 'resolved'),
+        d: () => account.toggleStatus(selectedId, 'dismissed'),
+      }),
   });
 
   /* ---- Focus ---- */
@@ -438,6 +471,7 @@ export default function ReviewWorkspace({
           'lg:shadow-[inset_-1px_0_0_var(--border)]',
           // Focus must not land under the tool row and the filters, which stick inside the sheet.
           'lg:scroll-pt-[calc(var(--bars)+2*var(--panebar-h))]',
+          account?.sheet != null && 'lg:scroll-pb-11',
         )}
       >
         <SheetTools running={running} offerRunAgain={finished} shareId={shareId} actions={sheetActions} />
@@ -507,12 +541,14 @@ export default function ReviewWorkspace({
             source={source}
             selectedId={selectedId}
             landing={running}
+            account={account}
             onOpen={openRow}
             onStep={(by) => void step(by, 'row')}
           />
         ) : (
           <EmptyList model={model} filtered={filtered} spaced={!anyFinding} onClear={clearFilters} />
         )}
+        {account?.sheet}
         <div className="shrink-0 pt-2 pr-2.5 pb-5 pl-2 empty:hidden md:pr-3.5 md:pl-3">
           <LeftOutList
             leftOut={model.leftOut}
@@ -522,7 +558,7 @@ export default function ReviewWorkspace({
             onOpenChange={setLeftOutOpen}
             onOpenFinding={openFinding}
           />
-          <RunDetails model={model} saved={saved} notSaved={notSaved} />
+          <RunDetails model={model} saved={saved} notSaved={notSaved} listed={listed} />
         </div>
         <div className="mt-auto shrink-0 px-4 pt-4 pb-3.5 md:px-5 pointer-coarse:max-lg:hidden">
           {/* Nobody presses a key on a screen without a keyboard. */}
@@ -583,6 +619,7 @@ export default function ReviewWorkspace({
               running={running}
               wrap={wrap}
               order={ranHere ? 'path' : 'severity'}
+              account={account}
             />
           </TabsContent>
           {/*
@@ -641,13 +678,30 @@ export default function ReviewWorkspace({
         />
       )}
       <Announcer model={model} playback={playback} note={note} />
-      <ShortcutsDialog
-        open={shortcutsOpen}
-        enabled={shortcutsEnabled}
-        hasActivity={model.timeline !== null}
-        opener={shortcutsOpener}
-        onOpenChange={setShortcutsOpen}
-      />
+      {shortcuts !== null && (
+        <shortcuts.default
+          open={shortcutsOpen}
+          enabled={shortcutsEnabled}
+          hasActivity={model.timeline !== null}
+          hasAccount={account !== null}
+          opener={shortcutsOpener}
+          onOpenChange={setShortcutsOpen}
+        />
+      )}
+      {shareId !== null && (
+        <AccountReviewLoader
+          key={shareId}
+          shareId={shareId}
+          running={running}
+          target={target}
+          findings={model.kept}
+          mode={model.multiAgent ? 'multi-agent' : 'single-agent'}
+          inHistory={inHistory}
+          onChange={setAccount}
+          onListed={setListed}
+          onSay={say}
+        />
+      )}
     </div>
   );
 }
@@ -747,11 +801,12 @@ function scrollSheetTo(sheet: HTMLElement | null, row: HTMLElement): void {
   if (sheet === null || sheet.scrollHeight <= sheet.clientHeight) return;
   const view = sheet.getBoundingClientRect();
   const box = row.getBoundingClientRect();
-  // The two bars that stick at the top of it.
-  const bars = [sheet.firstElementChild, sheet.querySelector('[data-filter-bar]')];
-  const top = view.top + bars.reduce((height, bar) => height + (bar?.getBoundingClientRect().height ?? 0), 0);
+  // The two bars that stick at the top of it, and the owner's at the bottom.
+  const heightOf = (bar: Element | null) => bar?.getBoundingClientRect().height ?? 0;
+  const top = view.top + heightOf(sheet.firstElementChild) + heightOf(sheet.querySelector('[data-filter-bar]'));
+  const bottom = view.bottom - heightOf(sheet.querySelector('[data-post-bar]'));
   if (box.top < top) sheet.scrollTop -= top - box.top;
-  else if (box.bottom > view.bottom) sheet.scrollTop += box.bottom - view.bottom;
+  else if (box.bottom > bottom) sheet.scrollTop += box.bottom - bottom;
 }
 
 /**

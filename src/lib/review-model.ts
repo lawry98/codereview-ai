@@ -23,6 +23,7 @@ import {
   type SandboxProofStatus,
 } from '@/core/sandbox/types';
 import { SPECIALIST_IDS } from '@/core/agent/specialists';
+import type { FindingStatus } from '@/lib/account-protocol';
 import { CATEGORIES, categoryLabel, SEVERITIES, SEVERITY_LABELS } from '@/lib/categories';
 import { fileName, pluralise, stopReasonNote } from '@/lib/format';
 import {
@@ -604,13 +605,19 @@ export interface FindingFilters {
   /** Paths; `NO_FILE` stands for findings that name no file. */
   file: ReadonlySet<string>;
   status: ReadonlySet<StatusFilter>;
+  /** What the owner of the review made of a finding. It counts only where the statuses are given. */
+  handled: ReadonlySet<FindingStatus>;
 }
+
+/** The status a finding has in the account of the review's owner. */
+export type StatusOf = (findingId: string) => FindingStatus;
 
 export const NO_FILTERS: FindingFilters = Object.freeze({
   severity: new Set<Severity>(),
   category: new Set<string>(),
   file: new Set<string>(),
   status: new Set<StatusFilter>(),
+  handled: new Set<FindingStatus>(),
 });
 
 /** The file-filter value of findings without a file. */
@@ -618,12 +625,13 @@ export const NO_FILE = '';
 
 export type FilterOption = { value: string; label: string; count: number };
 
-/** `status: []` and `file: []` mean the run has nothing to choose there: hide that menu. */
+/** `status: []`, `file: []` and `handled: []` mean there is nothing to choose: hide that menu. */
 export interface FilterOptions {
   severity: FilterOption[];
   category: FilterOption[];
   file: FilterOption[];
   status: FilterOption[];
+  handled: FilterOption[];
 }
 
 /** The word for each status, in menu order. */
@@ -638,6 +646,13 @@ export const STATUS_LABELS: Readonly<Record<StatusFilter, string>> = {
   unchecked: 'Not checked yet',
   merged: 'Merged',
   dropped: 'Dropped by verifier',
+};
+
+/** The word for each status an owner can give, in menu order. */
+export const HANDLED_LABELS: Readonly<Record<FindingStatus, string>> = {
+  open: 'Open',
+  resolved: 'Resolved',
+  dismissed: 'Dismissed',
 };
 
 const STATUS_ORDER: readonly StatusFilter[] = [
@@ -658,9 +673,21 @@ export function verificationLabel(view: Pick<FindingView, 'verification' | 'merg
   return STATUS_LABELS[view.verification];
 }
 
-/** Rows to show: kept, plus merged or dropped ones only when `status` names them. In `compareFindings` order. */
-export function filterFindings(model: ReviewModel, filters: FindingFilters): FindingView[] {
-  const kept = model.kept.filter((view) => matches(view, filters) && matchesStatus(view, filters.status));
+/**
+ * Rows to show: kept, plus merged or dropped ones only when `status` names them. In `compareFindings` order. Without
+ * `statusOf` there is no account, and `handled` narrows nothing.
+ */
+export function filterFindings(model: ReviewModel, filters: FindingFilters, statusOf?: StatusOf): FindingView[] {
+  const { handled } = filters;
+  const byOwner = statusOf !== undefined && handled.size > 0;
+  const kept = model.kept.filter(
+    (view) =>
+      matches(view, filters) &&
+      matchesStatus(view, filters.status) &&
+      (!byOwner || handled.has(statusOf(view.finding.id))),
+  );
+  // Only a finding that was kept can be handled.
+  if (byOwner) return kept;
   const leftOut = model.leftOut.filter((view) => matches(view, filters) && matchesStatus(view, filters.status));
   return leftOut.length === 0 ? kept : [...kept, ...leftOut].sort(compareFindings);
 }
@@ -669,17 +696,18 @@ export function filterFindings(model: ReviewModel, filters: FindingFilters): Fin
  * Option counts per control, each ignoring its own filter. Severity and category list every value, zeros included;
  * file and status list the values that occur, plus any that is still selected, so it can always be cleared.
  */
-export function filterOptions(model: ReviewModel, filters: FindingFilters): FilterOptions {
+export function filterOptions(model: ReviewModel, filters: FindingFilters, statusOf?: StatusOf): FilterOptions {
+  const shown = (change: Partial<FindingFilters>) => filterFindings(model, { ...filters, ...change }, statusOf);
   const all = [...model.kept, ...model.leftOut];
 
-  const bySeverity = filterFindings(model, { ...filters, severity: NO_FILTERS.severity });
+  const bySeverity = shown({ severity: NO_FILTERS.severity });
   const severity = SEVERITIES.map((value) => ({
     value,
     label: SEVERITY_LABELS[value],
     count: countWhere(bySeverity, (view) => view.finding.severity === value),
   }));
 
-  const byCategory = filterFindings(model, { ...filters, category: NO_FILTERS.category });
+  const byCategory = shown({ category: NO_FILTERS.category });
   const categories = new Set<string>([...CATEGORIES, ...all.map((view) => view.finding.category)]);
   const category = [...categories].map((value) => ({
     value,
@@ -687,7 +715,7 @@ export function filterOptions(model: ReviewModel, filters: FindingFilters): Filt
     count: countWhere(byCategory, (view) => view.finding.category === value),
   }));
 
-  const byFile = filterFindings(model, { ...filters, file: NO_FILTERS.file });
+  const byFile = shown({ file: NO_FILTERS.file });
   const listed = filterFindings(model, { ...NO_FILTERS, status: leftOutOnly(filters.status) });
   const files = new Set<string>([...[...model.kept, ...listed].map(fileOf), ...filters.file]);
   const hasPaths = [...files].some((path) => path !== NO_FILE);
@@ -708,10 +736,19 @@ export function filterOptions(model: ReviewModel, filters: FindingFilters): Filt
     : values.map((value) => ({
         value,
         label: STATUS_LABELS[value],
-        count: filterFindings(model, { ...filters, status: new Set([value]) }).length,
+        count: shown({ status: new Set([value]) }).length,
       }));
 
-  return { severity, category, file, status };
+  const handled =
+    statusOf === undefined
+      ? []
+      : (Object.keys(HANDLED_LABELS) as FindingStatus[]).map((value) => ({
+          value,
+          label: HANDLED_LABELS[value],
+          count: shown({ handled: new Set([value]) }).length,
+        }));
+
+  return { severity, category, file, status, handled };
 }
 
 function matches(view: FindingView, { severity, category, file }: FindingFilters): boolean {

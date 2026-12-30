@@ -39,6 +39,10 @@ describe('what a page sends to the browser at first', () => {
     ['/evals', 'components/evals/CaseTable.tsx'],
     ['/evals', 'components/review/CodeBlock.tsx'],
     ['/r/[id]', 'components/RunReplay.tsx'],
+    ['/reviews', 'components/account/reviews/ReviewsPage.tsx'],
+    ['/pulls', 'components/account/pulls/PullsPage.tsx'],
+    ['/settings', 'components/account/settings/SettingsPage.tsx'],
+    ['/sign-in', 'components/account/SignInPanel.tsx'],
   ])('%s does not hold the schema library (%s)', (_page, entry) => {
     const packages = packagesFrom(entry);
     expect(packages.get('react')).toBeDefined();
@@ -46,6 +50,6 @@ describe('what a page sends to the browser at first', () => {
   });
 
   it('would find the library where it is', () => {
-    expect(packagesFrom('components/CreditsNotice.tsx').get('zod')).toBeDefined();
+    expect(packagesFrom('components/ByokPanel.tsx').get('zod')).toBeDefined();
   });
 });

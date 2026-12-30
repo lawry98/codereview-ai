@@ -91,7 +91,12 @@ describe.each(TEST_STORES)("notes on %s", (_kind, create) => {
   describe("status", () => {
     it("resolves, dismisses and opens again, and the history counts it", async () => {
       expect(await readRunNotes(test.store, ref)).toEqual({ entry: run, notes: {} });
-      expect(await setStatus("f1", "resolved")).toEqual({ status: "resolved", comments: [], posted: null });
+      expect(await setStatus("f1", "resolved")).toEqual({
+        status: "resolved",
+        statusAt: run.createdAt,
+        comments: [],
+        posted: null,
+      });
       expect(await setStatus("f2", "resolved")).toMatchObject({ status: "resolved" });
       expect(await setStatus("f4", "dismissed")).toMatchObject({ status: "dismissed" });
       expect(await tally()).toEqual([{ resolved: 2, dismissed: 1 }]);
@@ -99,10 +104,21 @@ describe.each(TEST_STORES)("notes on %s", (_kind, create) => {
       expect(await setStatus("f1", "dismissed")).toMatchObject({ status: "dismissed" });
       expect(await tally()).toEqual([{ resolved: 1, dismissed: 2 }]);
 
-      expect(await setStatus("f1", "open")).toEqual({ status: "open", comments: [], posted: null });
+      expect(await setStatus("f1", "open")).toEqual({ status: "open", statusAt: null, comments: [], posted: null });
       expect(await setStatus("f1", "open")).toMatchObject({ status: "open" });
       expect(await tally()).toEqual([{ resolved: 1, dismissed: 1 }]);
       expect(Object.keys((await notes()) ?? {}).sort()).toEqual(["f2", "f4"]);
+    });
+
+    it("says since when a finding is handled, and forgets it when the finding is opened again", async () => {
+      await setStatus("f1", "resolved");
+      ref.now = new Date(ref.now.getTime() + 60_000);
+      await comment("Another note does not change the date.");
+      expect((await notes())?.f1.statusAt).toBe(run.createdAt);
+      expect(await setStatus("f1", "dismissed")).toMatchObject({ statusAt: ref.now.toISOString() });
+      expect((await notes())?.f1.statusAt).toBe(ref.now.toISOString());
+      expect(await setStatus("f1", "open")).toMatchObject({ status: "open", statusAt: null });
+      expect((await notes())?.f1.statusAt).toBeNull();
     });
 
     it("keeps the comments of a finding whose status changes", async () => {
@@ -354,7 +370,12 @@ describe.each(TEST_STORES)("notes on %s", (_kind, create) => {
     it("marks findings as sent, then as posted", async () => {
       const mark = { accountId: ME, entry: run, findingIds: ["f1", "f2"], postId, now: test.now() };
       expect(await writePostedMarks(test.store, { ...mark, state: "unconfirmed", url: null })).toBe(true);
-      expect((await notes())?.f1).toEqual({ status: "open", comments: [], posted: { url: null, unconfirmed: true } });
+      expect((await notes())?.f1).toEqual({
+        status: "open",
+        statusAt: null,
+        comments: [],
+        posted: { url: null, unconfirmed: true },
+      });
       expect(await readPostedMarks(test.store, ref)).toEqual(
         new Map(["f1", "f2"].map((id) => [id, { v: 1, state: "unconfirmed", postId, at: run.createdAt, url: null }])),
       );

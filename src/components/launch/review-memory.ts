@@ -1,7 +1,13 @@
 import type { LaunchInputs } from '@/components/launch/LaunchScreen';
 import type { ShownReview } from '@/components/launch/use-review-session';
-import type { RunEvent } from '@/core/events';
+import type { ReviewMode, RunEvent } from '@/core/events';
 import { buildReviewModel, runningSnippetModel, type ReviewModel } from '@/lib/review-model';
+
+/** The inputs as the page keeps them. */
+export type StartInputs = Omit<LaunchInputs, 'reviewMode'> & {
+  /** Null until the visitor touches the switch or starts a review: it stands as their account says, or off. */
+  reviewMode: ReviewMode | null;
+};
 
 /** What a review that is still going has reported so far; no events for pasted code. */
 interface Unfinished {
@@ -14,7 +20,7 @@ interface Unfinished {
  * long as this page load: nothing is written to Web Storage, and the visitor's API key is not among them.
  */
 let review: { shown: ShownReview; unfinished: Unfinished | null } | null = null;
-let inputs: LaunchInputs | null = null;
+let inputs: StartInputs | null = null;
 
 export function rememberReview(shown: ShownReview | null, unfinished: Unfinished | null): void {
   review = shown === null ? null : { shown, unfinished };
@@ -33,11 +39,11 @@ function stoppedModel({ events, simulated }: Unfinished): ReviewModel {
 }
 
 /** The multi-agent switch is not kept either: a slower review is chosen anew on every visit. */
-export function rememberInputs(current: LaunchInputs): void {
-  inputs = { ...current, byok: null, reviewMode: 'single-agent' };
+export function rememberInputs(current: StartInputs): void {
+  inputs = { ...current, byok: null, reviewMode: null };
 }
 
-export function recallInputs(): LaunchInputs | null {
+export function recallInputs(): StartInputs | null {
   return inputs;
 }
 

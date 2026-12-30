@@ -3,8 +3,9 @@ import type { MouseEvent } from 'react';
 import { findingHeadline } from '@/core/review/title';
 import FindingState from '@/components/review/FindingState';
 import SeverityMark from '@/components/review/SeverityMark';
+import type { Handled } from '@/components/workspace/handled';
 import { SEVERITY_LABELS } from '@/lib/categories';
-import type { FindingView } from '@/lib/review-model';
+import { HANDLED_LABELS, type FindingView } from '@/lib/review-model';
 import { cn } from '@/lib/utils';
 
 /** A closed note: one line in the code's place that opens it. A plain link, so it also works without JavaScript. */
@@ -14,6 +15,7 @@ export default function FindingStub({
   showMark = false,
   flagged = null,
   place = null,
+  handled = null,
   onClick,
   className,
 }: {
@@ -26,6 +28,8 @@ export default function FindingStub({
   flagged?: string | null;
   /** Its lines, when they are not among the code around it. */
   place?: string | null;
+  /** What its owner made of it: that word stands in place of what the checks said. */
+  handled?: Handled | null;
   onClick?: (event: MouseEvent) => void;
   className?: string;
 }) {
@@ -47,7 +51,7 @@ export default function FindingStub({
     >
       {showMark && <SeverityMark severity={severity} className="absolute left-[calc((var(--gutter-mark)-12px)/2)]" />}
       <span className={cn('min-w-0 flex-1', flagged === null ? 'truncate' : 'flex gap-x-3 @max-[760px]/pane:flex-col')}>
-        <span className={flagged === null ? undefined : 'min-w-0 truncate'}>
+        <span className={cn(flagged !== null && 'min-w-0 truncate', handled !== null && 'text-muted-foreground')}>
           <span className="sr-only">
             {SEVERITY_LABELS[severity] ?? severity} finding {id}:
           </span>{' '}
@@ -68,7 +72,13 @@ export default function FindingStub({
           <span className="whitespace-nowrap text-muted-foreground @max-[600px]/pane:sr-only">{place}</span>{' '}
         </>
       )}
-      <FindingState view={view} className="whitespace-nowrap" />
+      {handled === null ? (
+        <FindingState view={view} className="whitespace-nowrap" />
+      ) : (
+        <span data-handled={handled} className="whitespace-nowrap text-muted-foreground">
+          {HANDLED_LABELS[handled]}
+        </span>
+      )}
     </a>
   );
 }

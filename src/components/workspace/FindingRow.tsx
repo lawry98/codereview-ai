@@ -1,13 +1,15 @@
 'use client';
 
 import { memo } from 'react';
+import { MessageSquare } from 'lucide-react';
 
 import FindingState from '@/components/review/FindingState';
 import SeverityMark from '@/components/review/SeverityMark';
+import type { Handled } from '@/components/workspace/handled';
 import { findingHeadline } from '@/core/review/title';
 import { categoryLabel, SEVERITY_LABELS } from '@/lib/categories';
 import { formatLines, formatShortLocation } from '@/lib/format';
-import type { FindingView } from '@/lib/review-model';
+import { HANDLED_LABELS, type FindingView } from '@/lib/review-model';
 import { cn } from '@/lib/utils';
 
 /**
@@ -19,12 +21,21 @@ function FindingRow({
   selected,
   landing,
   flagged,
+  location: longLocation = null,
+  handled = null,
+  commented = false,
   onOpen,
 }: {
   view: FindingView;
   selected: boolean;
   /** The line it is about, for a finding that has the same words as another one in the list. */
   flagged: string | null;
+  /** Its place with more of the path, when the short one is also that of a row with the same words. */
+  location?: string | null;
+  /** What its owner made of it. That word stands in place of what the checks said, which the note still has. */
+  handled?: Handled | null;
+  /** Its owner wrote something about it. */
+  commented?: boolean;
   /** It arrived just now: its background fades in from the selection colour, once. */
   landing: boolean;
   /** `byKeyboard`: opened with Enter (or by assistive technology), so focus goes along. */
@@ -33,7 +44,7 @@ function FindingRow({
   const { finding } = view;
   const location =
     finding.file !== null ? (
-      <code className="min-w-0 truncate font-mono">{formatShortLocation(finding.file, finding.line)}</code>
+      <code className="min-w-0 truncate font-mono">{longLocation ?? formatShortLocation(finding.file, finding.line)}</code>
     ) : finding.line !== null ? (
       <span>{formatLines(finding.line, null)}</span>
     ) : null;
@@ -62,7 +73,13 @@ function FindingRow({
           <SeverityMark severity={finding.severity} />
           <span className="sr-only">{SEVERITY_LABELS[finding.severity] ?? finding.severity}:</span>
         </span>{' '}
-        <span className={cn('text-base leading-5 [overflow-wrap:anywhere]', flagged === null ? 'line-clamp-2' : 'truncate')}>
+        <span
+          className={cn(
+            'text-base leading-5 [overflow-wrap:anywhere]',
+            flagged === null ? 'line-clamp-2' : 'truncate',
+            handled !== null && 'text-muted-foreground',
+          )}
+        >
           {findingHeadline(finding)}
         </span>{' '}
         {flagged !== null && (
@@ -71,7 +88,14 @@ function FindingRow({
           </>
         )}
         <span className="col-start-2 mt-[3px] flex gap-3 text-xs whitespace-nowrap text-muted-foreground">
-          {location} <span>{categoryLabel(finding.category)}</span> <FindingState view={view} />
+          {location} <span>{categoryLabel(finding.category)}</span>{' '}
+          {handled === null ? <FindingState view={view} /> : <span data-handled={handled}>{HANDLED_LABELS[handled]}</span>}{' '}
+          {commented && (
+            <span className="ml-auto flex items-center">
+              <MessageSquare aria-hidden className="size-3.5" />
+              <span className="sr-only">has your comments</span>
+            </span>
+          )}
         </span>
       </a>
     </li>

@@ -85,6 +85,9 @@ not change weight, so nothing moves.
   from 320px up, except code with wrapping off, the paste editor in one column and wide tables, inside themselves.
 - Notes and the `/evals` document are at most 60rem wide, so a figure or a button stays near what it belongs to. Lines of
   code take the whole pane.
+- **Account pages** have the same two planes (`AccountFrame`). Lists (`/reviews`, `/pulls`) have a splitter and keep the
+  gutter (`LIST_EDGES`): it holds severity marks beside the chart and pull request numbers, or stays empty. Documents
+  (`/settings`, `/sign-in`) have no splitter (`DOCUMENT_EDGES`, as `/evals`).
 - What can hold code or a path is `min-w-0` or `minmax(0,1fr)`, or a long line widens the page.
 - **Anything that sticks at the top of the window needs `stays-in-view`.** The page's scroll padding keeps anchors and
   focus below those bars (`--bars`); without the utility, a Tab into the bar itself scrolls the page by half a screen.
@@ -107,6 +110,8 @@ Severity owns colour, in one mark and one word. No tinted rows and no filled bad
 - **State** (`FindingState`) is one word group per finding: how it left the result ("Merged into f2", "Dropped by
   verifier"), else its proof ("Proven", "Reproduced", "Fix failed", "Not reproduced", "Inconclusive"), else its verdict
   ("Verified", "Not verified", "Not checked yet"). Only "Proven" has a colour, `pass`.
+- On a review of one's own, **Resolved** or **Dismissed** stands in place of the state, and the title is muted. The
+  counts, the score and the marks stay as they are: a dismissed finding is still a finding of that review.
 - A test that failed **before** the fix is good evidence: ink with a cross, not red. `fail` means that a run or a tool
   call failed.
 - **Category** is plain muted text. **Score** is a figure without a colour; its word is in Run details.
@@ -118,32 +123,50 @@ Severity owns colour, in one mark and one word. No tinted rows and no filled bad
 
 | Folder | What is in it |
 | --- | --- |
-| `ui/` | Primitives on Radix UI: `Button`, `Input` (and `fieldClasses` for a native select), `Select`, `Switch`, `Tabs`, `DropdownMenu`, `Dialog`, `Tooltip`, `Disclosure`, `Skeleton`, `Toaster`, `RunningDot` |
-| `shell/` | `Header`, `SkipLink`, `ThemeMenu`, `FooterNote` (one is visible per page: at the end of the sheet, or of the page in one column), `HistoryGuard` (draws nothing: after a reload it loads older history entries of a review anew, see [`lib/history-place.ts`](../src/lib/history-place.ts)) |
+| `ui/` | Primitives on Radix UI: `Button`, `Input` (and `fieldClasses` for a native select), `Select`, `Switch`, `Checkbox`, `Textarea`, `Tabs`, `DropdownMenu`, `Dialog`, `Tooltip`, `Disclosure`, `Skeleton`, `Toaster`, `RunningDot` |
+| `shell/` | `Header`, `AccountControl` (the account links beside the wordmark, "Sign in", the account menu), `SkipLink`, `ThemeMenu`, `FooterNote` (one is visible per page: at the end of the sheet, or of the page in one column), `HistoryGuard` (draws nothing: after a reload it loads older history entries of a review anew, see [`lib/history-place.ts`](../src/lib/history-place.ts)) |
 | `review/` | Atoms: `SeverityMark`, `SeverityLabel`, `FindingState`, `SimulatedNote`, `CodeBlock`, `Kbd` |
 | `launch/` | The start page |
 | `workspace/` | `ReviewWorkspace` and its parts. It takes a `ReviewModel` and a `WorkspaceSource`, so live runs, replays, saved runs and snippets are the same screen |
 | `source/` | `SourcePane`: code with findings, for a demo, a snippet and a pull request's diff alike, or the report by file (`GitHubReport`) when there is no code. `GitHubLinks` makes every link to a file or its lines |
 | `activity/` | `ActivityView`: every step and tool call |
+| `account/` | Shared: `AccountFrame`, `SignInPanel` (the whole page for somebody who is not signed in), `SignInButton`, `FactRow` (one line of a document: what, its text, its control), `ChoiceRows` (one of several: rows beside the pane, a menu in one column), `SearchField`, `TimeAgo`, and `states.tsx` (below). Then a folder per page (`reviews/`, `pulls/`, `settings/`) and `review/` for the notes and the post dialog on a review |
 
-**Button.** One `primary` per view, for the action the view is for. `outline` for other actions, `quiet` in bars and rows,
-`icon` with an `aria-label`. `link` reads as text: with `size="sm"` when it stands by itself (it then has a 44px touch
-area), without a size inside a sentence. `loading` keeps the focus and ignores clicks; change the label too.
+**Button.** One `primary` per view, for the action the view is for. `outline` for other actions, `quiet` in bars and
+rows, `icon` with an `aria-label`. `link` reads as text: with `size="sm"` when it stands by itself (it then has a 44px
+touch area), without a size inside a sentence. `loading` keeps the focus and ignores clicks; change the label too. No
+button is red: one that deletes says what it deletes, stands in a dialog that says what goes with it, and Cancel has the
+focus.
 
 **Disclosure** (a native `details`) for what most readers skip: it works with find in page and without JavaScript.
-**Dialog** for what stands apart from the page: the list of shortcuts, a link to copy by hand. **Tooltip** never holds the
-only copy of something. **Copy buttons** answer in place: `useCopy` with `CopyLabel` ("Copied" for 1.5 seconds) or a check
-icon, and `CopiedStatus` for screen readers. **Toast** only for what has no control on screen (the `c` key, free runs left);
-an error stands beside the control that caused it, in the same words once. Toasts are at the bottom, because Stop and New
-review are at the top, and they are no tab stops.
+**Dialog** for what stands apart from the page: the list of shortcuts, a link to copy by hand, the question before
+something is deleted, and posting to GitHub in its three steps. While it deletes or posts it cannot be closed.
+**Tooltip** never holds the only copy of something. **Copy buttons** answer in place: `useCopy` with `CopyLabel`
+("Copied" for 1.5 seconds) or a check icon, and `CopiedStatus` for screen readers. **Toast** only for what has no
+control on screen (the keys `c`, `r` and `d`, free runs left, a sign-out that failed); an error stands beside the
+control that caused it, in the same words once. Toasts are at the bottom, because Stop and New review are at the top,
+and they are no tab stops.
 
-**On demand.** What a first view does not show loads later: `LazyActivityView`, `LazyImprovedCode` and, on the start page,
-`LazyReviewWorkspace` (all made with [`source/on-demand.tsx`](../src/components/source/on-demand.tsx)), the theme menu, the
-toaster (use `notify`), the highlighter with its grammars, the changed words, the schemas that check a stream, a recording
-and the example list, and on `/r/[id]` the `Replayer` and the planted bugs. Client code imports no values from a schema
-module it does not need: they bring the whole schema library ([`client-code.test.ts`](../src/app/client-code.test.ts)
-checks `/evals` and `/r/[id]`). `npm run e2e` fails when a page's first JavaScript passes its limit in
-[`scripts/e2e/size.mjs`](../scripts/e2e/size.mjs).
+**States of an account page** (`account/states.tsx`). The heading and the fixed controls are there at once. `Loading`
+shows skeletons after 200ms, in the size of what comes, and says once what loads. `LoadFailed` stands where the content
+is missing, with "Try again" or a new sign-in; `EmptyPane` says what to do next; `SignInNotice` takes the place of
+everything private when the sign-in is over. Private content is mounted only while `useAccountPage` says `signed_in`,
+and goes with it.
+
+**Chart** (`account/reviews/LaneChart`). One lane per severity on one scale, with the mark and the word beside it, a
+number at each column instead of an axis, and the same numbers in a table below. A chart must read without its colours.
+
+**On demand.** What a first view does not show loads later: `LazyActivityView`, `LazyImprovedCode` and, on the start
+page, `LazyReviewWorkspace` (all made with [`source/on-demand.tsx`](../src/components/source/on-demand.tsx)), the theme
+menu and the account menu (`use-menu-on-demand.ts`), the list of shortcuts and the link to copy by hand
+(`use-module.ts`), the toaster (use `notify`), the highlighter with its grammars, the changed words, the schemas that
+check a stream, a recording and the example list, and on `/r/[id]` the `Replayer` and the planted bugs. Client code
+imports no values from a schema module it does not need: they bring the whole schema library
+([`client-code.test.ts`](../src/app/client-code.test.ts) checks every page but the start page). Pages that everybody
+opens load account code only in a browser where somebody signed in: they ask `mayBeSignedIn()`
+([`shell/sign-in-hint.ts`](../src/components/shell/sign-in-hint.ts)) first. The exception is the header's own part,
+which elsewhere comes when the browser is idle; the header leaves room for it, so nothing moves. `npm run e2e` fails
+when a page's first JavaScript passes its limit in [`scripts/e2e/size.mjs`](../scripts/e2e/size.mjs).
 
 **Text** comes from [`lib/format.ts`](../src/lib/format.ts) (locations, durations, dates, plurals, cost) and
 [`lib/categories.ts`](../src/lib/categories.ts), so a value looks the same everywhere. What a finding is called in a list,
@@ -220,5 +243,6 @@ the flow. Errors say what happened and what to do next. Never tell a visitor to 
 | Use tokens and check both themes | Use a raw colour or a palette class such as `red-500` |
 | Say what is known: "Not verified", "Stopped early" | Show progress, cost or certainty that nobody measured |
 | Ask `ReviewModel` | Read run events in a component |
+| Say to whom something is visible: "Only you can see this." | Tell a stranger that a review has notes |
 | Add `stays-in-view` to a new sticky bar | Animate a height, or scroll smoothly |
 | Name a test's target by role, name or `data-` hook | Query colour or layout classes |

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
 import FieldError from '@/components/launch/FieldError';
 import { Button } from '@/components/ui/button';
@@ -31,6 +31,8 @@ export interface ReviewFormProps {
   onSubmit: (url: string, target: ReviewTarget) => void;
   onStop: () => void;
   state: StartState;
+  /** Below the field, instead of addresses to try. */
+  hint?: ReactNode;
   /** Why the review of this URL was refused, until the URL changes. */
   refusal?: string | null;
   /** Id of the text that describes Review: the multi-agent note while that is on, or why Review is blocked. */
@@ -61,6 +63,7 @@ export default function ReviewForm({
   onSubmit,
   onStop,
   state,
+  hint = null,
   refusal = null,
   describedBy,
 }: ReviewFormProps) {
@@ -124,7 +127,7 @@ export default function ReviewForm({
           data-launch-control="url"
           aria-invalid={invalid !== null}
           aria-describedby={hasError ? `${errorId} ${hintId}` : hintId}
-          className="min-w-44 flex-1 font-mono text-code max-md:basis-full"
+          className="min-w-[min(11rem,100%)] flex-1 font-mono text-code max-md:basis-full"
         />
         <Button
           type="submit"
@@ -150,15 +153,19 @@ export default function ReviewForm({
       )}
 
       <p id={hintId} className="mt-2 text-sm text-muted-foreground">
-        Public repositories on github.com. Try{' '}
-        <ExampleTarget url={EXAMPLE_TARGETS.pullRequest} disabled={state !== 'ready'} onRun={runExample}>
-          a pull request
-        </ExampleTarget>{' '}
-        or{' '}
-        <ExampleTarget url={EXAMPLE_TARGETS.repository} disabled={state !== 'ready'} onRun={runExample}>
-          a repository
-        </ExampleTarget>
-        .
+        {hint ?? (
+          <>
+            Public repositories on github.com. Try{' '}
+            <ExampleTarget url={EXAMPLE_TARGETS.pullRequest} disabled={state !== 'ready'} onRun={runExample}>
+              a pull request
+            </ExampleTarget>{' '}
+            or{' '}
+            <ExampleTarget url={EXAMPLE_TARGETS.repository} disabled={state !== 'ready'} onRun={runExample}>
+              a repository
+            </ExampleTarget>
+            .
+          </>
+        )}
       </p>
     </form>
   );

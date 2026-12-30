@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import Home from '@/app/page';
+import { peekPendingStart, requestStart, takePendingStart } from '@/components/launch/pending-start';
 import { forgetReviewMemory } from '@/components/launch/review-memory';
 import { forgetServerInfo, HEALTH_ENDPOINT } from '@/components/launch/use-server-info';
 import { SNIPPET_SAMPLE } from '@/components/launch/snippet-sample';
@@ -15,6 +16,7 @@ import { createRunEmitter, type RunEvent, type RunEventInput } from '@/core/even
 import type { FindingWithId } from '@/core/review/schema';
 import { RUN_RECORDING_VERSION, RunRecordingSchema, type RunRecording } from '@/core/runs/recording';
 import type { DemoSourceBody } from '@/lib/demo-source';
+import { SIGNED_IN_COOKIE, type Viewer } from '@/lib/account-protocol';
 import { openAddressOfEntry } from '@/lib/history-place';
 import {
   ANALYZE_ENDPOINT,
@@ -32,6 +34,7 @@ import {
 } from '@/lib/run-protocol';
 import { encodeSseEvent, encodeSseFrame, SSE_CONTENT_TYPE, SSE_HEARTBEAT_FRAME } from '@/lib/sse';
 import { START_TITLE } from '@/lib/page-titles';
+import { setClientSession } from '@/lib/session-client';
 import { REVIEW_RUN_MESSAGES } from '@/lib/use-review-run';
 import { reviewedSource } from '@/test/run-fixtures';
 
@@ -241,6 +244,7 @@ afterEach(() => {
   resetDemoSources();
   forgetReviewMemory();
   forgetServerInfo();
+  takePendingStart();
   window.history.replaceState(null, '', '/');
 });
 
@@ -1998,5 +2002,151 @@ describe('Multi-agent review', () => {
     expect(document.body.innerHTML).not.toContain(BYOK_KEY);
     expect(setItem).not.toHaveBeenCalled();
     expect(document.cookie).not.toContain(BYOK_KEY);
+  });
+});
+
+describe('A review that another page asks for', () => {
+  const ASKED = { url: 'https://github.com/acme/api/pull/418', mode: 'multi-agent' } as const;
+  const push = vi.fn<(href: string) => void>();
+  /** What `/pulls` does before the start page opens. */
+  function ask(credits: CreditsStatusBody | null = null) {
+    push.mockReset();
+    requestStart({ ...ASKED, credits }, push);
+    expect(push).toHaveBeenCalledExactlyOnceWith('/');
+  }
+
+  it('starts by itself as if it had been entered here, once', async () => {
+    ask();
+    const held = holdReview([]);
+    const { unmount } = render(<Home />);
+    // The fields are right from the first view on.
+    expect(urlInput()).toHaveValue(ASKED.url);
+    expect(multiAgentSwitch()).toBeChecked();
+
+    expect(await screen.findByRole('button', { name: 'Starting' })).toHaveFocus();
+    expect(sentBody(apiMock.mock.calls[0])).toMatchObject({ url: ASKED.url, mode: 'multi-agent' });
+    held.send(STEPS.slice(0, 1));
+    expect(await openReview()).toHaveTextContent('acme/api#418');
+    unmount();
+
+    render(<Home />);
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
+    expect(apiMock).toHaveBeenCalledTimes(1);
+    expect(peekPendingStart()).toBeNull();
+  });
+
+  it('is refused beside the field, like any other', async () => {
+    ask();
+    apiMock.mockResolvedValueOnce(jsonResponse({ error: 'Only public repositories can be reviewed here.' }, 404));
+    render(<Home />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Only public repositories can be reviewed here.');
+    expect(urlInput()).toHaveFocus();
+    expect(urlInput()).toHaveValue(ASKED.url);
+  });
+
+  it('opens the form for an own key when no free runs are left, and spends nothing', async () => {
+    creditsBody = { ...creditsStatus(0), resetAt: '2099-01-02T00:00:00.000Z' };
+    ask(creditsBody);
+    render(<Home />);
+    await waitFor(() => expect(screen.getByLabelText('API key')).toHaveFocus());
+    expect(urlInput()).toHaveValue(ASKED.url);
+    expect(apiMock).not.toHaveBeenCalled();
+  });
+
+  it('takes the place of a finished review that is open here, without opening the page again', async () => {
+    const user = userEvent.setup();
+    render(<Home />);
+    apiMock.mockResolvedValueOnce(liveRunResponse({}, [savedFrame(SHARE_ID)]));
+    await submitUrl(user, PR_URL);
+    await openReview();
+    await waitFor(() => expect(window.location.pathname).toBe(`/r/${SHARE_ID}`));
+
+    const held = holdReview([]);
+    push.mockReset();
+    act(() => requestStart(ASKED, push));
+    expect(push).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: 'Starting' })).toHaveFocus();
+    expect(urlInput()).toHaveValue(ASKED.url);
+    expect(window.location.pathname).toBe('/');
+    held.send(STEPS.slice(0, 1));
+    expect(await openReview()).toHaveTextContent('acme/api#418');
+  });
+
+  it('is forgotten when the start page did not open in time', () => {
+    ask();
+    vi.setSystemTime(Date.now() + 31_000);
+    render(<Home />);
+    expect(urlInput()).toHaveValue('');
+    expect(peekPendingStart()).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it('never comes from an address', async () => {
+    window.history.replaceState(null, '', `/?url=${encodeURIComponent(PR_URL)}&mode=multi-agent&start=1#${PR_URL}`);
+    render(<Home />);
+    await examplePane();
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
+    expect(urlInput()).toHaveValue('');
+    expect(multiAgentSwitch()).not.toBeChecked();
+    expect(apiMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('For somebody who is signed in', () => {
+  const OCTOCAT: Viewer = { login: 'octocat', github: 'connected', reviewMode: 'multi-agent' };
+  const signIn = (viewer: Viewer = OCTOCAT) => act(() => setClientSession({ state: 'signed_in', viewer }));
+
+  beforeEach(() => {
+    document.cookie = `${SIGNED_IN_COOKIE}=1`;
+    setClientSession({ state: 'unknown' });
+  });
+  afterEach(() => {
+    document.cookie = `${SIGNED_IN_COOKIE}=; max-age=0`;
+    setClientSession({ state: 'unknown' });
+  });
+
+  it('the line under the address leads to their pull requests, and the switch stands as their account says', async () => {
+    render(<Home />);
+    expect(screen.getByRole('button', { name: /^Try a pull request/ })).toBeInTheDocument();
+    signIn();
+    expect(await screen.findByRole('link', { name: 'your pull requests' })).toHaveAttribute('href', '/pulls');
+    expect(screen.queryByRole('button', { name: /^Try a pull request/ })).not.toBeInTheDocument();
+    expect(urlInput()).toHaveAccessibleDescription(
+      'Public repositories on github.com, or pick one of your pull requests.',
+    );
+    expect(multiAgentSwitch()).toBeChecked();
+    // Everything of the account goes with the sign-in.
+    act(() => setClientSession({ state: 'signed_out' }));
+    expect(screen.queryByRole('link', { name: 'your pull requests' })).not.toBeInTheDocument();
+    expect(multiAgentSwitch()).not.toBeChecked();
+  });
+
+  it('the account does not move a switch that was touched, nor one that a review was started with', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<Home />);
+    await user.click(multiAgentSwitch());
+    await user.click(multiAgentSwitch());
+    signIn();
+    await screen.findByRole('link', { name: 'your pull requests' });
+    expect(multiAgentSwitch()).not.toBeChecked();
+    unmount();
+
+    forgetReviewMemory();
+    act(() => setClientSession({ state: 'unknown' }));
+    holdReview([]);
+    render(<Home />);
+    await submitUrl(user, PR_URL);
+    signIn();
+    await screen.findByRole('link', { name: 'your pull requests' });
+    expect(multiAgentSwitch()).not.toBeChecked();
+    expect(sentBody(apiMock.mock.calls[0])).not.toHaveProperty('mode', 'multi-agent');
+  });
+
+  it('nothing is loaded in a browser where nobody signed in', async () => {
+    document.cookie = `${SIGNED_IN_COOKIE}=; max-age=0`;
+    render(<Home />);
+    signIn();
+    await examplePane();
+    expect(screen.queryByRole('link', { name: 'your pull requests' })).not.toBeInTheDocument();
   });
 });

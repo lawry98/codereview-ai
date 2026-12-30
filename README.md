@@ -25,6 +25,8 @@ finding is verified. Regenerate it with `npm run demo:gif`; the silent footage i
 - **Deploys go through Vercel's Git integration** (every push to `master`), but no live run with a real AI key has
   been checked there yet. **The GitHub App is not registered**, no MCP client has
   connected yet, and **nothing is published** (npm, MCP Registry, GitHub Marketplace).
+- **Accounts are tested only against fakes**: nobody has signed in through the real GitHub, and nothing has been posted
+  there. They are off until you set them up; the [first tests](docs/GITHUB_APP.md#first-tests) are listed.
 - **Sandbox proofs are tested only against fakes**: no Docker daemon or Vercel credentials were available.
 - The live checks that remain, with exact steps, are listed in [`.orchestrator/FOLLOWUPS.md`](.orchestrator/FOLLOWUPS.md).
 
@@ -47,6 +49,9 @@ finding is verified. Regenerate it with `npm run demo:gif`; the silent footage i
   keys and bundled recordings you can replay with no key and no credits.
 - **Share links** (`/r/<id>`) open any saved run on its result and can replay it step by step. A finished review takes
   that address, so a reload keeps it.
+- **Accounts (optional, sign-in with GitHub):** a history of your reviews with figures over time, reviews started from
+  your pull requests, private notes and Resolve or Dismiss on findings, and chosen findings posted to the pull request
+  in your name after a preview of the exact text.
 - **Private repositories** are for the CLI, the local MCP server and the GitHub App. The website and the hosted MCP
   endpoint refuse them, because anyone can call those and the server's `GITHUB_TOKEN` may read private code.
 - **Free-run credits and bring-your-own-key** keep a public demo's spend capped.
@@ -82,7 +87,7 @@ flowchart TD
     evals["Evals and the /evals page"]
     report["RunReport: CLI output, MCP result, GitHub App review"]
   end
-  store[("KeyValueStore: memory or Upstash (credits, share links, App claims)")]
+  store[("KeyValueStore: memory or Upstash (credits, share links, App claims, accounts)")]
   web --> entry
   cli --> entry
   mcp --> entry
@@ -109,7 +114,8 @@ flowchart TD
 - **One event stream.** Every step emits typed `RunEvent`s (`src/core/events.ts`); the review page, recordings, share links, evals and `RunReport` all read it.
 - **Untrusted input is fenced.** Code, diffs, file names and PR text reach a model only inside untrusted-data fences.
 - **Agents are read-only;** PR code and model-written tests run only inside a sandbox.
-- **Only the GitHub App writes to GitHub:** one `COMMENT` review per pull request head commit, never an approval.
+- **Two things write to GitHub,** and only as comments, never an approval: the GitHub App, one review per pull request
+  head commit, and a signed-in person who has seen the exact text and pressed **Post**.
 
 ## Evals
 
@@ -170,7 +176,8 @@ second the remote endpoint every deployment serves. Setup, auth and output: [doc
 Needs a public deployment. Register an App by hand with the values in [`app.yml`](app.yml) (webhook
 `https://<your-deployment>/api/github/webhook`), set `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` and
 `GITHUB_APP_WEBHOOK_SECRET`, install it on a repository and open a pull request. It is not registered anywhere yet.
-Guide, security model and troubleshooting: [docs/GITHUB_APP.md](docs/GITHUB_APP.md).
+Guide, security model and troubleshooting: [docs/GITHUB_APP.md](docs/GITHUB_APP.md). The same App can let people
+[sign in to the website](docs/GITHUB_APP.md#sign-in-for-the-web-app).
 
 ### Deploy your own
 
@@ -190,10 +197,11 @@ The main variables (all optional):
 | --- | --- |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `AI_PROVIDER` | Real reviews; unset `AI_PROVIDER` picks the provider whose key is set, else Mock. |
 | `GITHUB_TOKEN` | Read-only GitHub token: a higher rate limit, and private repositories in the CLI and the local MCP server. |
-| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Shared store for credits and share links (otherwise per-instance memory). |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Shared store for credits, share links and accounts (otherwise per-instance memory). |
 | `DEMO_SIGNING_SECRET`, `RATE_LIMIT_PER_DAY`, `DEMO_DAILY_LIMIT` | Free-run credit cookie signing and caps. |
 | `SANDBOX_PROVIDER` | `auto`, `docker`, `vercel` or `off` for sandbox proofs. |
 | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET` | Turn on the GitHub App webhook. |
+| `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `SESSION_SECRET` | Turn on accounts; in production with `PUBLIC_BASE_URL` and Upstash. |
 | `MCP_AUTH_TOKEN` | Bearer token for `/api/mcp` (unset: open, one demo credit per review call). |
 
 Every variable, with defaults: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#environment-variables) and
@@ -223,12 +231,12 @@ in front of live scripts behind an HTTPS proxy. `GET /api/health` reports the ac
 
 | Doc | What is in it |
 | --- | --- |
-| [docs/WEB_APP.md](docs/WEB_APP.md) | Web app guide: demo, credits, BYOK, share links, PR reviews, multi-agent mode, sandbox proofs, HTTP API |
+| [docs/WEB_APP.md](docs/WEB_APP.md) | Web app guide: demo, credits, BYOK, share links, PR reviews, accounts, multi-agent mode, sandbox proofs, HTTP API |
 | [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) | The interface: colours, type, components, code surfaces, motion, accessibility rules |
 | [docs/UI_PROPOSALS.md](docs/UI_PROPOSALS.md) | Interface ideas that are not built, and what each would need |
 | [docs/CLI.md](docs/CLI.md) | The `codereview` command line |
 | [docs/MCP.md](docs/MCP.md) | The MCP server, local and remote |
-| [docs/GITHUB_APP.md](docs/GITHUB_APP.md) | Registering, configuring and running the GitHub App |
+| [docs/GITHUB_APP.md](docs/GITHUB_APP.md) | Registering, configuring and running the GitHub App, and sign-in for the website |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Every environment variable, hosting options, sandboxes, production checklist |
 | [evals/README.md](evals/README.md) | The benchmark: cases, matching, metrics, running it, results files |
 | [demo/README.md](demo/README.md) | Demo example format, authoring rules, recordings |
@@ -240,9 +248,11 @@ in front of live scripts behind an HTTPS proxy. `GET /api/health` reports the ac
 
 ```
 src/core/     framework-agnostic engine: agent (tools, loop, multi-agent, merge, verifier, RunReport), llm, source,
-              github (client, App), sandbox, review, store, runs (recordings, share links), demo, evals
-src/app/      Next.js pages (/, /r/[id], /evals) and API routes (analyze, review, runs, credits, demo, health, mcp, github)
-src/components/, src/lib/   UI: start screen, review workspace, source pane, activity, evals; SSE client, view model, hooks
+              github (client, App), sandbox, review, store, runs (recordings, share links), account, demo, evals
+src/app/      Next.js pages (/, /r/[id], /evals, and for accounts /sign-in, /reviews, /pulls, /settings) and API routes
+              (analyze, review, runs, credits, demo, health, mcp, github, auth, account)
+src/components/, src/lib/   UI: start screen, review workspace, source pane, activity, evals, accounts; SSE client, view
+              model, hooks, guard of the account API
 src/cli/, src/mcp/          the codereview CLI and the MCP server (bundled into dist/ by tsup)
 demo/         examples/<slug>/ (planted bugs, answer keys) and recordings/
 evals/        cases/<id>/, results/ (live runs only)
@@ -254,8 +264,8 @@ Full file tree: [docs/WEB_APP.md](docs/WEB_APP.md#project-structure).
 
 ## Roadmap
 
-- [ ] User accounts (OAuth) with higher limits
-- [ ] Saved review history
+- [x] Accounts: sign-in with GitHub, review history, notes, posting (built and tested against fakes; not yet run live)
+- [ ] Higher limits for signed-in people
 - [x] Shareable review links
 - [x] Shared rate-limit store (Upstash Redis) for multi-instance deployments
 - [x] Streaming agent runs (live over SSE)

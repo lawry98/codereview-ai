@@ -203,6 +203,23 @@ describe('a finished review', () => {
     expect(within(row('f2')).getByText("const password = 'p-1';")).toBeInTheDocument();
   });
 
+  it('shows more of the path only for rows that would look the same', () => {
+    const at = (id: string, file: string, line = 12) =>
+      titledFinding({ id, title: 'The limit is not checked', file, line, endLine: null });
+    show(
+      finished(
+        stampRun([
+          ...[at('f1', 'src/api/index.ts'), at('f2', 'src/web/index.ts'), at('f3', 'src/cli/index.ts', 40)].flatMap(
+            (finding, index) => report('step-1', `c${index}`, finding),
+          ),
+          done({ findingCount: 3 }),
+        ]),
+      ),
+    );
+    const place = (id: string) => row(id).querySelector('code')?.textContent;
+    expect(['f1', 'f2', 'f3'].map(place)).toEqual(['api/index.ts:12', 'web/index.ts:12', 'index.ts:40']);
+  });
+
   it('says when no sandbox was available, and leaves verification out of a single-agent run', () => {
     const { unmount } = show(finished(stampRun([...RICH_STAGES.review, done({ mode: 'multi-agent', sandbox: 'off' })])));
     expect(detail('Proofs')).toBe('Proofs did not run: no sandbox was available.');

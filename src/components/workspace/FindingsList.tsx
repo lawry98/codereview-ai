@@ -5,6 +5,9 @@ import { useMemo, type RefObject } from 'react';
 import { flaggedLine, sharedHeadlines } from '@/components/source/flagged-line';
 import FindingRow from '@/components/workspace/FindingRow';
 import type { WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
+import { handledAs } from '@/components/workspace/handled';
+import { sharedLocations } from '@/components/workspace/shared-locations';
+import type { WorkspaceAccount } from '@/components/workspace/workspace-account';
 import { findingHeadline } from '@/core/review/title';
 import type { FindingView } from '@/lib/review-model';
 
@@ -18,6 +21,7 @@ export default function FindingsList({
   source,
   selectedId,
   landing,
+  account = null,
   onOpen,
   onStep,
 }: {
@@ -27,10 +31,13 @@ export default function FindingsList({
   source: WorkspaceSource;
   selectedId: string | null;
   landing: boolean;
+  /** The owner's marks. */
+  account?: WorkspaceAccount | null;
   onOpen: (id: string, byKeyboard: boolean) => void;
   onStep: (by: 1 | -1) => void;
 }) {
   const shared = useMemo(() => sharedHeadlines(findings), [findings]);
+  const locations = useMemo(() => sharedLocations(findings), [findings]);
   return (
     <ul
       ref={ref}
@@ -53,6 +60,9 @@ export default function FindingsList({
           selected={view.finding.id === selectedId}
           landing={landing}
           flagged={shared.has(findingHeadline(view.finding)) ? flaggedLine(source, view.finding) : null}
+          location={locations.get(view.finding.id) ?? null}
+          handled={handledAs(account, view.finding.id)}
+          commented={account?.hasComments(view.finding.id) ?? false}
           onOpen={onOpen}
         />
       ))}

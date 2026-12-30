@@ -2,19 +2,21 @@
 
 The web app is the main surface of CodeReview AI: a Next.js app that reviews a bundled demo pull request, a GitHub pull
 request or repository URL, or a pasted snippet, and shows each agent run while it happens. This guide covers using it,
-the multi-agent mode, sandbox proofs and the HTTP API behind it; how the interface is built is in
-[DESIGN_SYSTEM.md](DESIGN_SYSTEM.md). The CLI, the MCP server and the GitHub App run on
-the same engine and have their own guides: [CLI.md](CLI.md), [MCP.md](MCP.md), [GITHUB_APP.md](GITHUB_APP.md). Hosting
-is in [DEPLOYMENT.md](DEPLOYMENT.md).
+accounts, the multi-agent mode, sandbox proofs and the HTTP API behind it; how the interface is built is in
+[DESIGN_SYSTEM.md](DESIGN_SYSTEM.md). The CLI, the MCP server and the GitHub App run on the same engine and have their
+own guides: [CLI.md](CLI.md), [MCP.md](MCP.md), [GITHUB_APP.md](GITHUB_APP.md). Hosting is in
+[DEPLOYMENT.md](DEPLOYMENT.md).
 
 > **Status.** In this build the web app has run only on the Mock provider (simulated results, labelled **Simulated**),
-> and no deployment exists yet; see the [README status](../README.md#status).
+> and no deployment exists yet; see the [README status](../README.md#status). Accounts have only run against a fake
+> GitHub.
 
 - [Run locally](#run-locally)
 - [Try the demo](#try-the-demo) (free-run credits, bring your own key, share links)
 - [Reading a review](#reading-a-review)
 - [Review a GitHub PR](#review-a-github-pr)
 - [Paste code](#paste-code)
+- [Accounts](#accounts) (history, pull requests, notes, posting, what is kept)
 - [Multi-agent review and verification](#multi-agent-review-and-verification)
 - [Sandbox proofs](#sandbox-proofs)
 - [HTTP API](#http-api)
@@ -43,10 +45,12 @@ in simulated (Mock) mode. The full list is in [DEPLOYMENT.md](DEPLOYMENT.md#envi
 [`.env.example`](../.env.example). A line under the start page's options says what the server runs: its model and
 sandbox, or that results are simulated. It comes from `GET /api/health`; what that does not know yet is left out.
 
-**Browser checks.** `npm run e2e` builds a copy of the app and runs its scenarios in Chromium, with the Mock provider and
-a fake GitHub on this machine; `npm run e2e:serve` leaves that server up for a look by hand. Both need OpenSSL and a
-global Playwright with Chromium, and refuse to start while the environment holds one of the app's credentials
-(`env -u GITHUB_TOKEN npm run e2e`). They are not part of `npm test`, the build or CI. Options: `npm run e2e -- --help`.
+**Browser checks.** `npm run e2e` builds a copy of the app and runs its scenarios in Chromium, with the Mock provider
+and a fake GitHub on this machine, without accounts and with them; `npm run e2e:serve` leaves that server up for a look
+by hand. It prints a link per made-up person that signs you in: use it in a normal browser, because **Sign in** leads to
+the real GitHub there. Both need OpenSSL and a global Playwright with Chromium, and refuse to start while the
+environment holds one of the app's credentials (`env -u GITHUB_TOKEN npm run e2e`). They are not part of `npm test`, the
+build or CI. Options: `npm run e2e -- --help`, `npm run e2e:serve -- --help`.
 
 ## Try the demo
 
@@ -75,11 +79,11 @@ Capped free live runs per visitor, per IP and per day keep API costs predictable
 cap. With none left, **Review** and **Run live** open the form for a key instead of sending a request.
 
 **Bring your own key.** **Use your own API key** takes an Anthropic or OpenAI key for your runs: they skip the free-run
-cap. The key is kept in the page's memory only (never Web Storage, cookies or the URL), sent only with your
-review requests, used for that request alone, and never stored, logged, written to run events or included in share
-links (streams and stored runs are redacted of it). **Forget key**, a reload or closing the tab forgets it. Because no cap
-limits these runs, at most 20 of them per IP address and UTC day get a share link; later ones run to the end but are not
-saved.
+cap. The key is kept in the page's memory only (never Web Storage, cookies or the URL), sent only with your review
+requests, used for that request alone, and never stored, logged, written to run events or included in share links
+(streams and stored runs are redacted of it). **Forget key**, a reload, or going to another page of the app forgets it,
+and it is never saved to an account. Because no cap limits these runs, at most 20 of them per IP address and UTC day get
+a share link; later ones run to the end but are not saved.
 
 **Share links.** Every streamed run that is not cancelled is saved (sanitized of keys and tokens) and gets a link,
 `/r/<id>`, with a random 128-bit id (**Copy link**). When a review finishes and is saved, its address becomes that link
@@ -93,7 +97,9 @@ The share page opens on the finished review, readable without JavaScript; **Repl
 says so (that page's text needs JavaScript, a limit of Next.js for pages rendered on request). Links expire after
 `SHARE_TTL_DAYS` (default 30; at most 24 hours without Upstash), and bundled recordings are always at `/r/demo-<slug>`.
 **Anyone with a link can view that run**, with the diff of a pull request: share pages are never indexed
-(`X-Robots-Tag: noindex`), but treat a link as public. Snippet reviews (`/api/analyze`) are not saved.
+(`X-Robots-Tag: noindex`), but treat a link as public. A link shows the same to everybody: never who started the review,
+nor anything of [your notes](#notes-on-findings). It also keeps working when the repository is made private later, until
+it expires or you delete the review from your account. Snippet reviews (`/api/analyze`) are not saved.
 
 What production needs for credits and share links (Upstash, `DEMO_SIGNING_SECRET`):
 [DEPLOYMENT.md](DEPLOYMENT.md#demo-credits-byok-and-share-links).
@@ -117,15 +123,16 @@ bottom that walks the findings.
   one holds none.
 - **Repositories**, and pull requests that GitHub sends no diff for, show no code: findings are listed by file, and each
   location opens the lines on GitHub.
-- **Filters:** the severity counts, **Category**, **File** and **Status** narrow the list and the notes. Merged and
-  dropped findings are under **Left out**; provider, model, duration, tokens, cost, steps and counts are under **Run
-  details**.
+- **Filters:** the severity counts, **Category**, **File** and **Status**, and on your own reviews **Handled**, narrow
+  the list and the notes. Merged and dropped findings are under **Left out**; provider, model, duration, tokens, cost,
+  steps and counts are under **Run details**.
 - **Cost** is worked out from the run's tokens and the list prices in `src/core/llm/pricing.ts`, so the bill can differ.
   It is left out when it is not fully known: simulated and failed runs, and models without a price there.
 - **Activity** has every step, tool call and result of the run, by specialist in multi-agent runs. Opening a row shows
   the raw tool name, the whole input and the whole result.
 - **Keyboard:** `j` and `k` move through the findings, `Enter` opens one, `Esc` goes back to the list, `c` copies the
-  suggested code, `a` switches to Activity and `?` lists the shortcuts, with a switch to turn the single keys off.
+  suggested code, `a` switches to Activity and `?` lists the shortcuts, with a switch to turn the single keys off. On
+  your own reviews `r` resolves the selected finding and `d` dismisses it; the same key opens it again.
 - **Theme:** system, light or dark, from the button in the header. The theme, the width of the left side and the shortcut
   switch are the only things the app keeps in Web Storage.
 
@@ -206,6 +213,108 @@ With no API key the app runs on a deterministic **Mock** provider; its results a
 labelled "Simulated" in the UI. API keys never reach the browser: all provider calls happen server-side. Snippet reviews are not
 saved and get no share link.
 
+## Accounts
+
+An account keeps your reviews in a list, starts one from your pull requests, holds private notes on findings, and posts
+findings to GitHub in your name. Nobody needs one to review public code, and it gives no more free runs. Accounts exist
+only where the owner of the server has [set them up](GITHUB_APP.md#sign-in-for-the-web-app); elsewhere there is no
+**Sign in** and nothing else on the page changes.
+
+**Sign in** (in the header) leads to GitHub, which asks whether this app may act for you, and then back to the page you
+were on. The app reads your user name and id and, when you open **Pull requests**, the repositories that both you and
+its GitHub App can reach. Who may sign in is up to the [owner of the server](GITHUB_APP.md#who-can-sign-in); others get
+a "404" page from GitHub. A sign-in lasts 30 days, in up to 20 browsers at once. Signed in, **Reviews** and **Pull
+requests** stand beside the wordmark, and your name opens a menu with **Settings** and **Sign out** (on phones all four
+are in the menu). Signing out takes everything private off every open tab of this browser, also when you press Back
+afterwards.
+
+### Your reviews
+
+**Reviews** lists what you started while signed in: pull requests, repositories and live runs of the examples, failed
+ones included. Not in the list are pasted code, replays, reviews that were stopped or could not be saved, those from
+before you signed in, and those from the CLI, an MCP client or the GitHub App. A row opens the review at its share link.
+When that link has expired, the row stays with its counts and says **Link expired**.
+
+The figures are for the last 5 weeks, 13 weeks (the choice at first) or 12 months, for all repositories or one. The
+examples together count as one repository, **Examples**.
+
+| Figure | What it counts |
+| --- | --- |
+| reviews | Finished and failed ones. |
+| findings | Those that were kept, in finished reviews. A problem that is found again in a later review counts again. |
+| handled | The findings that you resolved or dismissed. |
+| cost | At [list price](#reading-a-review), for the reviews whose cost is known; the text says how many those are. |
+
+The chart shows the findings per week or month, one lane per severity, and a table below it has the same numbers. A
+period is made of whole weeks from Monday, or whole months, in UTC, and includes the current one. **Simulated reviews**
+are listed but not counted as soon as the period has a real one; when all are simulated they are counted, and the page
+says so.
+
+Search looks in titles and repository names. **Delete** on a row removes the review with its findings and your notes,
+and its share link stops working for everybody.
+
+### Pull requests
+
+**Pull requests** lists the public repositories that the GitHub App is installed on and that you can reach, and the pull
+requests of one of them. Private repositories are only counted, and archived ones left out; **Change repositories on
+GitHub** leads to the App's settings there. The state (**Open**, **Closed**, **All**) is asked of GitHub, 50 at a time
+and at most 1,000; **Drafts** and the search work on what is loaded.
+
+**Review** starts at once, on the start page, and uses a free run like every other review; with none left, the start
+page asks for your own key. The page says how many are left and has its own switch for a multi-agent review. Each pull
+request says when you reviewed it last and how many findings there were, or **New commits since the last review**. No
+address starts a review, so no link can spend your free runs.
+
+### Notes on findings
+
+Each finding of a review of your own has **Your notes**: **Resolve**, **Dismiss** (either can be undone with **Reopen**)
+and comments of up to 2,000 characters, 100 per review. They change neither the counts nor the score of the review, and
+a new review of the same pull request starts without them. The menu **Handled** filters by them.
+
+Notes belong to your account and are not part of the review: nobody else sees them, at the share link or anywhere else
+on the site, and nothing there says that there are any. They are stored as you typed them, apart from the [secrets of
+the server](DEPLOYMENT.md#what-is-redacted), so whoever runs the server could read them. They end with the share link;
+the list keeps the number of handled findings.
+
+### Posting to the pull request
+
+A finished review of a pull request in your account has **Post to pull request** below its findings.
+
+1. **Choose** up to 30 findings. Those you have not handled yet are ticked.
+2. **Preview** shows the exact text. A finding goes to its line when the pull request's diff has that line, else into
+   the text of the review.
+3. **Post** sends that text, as one review by you that only comments: it never approves and never requests changes. It
+   holds no score, no summary and no link to this app's review.
+
+- **Refused** are posts when the pull request has new commits, when its repository is not public any more or has a new
+  name, when the GitHub App is not installed on it, and for findings that are on it already. The dialog says which one
+  it is and offers what helps. A preview is good for 15 minutes.
+- **No answer from GitHub:** the findings are marked **Not confirmed by GitHub**, and nothing is sent a second time.
+  Look at the pull request; a new preview after five minutes looks there itself and corrects the marks.
+- **The text is made harmless,** because the author of the code had a say in it: hidden characters become visible, a
+  link shows its address, nobody is mentioned, and no line begins with a command such as `/approve`. Bots with a syntax
+  of their own can still react to it.
+
+### Settings, and what is kept
+
+**Settings** has the theme and the single-key shortcuts, which this browser keeps and which also work signed out. For
+the account it has the default for the multi-agent switch, the connection to GitHub, and what is below.
+
+| What | How long |
+| --- | --- |
+| The list of your reviews | The last 300, for 12 months. The oldest goes first; its share link lives out its time. |
+| A review, its share link and your notes on it | `SHARE_TTL_DAYS`, 30 days by default (one day without Upstash) |
+| Your sign-in, with GitHub's token, encrypted | 30 days, or until you sign out |
+| Your own API key, pasted code, code of private repositories | Never |
+
+- **Sign out everywhere** ends every sign-in of the account and removes this app's access on GitHub. When GitHub does
+  not confirm the second part, the page says so and links to the place on GitHub where you can do it.
+- **Delete history** deletes the list, the notes and the share links. **Delete account data** deletes the settings as
+  well and signs you out everywhere. Neither can be undone. What you posted to GitHub stays there.
+- **Signing out while a review runs:** a review belongs to the sign-in that started it. When that ends first (in another
+  tab, or everywhere), the review still finishes on screen, but it is deleted instead of saved: it has no link and is
+  not in your list.
+
 ## Multi-agent review and verification
 
 A pull request (or repository, or demo example) can also be reviewed by a small team of agents instead of one.
@@ -239,8 +348,9 @@ Multi-agent mode is **opt-in**; the default stays the single agent described abo
 
 **How to turn it on.**
 
-- **Start page:** the **Multi-agent review** switch (off by default, never saved, not shown for pasted code) applies to
-  the next live run, from a URL or an example's **Run live**. Replays are unaffected.
+- **Start page:** the **Multi-agent review** switch (off at first, or as the settings of your [account](#accounts) say;
+  not shown for pasted code) applies to the next live run, from a URL or an example's **Run live**. Replays are
+  unaffected.
 - **API:** add `"mode": "multi-agent"` to the `POST /api/review` body (`"single-agent"` or no `mode` gives the single
   agent):
 
@@ -400,7 +510,7 @@ and `extras`; the response is an SSE stream of run events. See [Review a GitHub 
   | Frame | When | `data` |
   | --- | --- | --- |
   | `source` | Public GitHub targets, once, before the first model step | `headSha`, `title` (null for a repository), `files` (path, status, line counts, `patch`, or in `omitted` why there is none) and `moreFiles` (the pull request has more files than are listed), redacted. Schema: `src/core/source/reviewed.ts` |
-  | `saved` | After `done` or `error`, only when the run was saved | `id`, `expiresAt`, `durable` (`false` when another server instance would not find it) and `inHistory` (`false`) |
+  | `saved` | After `done` or `error`, only when the run was saved | `id`, `expiresAt`, `durable` (`false` when another server instance would not find it) and `inHistory` (whether it is in the [reviews](#your-reviews) of the person who is signed in) |
 
 ### `GET /api/runs/<id>`
 
@@ -417,9 +527,38 @@ What is left of the visitor's free-run credits, without using one (see [Try the 
 Reports the active provider, model, store, whether output is simulated, the demo catalog (examples, recordings,
 simulated recordings), the credit caps, whether the signing secret is `configured` or `ephemeral`, the share TTL,
 whether multi-agent runs get a sandbox (`sandbox: { available, kind }`), whether the GitHub App is configured
-(`githubApp: { configured }`) and how `/api/mcp` authenticates (`mcp: { auth }`: `token`, `credits` or
-`misconfigured`). It never returns a secret value. Example response and every field:
+(`githubApp: { configured }`), how `/api/mcp` authenticates (`mcp: { auth }`: `token`, `credits` or `misconfigured`) and
+whether people can sign in (`accounts: { enabled }`). It never returns a secret value. Example response and every field:
 [DEPLOYMENT.md](DEPLOYMENT.md#health-check).
+
+### Account routes
+
+For the app's own pages, not a public API. `/api/account/*` and sign-out need the session cookie, and every request
+that changes something needs the `Origin` of the app. Bodies are JSON of at most 16 KiB. `<run>` is a share id in the
+caller's own history, `<f>` a finding of it, `<c>` a comment. All types are in
+[`src/lib/account-protocol.ts`](../src/lib/account-protocol.ts).
+
+| Route | Body, or query | Answer |
+| --- | --- | --- |
+| `GET /api/auth/session` | | Always `200`: `{ "enabled": false }`, or the address where sign-in works and who is signed in |
+| `POST /api/auth/github/start` | form field `returnTo` | `303` to GitHub |
+| `GET /api/auth/github/callback` | `code`, `state` | `303` back to that page, or to `/sign-in?reason=denied`, `expired`, `busy` or `failed` |
+| `POST /api/auth/sign-out` | `everywhere?: true` | `204`; with `everywhere` `{ githubRevoked }` |
+| `GET`, `PATCH /api/account/settings` | `reviewMode` | The settings, and how much is kept |
+| `GET`, `DELETE /api/account/history` | `confirm: "delete-history"` | `{ items }`, newest first; `204` |
+| `DELETE /api/account/data` | `confirm: "delete-everything"` | `{ githubRevoked }` |
+| `GET`, `DELETE /api/account/runs/<run>` | | `{ owned, triage, posting }`, or `{ "owned": false }` for any review that is not the caller's; `204` |
+| `PUT .../runs/<run>/findings/<f>/status` | `status`: `open`, `resolved`, `dismissed` | The notes on the finding |
+| `POST .../findings/<f>/comments`, `DELETE .../comments/<c>` | `text` | `201` with the comment; `204` |
+| `GET /api/account/repositories` | | Connected public repositories, installations, and how many private ones there are |
+| `GET /api/account/pulls` | `owner`, `repo`, `state`, `page` | `{ pulls, nextPage }` |
+| `POST .../runs/<run>/post/preview` | `findingIds`, `placement`: `inline`, `body` | The exact text, with `previewId` and `contentHash` |
+| `POST .../runs/<run>/post` | `previewId`, `contentHash` | `201` `{ url, inlineCount, bodyCount }` |
+
+Errors are `{ "error": string, "code": string }`. `404` `not_found` is the same whether something never existed, was
+deleted, belongs to somebody else, or accounts are off. `401` means that the sign-in has ended (`signed_out`) or that
+GitHub wants a new one (`github_reauth`); `429` comes with `Retry-After`. Answers are never cached. How the routes are
+guarded and how to add one: [ARCHITECTURE.md](../.orchestrator/ARCHITECTURE.md#accounts).
 
 ### Other routes
 
@@ -438,7 +577,7 @@ example, with their full text and patches, but never its answer key; `404` for a
 | Language   | TypeScript                                                        |
 | Styling    | Tailwind CSS v4 on the project's own tokens, [Radix UI](https://www.radix-ui.com/) primitives ([DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)) |
 | AI         | [Anthropic Claude API](https://docs.anthropic.com/) (`@anthropic-ai/sdk`) |
-| GitHub     | GitHub REST API (`@octokit/rest`)                                 |
+| GitHub     | GitHub REST API (`@octokit/rest`); sign-in with the GitHub App    |
 | Sandbox    | Docker CLI (self-hosted) or [Vercel Sandbox](https://vercel.com/docs/vercel-sandbox) (`@vercel/sandbox`), both optional |
 | Code       | `prism-react-renderer` (highlighting), `diff` (word changes), `react-simple-code-editor` (editor) |
 | Deployment | Vercel (or any Docker host)                                       |
@@ -455,29 +594,33 @@ src/
 │   ├── api/runs/[id]/route.ts # A saved or bundled run as JSON, for replays and share links
 │   ├── api/github/webhook/route.ts # GitHub App webhook: verify, acknowledge, review after the response
 │   ├── api/mcp/route.ts       # Remote MCP endpoint (Streamable HTTP, stateless)
+│   ├── api/auth/, api/account/ # Sign-in, and everything that belongs to an account; every route made by lib/account-guard.ts
 │   ├── layout.tsx             # Root layout: metadata, fonts, theme, header, toasts
 │   ├── page.tsx               # Start page; becomes the review workspace in place when a run starts
 │   ├── r/[id]/page.tsx        # Share page: the workspace on a saved run, server-rendered, with replay
 │   ├── evals/page.tsx         # Eval results, benchmark and methodology (static, from the published index)
+│   ├── sign-in/, reviews/, pulls/, settings/ # Account pages: a frame from the server, the data from api/account
 │   └── globals.css            # Design tokens for both themes, base styles, shared utilities
 ├── components/
 │   ├── ui/                    # Primitives (Radix UI): button, input, menu, tabs, dialog, disclosure, ...
-│   ├── shell/                 # Header, theme menu, footer line, history guard
+│   ├── shell/                 # Header, account and theme menu, footer line, history guard
 │   ├── review/                # Shared atoms: severity mark and label, finding state, code block, Simulated note
 │   ├── launch/                # Start page: URL form, run options, example list and pane, snippet editor
 │   ├── workspace/             # A review: sheet, readout, filters, findings list, tabs, selection, shortcuts
 │   ├── source/                # The code with its findings: files, diff rows, notes, GitHub links and report, sandbox proof
 │   ├── activity/              # Every step and tool call of a run, by specialist
+│   ├── account/               # Account pages, and the notes and the post dialog on a review
 │   ├── evals/, not-found/     # The evals page and the two not-found pages
 │   └── ByokPanel.tsx, CreditsNotice.tsx, LanguageSelector.tsx, RunReplay.tsx (with Replayer.tsx), ThemeProvider.tsx
 ├── core/                      # Framework-agnostic review engine (no Next.js imports)
 │   ├── agent/                 # Review agent: tools, loop with hard limits, reviewTarget(); multi-agent specialists, merge, verifier
 │   ├── sandbox/               # Sandbox proofs: Docker and Vercel Sandbox adapters, detection, prover flow, sandbox:check
-│   ├── github/                # GitHub URL parsing, Octokit client, GitHub code source; App webhook, tokens, review builder and poster
+│   ├── github/                # GitHub URL parsing, Octokit client, GitHub code source; App webhook, tokens, review builder and poster; repositories, pull requests and reviews of a signed-in person
 │   ├── llm/                   # LLMProvider interface + Anthropic, OpenAI, Mock adapters, price table
 │   ├── review/                # Review schema, prompt, reviewCode()
 │   ├── source/                # CodeSource interface, path guards, in-memory and local-directory sources, search, reviewed diff
 │   ├── store/                 # Key-value store (memory, Upstash)
+│   ├── account/               # Accounts: sessions, tokens, history, notes, settings, posting, limits
 │   ├── demo/                  # Demo example format, builder and bundled catalog
 │   ├── runs/                  # Run recordings, redaction, replay pacing, share links
 │   ├── evals/                 # Eval suite: case loader, matching and scoring, budget guard, runner, results, published index
@@ -487,6 +630,6 @@ src/
 ├── mcp/                       # MCP server (review_pr, review_repo, get_run) and the stdio bin
 ├── cli/                       # The codereview command line
 ├── hooks/                     # Small shared hooks: media query, elapsed time, copy
-├── lib/                       # View model of a run (review-model.ts, run-timeline.ts), diff rows, GitHub links, text formats, SSE (sse.ts), useReviewRun
+├── lib/                       # View model of a run (review-model.ts, run-timeline.ts), diff rows, GitHub links, text formats, SSE (sse.ts), useReviewRun; guard, protocol and browser client of the account API
 └── types/index.ts             # UI types and constants (derived from core)
 ```

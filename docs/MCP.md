@@ -51,6 +51,10 @@ Runs are saved (done and failed runs alike) when the server has a store; a faile
 gives `shareId: null` and the tool still succeeds. Cancelled runs are not saved. Anyone with a share link can view that
 run. For a public repository its page also shows the reviewed diff, which is not part of the tool's result.
 
+**Accounts** of the website ([WEB_APP.md](WEB_APP.md#accounts)) have no part in this. MCP reviews are in nobody's list
+of reviews, `get_run` on a review from the website returns the review without anything its owner noted on it, and it
+finds nothing any more once the owner has deleted it. An MCP client cannot post to GitHub in somebody's name.
+
 **Private repositories.** The local server reviews whatever its `GITHUB_TOKEN` can read. With a shared store, such a run is
 saved like any other, without its diff, but findings can quote the code: keep the `shareId` to yourself. The remote
 endpoint reviews public repositories only, with or without a bearer token, because the token of the deployment may read
@@ -198,7 +202,8 @@ demo limits." So the options are: wait for the reset (UTC midnight), replay a bu
 `shareUrl` is `<PUBLIC_BASE_URL>/r/<shareId>`. Without `PUBLIC_BASE_URL` the request's origin is used, which behind a
 proxy or under `next start` can be the bind address (for example `http://localhost:3000`) rather than your public host,
 so set it when self-hosting. It must be an absolute `http(s)` URL without credentials, a query or a fragment
-(`https://reviews.example.com` or `https://example.com/reviews`); any other value is ignored as if unset. Without
+(`https://reviews.example.com` or `https://example.com/reviews`); any other value is ignored as if unset. With
+[accounts](DEPLOYMENT.md#accounts-sign-in-with-github) its host is also the one where people sign in. Without
 Upstash the deployment's store is per instance, so a share link may only open on the instance that ran it, for at most
 24 hours.
 

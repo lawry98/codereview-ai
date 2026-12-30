@@ -100,6 +100,8 @@ codereview --demo ts-sql-injection --fail-on warning
 - `GITHUB_TOKEN` (read-only) is used for GitHub targets: the private repositories it can read, which the website refuses,
   and 5,000 requests/hour instead of the anonymous 60. It is not needed for local paths or `--demo`.
 - The CLI reads its process environment only; it does not load `.env` or `.env.local` files.
+- CLI runs are not saved: they get no share link and are not in the reviews of an [account](WEB_APP.md#accounts) on the
+  website.
 - Every run has the product's hard limits: 20 model turns, 60 tool calls, 400,000 tokens, 240 seconds, 200,000 bytes
   per file and 200 distinct file reads. A run that hits one ends with the findings so far and names the limit in
   `stopReason`.

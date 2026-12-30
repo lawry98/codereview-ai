@@ -71,8 +71,13 @@ export default function ExampleActions({
           aria-describedby={hasRecording && blockedReason !== null ? blockedId : replayId}
           data-launch-control="replay"
           onClick={onReplay}
-          // On a phone, Stop needs the room of the action that waits.
-          className={cn('border-foreground max-md:flex-1', starting === 'live' && 'max-md:hidden')}
+          className={cn(
+            'border-foreground max-md:flex-1',
+            // Large text on a small screen needs a second line.
+            'h-auto min-h-(--control-h) max-w-full whitespace-normal',
+            // On a phone, Stop needs the room of the action that waits.
+            starting === 'live' && 'max-md:hidden',
+          )}
         >
           {starting === 'replay' ? (
             'Starting'

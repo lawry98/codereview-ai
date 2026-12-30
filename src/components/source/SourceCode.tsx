@@ -15,6 +15,8 @@ import { useHighlight, type CodeLanguage, type LineTokens } from '@/components/s
 import { CODE_INSET, PINNED, PROSE_IN_CODE } from '@/components/source/layout-classes';
 import { useChangedWords } from '@/components/source/use-changed-words';
 import { useHydrated } from '@/components/source/use-hydrated';
+import { handledAs } from '@/components/workspace/handled';
+import type { WorkspaceAccount } from '@/components/workspace/workspace-account';
 import { SEVERITY_LABELS } from '@/lib/categories';
 import { formatLines, pluralise } from '@/lib/format';
 import type { FindingView } from '@/lib/review-model';
@@ -48,6 +50,8 @@ export interface SourceCodeProps {
   isCut?: boolean;
   /** The level of a note's heading: one below the heading over this code. */
   noteLevel?: 3 | 4;
+  /** The owner's marks, and what the owner can do in an open note. */
+  account?: WorkspaceAccount | null;
 }
 
 const NO_FINDINGS: readonly FindingView[] = [];
@@ -71,6 +75,7 @@ export default function SourceCode({
   linked = null,
   isCut = false,
   noteLevel = 4,
+  account = null,
 }: SourceCodeProps) {
   const source = useChangedWords(plainSource);
   const { rows } = source;
@@ -122,6 +127,7 @@ export default function SourceCode({
       flagged={flaggedText(view)}
       level={noteLevel}
       wrap={wrap}
+      account={account}
     />
   );
 
@@ -277,6 +283,7 @@ function FindingSlot({
   flagged,
   level,
   wrap,
+  account,
 }: {
   view: FindingView;
   open: boolean;
@@ -288,6 +295,7 @@ function FindingSlot({
   flagged: string | null;
   level: 3 | 4;
   wrap: boolean;
+  account: WorkspaceAccount | null;
 }) {
   const hydrated = useHydrated();
   // A note fades in where it was clicked open. One that the list or the keyboard goes to is simply there: the page has
@@ -298,9 +306,15 @@ function FindingSlot({
   const { line, endLine } = view.finding;
   const text = `${place.label}${place.remark}`;
   const location = linked === null ? text : <LinesLink file={linked} line={line} endLine={endLine} {...place} />;
-  const note = { view, location, language, showMark, level, wrap };
+  const note = { view, location, language, showMark, level, wrap, account };
   // A closed note stands under its lines. One above the code says which lines it would stand under.
-  const stub = { view, showMark, flagged, place: showMark && line !== null ? text : null };
+  const stub = {
+    view,
+    showMark,
+    flagged,
+    place: showMark && line !== null ? text : null,
+    handled: handledAs(account, view.finding.id),
+  };
   if (open) return <FindingNote {...note} fades={clicked} />;
   if (hydrated) return <FindingStub {...stub} onClick={(event) => setClicked(event.detail > 0)} />;
   return (

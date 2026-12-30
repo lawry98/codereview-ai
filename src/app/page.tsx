@@ -1,11 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 
 import { creditsTone, useCredits } from '@/components/CreditsNotice';
 import LaunchScreen, { type LaunchInputs } from '@/components/launch/LaunchScreen';
 import { SNIPPET_EDITOR_ID } from '@/components/launch/SnippetEditor';
-import { recallInputs, rememberInputs } from '@/components/launch/review-memory';
+import { peekPendingStart, takePendingStart, watchPendingStart } from '@/components/launch/pending-start';
+import { recallInputs, rememberInputs, type StartInputs } from '@/components/launch/review-memory';
+import { useAccountStart } from '@/components/launch/use-account-start';
 import { DEFAULT_EXAMPLE_SLUG, useDemoExamples } from '@/components/launch/use-demo-examples';
 import {
   useReviewSession,
@@ -19,7 +21,7 @@ import { useDemoSource, type UseDemoSource } from '@/components/source/use-demo-
 import ReviewWorkspace, { preloadWorkspace, useWorkspaceIsThere } from '@/components/workspace/LazyReviewWorkspace';
 import type { WorkspaceSource } from '@/components/workspace/ReviewWorkspace';
 import type { DemoExampleSummary } from '@/core/demo/schema';
-import { formatTargetLabel } from '@/core/github/url';
+import { formatTargetLabel, parseGitHubUrl } from '@/core/github/url';
 import type { ReviewedSource } from '@/core/source/reviewed';
 import type { ReviewTarget } from '@/core/source/types';
 import { COARSE_POINTER_QUERY, matchesQuery } from '@/hooks/use-media-query';
@@ -31,15 +33,21 @@ import type { PlantedBugs } from '@/lib/planted-bugs';
 import type { ReviewModel } from '@/lib/review-model';
 import { whenIdle } from '@/lib/when-idle';
 
-const INITIAL_INPUTS: LaunchInputs = {
+const INITIAL_INPUTS: StartInputs = {
   inputMode: 'target',
   url: '',
   code: '',
   language: 'javascript',
   exampleSlug: DEFAULT_EXAMPLE_SLUG,
-  reviewMode: 'single-agent',
+  reviewMode: null,
   byok: null,
 };
+
+/** What another page asked for, as if it had been entered here. */
+function askedInputs(): Partial<StartInputs> {
+  const asked = peekPendingStart();
+  return asked === null ? {} : { inputMode: 'target', url: asked.url, reviewMode: asked.mode };
+}
 
 /** From this many free runs left, a review says so when it starts to use one. */
 const FEW_FREE_RUNS = 2;
@@ -51,13 +59,18 @@ const FEW_FREE_RUNS = 2;
  *
  * The visitor's own API key (BYOK) lives only in this page's state: it is passed to each live run or snippet review and
  * never written to storage, the URL or the DOM. The free runs left are read again after every request that may have
- * used one. The multi-agent switch is page state too: off on every load, and sent only with live agent runs.
+ * used one. The multi-agent switch is page state too: on every load it is off, or as the account of the visitor says,
+ * and it is sent only with live agent runs.
+ *
+ * Another page can ask for a review here (`pending-start.ts`). No address can.
  */
 export default function Home() {
-  const [inputs, setInputs] = useState<LaunchInputs>(() => recallInputs() ?? INITIAL_INPUTS);
+  const [inputs, setInputs] = useState<StartInputs>(() => ({ ...(recallInputs() ?? INITIAL_INPUTS), ...askedInputs() }));
   useEffect(() => rememberInputs(inputs), [inputs]);
-  const updateInputs = (change: Partial<LaunchInputs>) => setInputs((current) => ({ ...current, ...change }));
-  const { byok, reviewMode, exampleSlug } = inputs;
+  const updateInputs = (change: Partial<StartInputs>) => setInputs((current) => ({ ...current, ...change }));
+  const { byok, exampleSlug } = inputs;
+  const { account, watch: accountWatch } = useAccountStart();
+  const reviewMode = inputs.reviewMode ?? account?.reviewMode ?? 'single-agent';
 
   const review = useReviewSession();
   const { run, shown, refusal, busy } = review;
@@ -75,7 +88,8 @@ export default function Home() {
   const open = review.open && workspaceIsThere;
   const starting = review.starting ?? (review.open && !workspaceIsThere ? (shown?.session ?? null) : null);
   const examples = useDemoExamples();
-  const { credits: status, refresh: refreshCredits } = useCredits();
+  const [knownCredits] = useState(() => peekPendingStart()?.credits ?? null);
+  const { credits: status, refresh: refreshCredits } = useCredits(knownCredits);
 
   const selected =
     exampleSlug === null
@@ -125,8 +139,39 @@ export default function Home() {
       setKeyRequest({});
       return;
     }
+    // The switch keeps saying how this review was started, also if the account's default arrives only now.
+    if (subject.origin === 'url' || subject.origin === 'live') updateInputs({ reviewMode: subject.mode });
     review.start(subject, byok, { fromWorkspace });
   };
+
+  const showPending = useEffectEvent(() => {
+    review.leave();
+    updateInputs(askedInputs());
+  });
+  const beginPending = useEffectEvent(() => {
+    const asked = takePendingStart();
+    if (asked === null) return;
+    launchControl(rootRef.current, 'url')?.closest('form')?.querySelector<HTMLElement>('[type="submit"]')?.focus();
+    if (!busy) begin({ origin: 'url', url: asked.url, target: parseGitHubUrl(asked.url), mode: asked.mode });
+  });
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // A moment later: the page's own entry in the browser's history has to be there first, and in development React runs
+    // this effect twice.
+    const beginSoon = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => beginPending());
+    };
+    if (peekPendingStart() !== null) beginSoon();
+    const stop = watchPendingStart(() => {
+      showPending();
+      beginSoon();
+    });
+    return () => {
+      clearTimeout(timer);
+      stop();
+    };
+  }, []);
 
   const reviewTarget = (url: string, target: ReviewTarget) => begin({ origin: 'url', url, target, mode: reviewMode });
   const reviewCode = () => begin({ origin: 'snippet', code: inputs.code, language: inputs.language });
@@ -163,6 +208,7 @@ export default function Home() {
 
   return (
     <div ref={rootRef}>
+      {accountWatch}
       {open && shown !== null ? (
         <OpenReview
           shown={shown}
@@ -175,7 +221,8 @@ export default function Home() {
         />
       ) : (
         <LaunchScreen
-          inputs={inputs}
+          inputs={{ ...inputs, reviewMode }}
+          urlHint={account?.hint ?? null}
           onInputsChange={updateInputs}
           examples={examples}
           example={selected}
@@ -252,6 +299,7 @@ function OpenReview({
       startedAt={startedAt}
       shareId={shareId}
       notSaved={saved === 'not_saved'}
+      inHistory={saved !== null && saved !== 'not_saved' ? saved.inHistory : undefined}
       planted={plantedOf(subject)}
       actions={{
         newReview: { label: 'New review', onClick: onLeave },

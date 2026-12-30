@@ -8,11 +8,13 @@ import { Switch } from '@/components/ui/switch';
 import { shortcutsSetting } from '@/components/workspace/use-shortcuts';
 import { cn } from '@/lib/utils';
 
-/** `single`: a single character, so the switch turns it off. */
-const SHORTCUTS: { keys: string[]; does: string; single: boolean }[] = [
+/** `single`: a single character, so the switch turns it off. `needs`: the key does nothing without it. */
+const SHORTCUTS: { keys: string[]; does: string; single: boolean; needs?: 'activity' | 'account' }[] = [
   { keys: ['j', 'k'], does: 'Next, previous finding', single: true },
   { keys: ['c'], does: 'Copy the suggested code, or the suggestion', single: true },
-  { keys: ['a'], does: 'Switch between the source and Activity', single: true },
+  { keys: ['r'], does: 'Resolve or reopen', single: true, needs: 'account' },
+  { keys: ['d'], does: 'Dismiss or reopen', single: true, needs: 'account' },
+  { keys: ['a'], does: 'Switch between the source and Activity', single: true, needs: 'activity' },
   { keys: ['?'], does: 'Show this list', single: true },
   { keys: ['↓', '↑'], does: 'Next, previous finding, in the list', single: false },
   { keys: ['Enter'], does: 'Open the finding and go to its note', single: false },
@@ -24,6 +26,7 @@ export default function ShortcutsDialog({
   open,
   enabled,
   hasActivity,
+  hasAccount,
   opener,
   onOpenChange,
 }: {
@@ -31,12 +34,15 @@ export default function ShortcutsDialog({
   enabled: boolean;
   /** Without an Activity view there is nothing for `a` to switch to. */
   hasActivity: boolean;
+  /** The review is the visitor's own, so findings can be marked. */
+  hasAccount: boolean;
   /** What had focus when it was opened, by a key or a button: that gets it back. */
   opener: RefObject<HTMLElement | null>;
   onOpenChange: (open: boolean) => void;
 }) {
   const switchId = useId();
-  const shortcuts = SHORTCUTS.filter(({ keys }) => hasActivity || keys[0] !== 'a');
+  const has = { activity: hasActivity, account: hasAccount };
+  const shortcuts = SHORTCUTS.filter(({ needs }) => needs === undefined || has[needs]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
