@@ -15,9 +15,10 @@ import { RECORD_ID_PATTERN } from "../account/keys";
 import { InputError } from "../errors";
 import type { ReviewMode } from "../events";
 import type { ProviderId } from "../llm/types";
+import { CATEGORY_LABELS } from "../review/category-labels";
 import type { FindingWithId } from "../review/schema";
 import type { Redactor } from "../runs/redact";
-import type { ChangedFile } from "../source/types";
+import { type ChangedFile, GitHubUrlSchema } from "../source/types";
 import { type GitHubClient, toSourceError } from "./client";
 import { MAX_REVIEW_LIST_PAGES, REVIEW_LIST_PAGE_SIZE } from "./post-review";
 import {
@@ -112,7 +113,7 @@ function introduction(count: number, simulated: boolean): string {
 /** Label, issue, suggestion and fixed code. Code that does not fit is left out whole, because half of it is no use. */
 function renderUserComment(finding: FindingWithId, simulated: boolean): string {
   const { fixedCode } = finding;
-  const prose = neutraliseProse(renderFindingComment({ ...finding, fixedCode: null }, simulated));
+  const prose = neutraliseProse(renderFindingComment({ ...finding, fixedCode: null }, simulated, CATEGORY_LABELS[finding.category]));
   if (fixedCode === null || fixedCode.trim() === "") return prose;
   const comment = `${prose}\n\n${codeBlock(fixedCode)}`;
   return comment.length <= MAX_REVIEW_BODY_CHARS ? comment : `${prose}\n\n${CODE_LEFT_OUT}`;
@@ -194,10 +195,8 @@ interface PullRequestRef {
   signal: AbortSignal;
 }
 
-/** Shown to people as a link, so nothing but an address on GitHub will do. */
-const ReviewUrlSchema = z.url().startsWith("https://github.com/").max(2_000);
 const reviewId = z.number().int().positive();
-const PostedReviewSchema = z.object({ id: reviewId, html_url: ReviewUrlSchema });
+const PostedReviewSchema = z.object({ id: reviewId, html_url: GitHubUrlSchema });
 
 /** Why GitHub did not take a review, in the words of the account API. */
 export type PostRefusal =
@@ -276,7 +275,7 @@ const ListedReviewSchema = z.object({
   id: reviewId,
   user: z.object({ id: z.number() }).nullish(),
   body: z.string().nullish(),
-  html_url: ReviewUrlSchema.optional().catch(undefined),
+  html_url: GitHubUrlSchema.optional().catch(undefined),
 });
 
 /**

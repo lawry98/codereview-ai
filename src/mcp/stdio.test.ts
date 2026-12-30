@@ -11,7 +11,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { CallToolResult, JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ConfigError, type Env, type LLMProvider } from "@/core";
+import { ConfigError, getBundledRecording, type Env, type LLMProvider } from "@/core";
 import notFoundJson from "@/core/github/__fixtures__/not-found.json";
 import prJson from "@/core/github/__fixtures__/pr-1.json";
 import repoJson from "@/core/github/__fixtures__/repo.json";
@@ -217,7 +217,9 @@ describe("startStdioServer: protocol on stdout", () => {
 });
 
 describe("startStdioServer: tools", () => {
-  it("get_run returns a bundled demo recording as a simulated report, without network", async () => {
+  it("get_run returns a bundled demo recording, marked when it is simulated, without network", async () => {
+    const simulated = getBundledRecording(DEMO_ID)?.simulated;
+    expect(simulated).toBeTypeOf("boolean");
     const h = harness();
     const fetchSpy = vi.fn<typeof fetch>(createFixtureFetch(FIXTURES));
     await start(h, { env: { ...ZERO_SECRET_ENV, PUBLIC_BASE_URL: "https://codereview.example" }, fetch: fetchSpy });
@@ -225,12 +227,12 @@ describe("startStdioServer: tools", () => {
     const result = await callTool(client, "get_run", { id: DEMO_ID });
     expect(result.isError).toBeFalsy();
     const report = reportOf(result);
-    expect(report.simulated).toBe(true);
+    expect(report.simulated).toBe(simulated);
     expect(report.status).toBe("done");
     expect(report.shareId).toBe(DEMO_ID);
     // A memory store's runs could never open in the web app at PUBLIC_BASE_URL, so no link is handed out.
     expect(report.shareUrl).toBeNull();
-    expect(textOf(result)).toContain("SIMULATED");
+    expect(textOf(result).includes("SIMULATED")).toBe(simulated);
     expect(fetchSpy).not.toHaveBeenCalled();
     stdoutMessages(h);
   });

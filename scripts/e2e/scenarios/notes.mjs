@@ -1,6 +1,6 @@
 /** What somebody notes on their own review: status, comments, keys and filters. And who else can read it: nobody. */
 import { reviewsOf } from "../lib/people-context.mjs";
-import { allText, openFinding, waitForPhase } from "../lib/ui.mjs";
+import { allText, goBack, openFinding, sidewaysScroll, waitForPhase } from "../lib/ui.mjs";
 
 const plain = (text) => text.replace(/\s+/g, " ").trim();
 const listRow = (page, id) => page.locator(`aside li[data-finding-id="${id}"]`);
@@ -27,7 +27,7 @@ export const NOTES = [
       const id = await openOwnReview(people, page);
       const note = await openFinding(page, "f1");
       await notesOf(note).waitFor();
-      check("the note says who can read this", plain(await note.innerText()).includes("Only you can see this."));
+      check("the note says who can read this", plain(await note.innerText()).includes("Only you can see your notes."));
 
       await note.getByRole("button", { name: "Resolve" }).click();
       await check.eventually("resolved: the list says so", async () => /Resolved/.test(await rowText(page, "f1")), true);
@@ -83,9 +83,18 @@ export const NOTES = [
       };
       for (const [place, body] of Object.entries(places)) check.equal(`nothing of it is in ${place}`, [MARKER, '"resolved"', "Your notes"].filter((word) => body.includes(word)), []);
 
-      await again.getByRole("button", { name: /^Delete the comment from/ }).click();
-      await check.eventually("a comment can be deleted", () => again.getByRole("list", { name: "Your comments" }).getByRole("listitem").count(), 0);
+      const remove = () => again.getByRole("button", { name: /^Delete the comment “/ }).click();
+      const line = () => again.getByText("Comment deleted.").count();
+      await remove();
+      await check.eventually("a comment can be deleted", line, 1);
       check("and is gone from the store", !people.upstash.dump().includes(MARKER));
+      check.equal("the focus is on the way back", await page.evaluate(() => document.activeElement?.textContent), "Undo");
+      await page.keyboard.press("Enter");
+      await check.eventually("Undo puts it back", () => again.getByText(MARKER).count(), 1);
+      check("in the store, too", people.upstash.dump().includes(MARKER));
+      await remove();
+      await check.eventually("it can be deleted for good", line, 1);
+      check("and is gone again", !people.upstash.dump().includes(MARKER));
       check.equal("no problems in the browser", problems, []);
     },
   },
@@ -98,7 +107,7 @@ export const NOTES = [
       const rows = page.locator("aside li[data-finding-id]");
       await page.getByRole("button", { name: "Post to pull request" }).waitFor();
       const all = await rows.count();
-      await page.getByRole("button", { name: /^Handled/ }).click();
+      await page.getByRole("button", { name: /^Progress/ }).click();
       await page.getByRole("menuitemcheckbox", { name: /^Open/ }).click();
       await page.keyboard.press("Escape");
       await openFinding(page, "f1");
@@ -109,11 +118,57 @@ export const NOTES = [
       const works = people.upstash.refuse(([name, key]) => name.toUpperCase() === "HSET" && key.includes(":triage:"));
       const note = await openFinding(page, "f2");
       await note.getByRole("button", { name: "Dismiss" }).click();
-      await check.eventually("not saved: it says so", async () => plain(await note.innerText()).includes("Not saved. Try again."), true);
+      await check.eventually("not saved: it says so", async () => plain(await note.innerText()).includes("Status not saved. Try again."), true);
       check("not saved: the finding is open again", !/Dismissed/.test(await rowText(page, "f2")));
       works();
       await note.getByRole("button", { name: "Dismiss" }).click();
       await check.eventually("the next try works", async () => /Dismissed/.test(await rowText(page, "f2")), true);
+    },
+  },
+  {
+    name: "Notes: Back, larger text, and a sign-in that ends while somebody writes",
+    async run({ check, people }) {
+      await people.fresh("one");
+      const { page, problems } = await people.visitor({ as: "octocat" });
+      await openOwnReview(people, page);
+      await page.getByRole("button", { name: "Post to pull request" }).waitFor();
+      const inNote = () => page.evaluate(() => document.activeElement?.closest("section[data-finding-id]")?.id ?? null);
+      for (const id of ["f1", "f2"]) {
+        await listRow(page, id).getByRole("link").focus();
+        await page.keyboard.press("Enter");
+        await check.eventually(`Enter goes to the note of ${id}`, inNote, id);
+      }
+      await goBack(page);
+      await check.eventually("Back takes the focus along to the note before", inNote, "f1");
+
+      // What larger text does to a page is in no test without a browser.
+      const style = await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+      await page.waitForTimeout(200);
+      const cut = () =>
+        page.evaluate(() => {
+          const sheet = document.querySelector("aside");
+          const right = sheet.getBoundingClientRect().right + 1;
+          return [...sheet.querySelectorAll("button, a, h1, p")].filter((e) => e.getClientRects().length > 0 && !e.closest(".sr-only") && e.getBoundingClientRect().right > right).map((e) => e.textContent.trim());
+        });
+      check.equal("text of twice the size: nothing in the sheet is cut", await cut(), []);
+      await page.setViewportSize({ width: 375, height: 812 });
+      await page.waitForTimeout(200);
+      check.equal("nor on a phone, and the page does not scroll sideways", [await cut(), await sidewaysScroll(page)], [[], 0]);
+      await style.evaluate((element) => element.remove());
+
+      const note = await openFinding(page, "f1");
+      await note.getByRole("button", { name: "Add a comment" }).click();
+      await page.keyboard.type(MARKER);
+      const elsewhere = await people.client("octocat");
+      await elsewhere("POST", "/api/auth/sign-out", { json: { everywhere: true } });
+      await page.keyboard.press("Control+Enter");
+      const dialog = page.getByRole("dialog", { name: "Your sign-in has ended" });
+      await dialog.waitFor();
+      check.equal("the text that was not saved can be copied", await dialog.getByRole("textbox").inputValue(), MARKER);
+      await dialog.getByRole("button", { name: "Close" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      check("and is gone with the dialog", !(await page.content()).includes(MARKER));
+      check.equal("no problems in the browser", problems.filter((problem) => !/status of 401/.test(problem)), []);
     },
   },
 ];

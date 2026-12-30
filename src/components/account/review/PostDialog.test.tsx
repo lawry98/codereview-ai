@@ -12,6 +12,7 @@ import {
   signIn,
   TARGET,
 } from '@/components/account/review/own-review-fixture';
+import { AUTOMATIC_REVIEWS_NOTE } from '@/components/account/site-facts';
 import { MAX_POST_FINDINGS } from '@/core/account/limits';
 import type { AccountErrorCode } from '@/lib/account-protocol';
 import { ACCOUNT_ERRORS, SIGNED_IN_COOKIE } from '@/lib/account-protocol';
@@ -19,8 +20,9 @@ import { buildReviewModel } from '@/lib/review-model';
 import { setClientSession } from '@/lib/session-client';
 import { done, makeFinding, report, stampRun } from '@/test/run-fixtures';
 
-const { requestStart, push } = vi.hoisted(() => ({ requestStart: vi.fn(), push: vi.fn() }));
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
+const { requestStart, router } = vi.hoisted(() => ({ requestStart: vi.fn(), router: { push: vi.fn() } }));
+// One router for all renders, as in Next.js.
+vi.mock('next/navigation', () => ({ useRouter: () => router }));
 vi.mock('@/components/launch/pending-start', () => ({ requestStart }));
 
 const PULL_REQUEST = `https://github.com/${TARGET.owner}/${TARGET.repo}/pull/${TARGET.number}`;
@@ -172,7 +174,7 @@ describe('checking and posting', () => {
 
     await press('Post 2 findings');
     expect(await screen.findByRole('dialog', { name: 'Posted' })).toHaveAccessibleDescription(
-      '2 findings are on acme/projects-api#418.',
+      '2 findings are on acme/projects-api#418. To change or delete a comment, open it on GitHub.',
     );
     expect(inside().getByRole('heading', { name: 'Posted' })).toHaveFocus();
     const [{ previewId }] = own.bodiesOf(POST) as { previewId: string }[];
@@ -187,6 +189,8 @@ describe('checking and posting', () => {
     expect(opener()).toHaveFocus();
     expect(note('f1').getByText(/^Posted to the pull request\./)).toBeInTheDocument();
     expect(note('f1').getByRole('link', { name: /^Open on GitHub/ })).toHaveAttribute('href', `${PULL_REQUEST}#pullrequestreview-7`);
+    // Not only in the open note: the bar below the list says it as well.
+    expect(screen.getByText('2 posted, 0 of 6 handled')).toBeInTheDocument();
     await userEvent.click(opener());
     expect(boxes()).toBe('-! x -! x x x');
   });
@@ -291,7 +295,9 @@ describe('when it does not work', () => {
     await preview();
     own.answer(POST, code);
     await press('Post 6 findings');
-    expect(await alert()).toHaveTextContent(ACCOUNT_ERRORS[code].message);
+    expect(await alert()).toHaveTextContent(
+      code === 'in_progress' ? ACCOUNT_ERRORS[code].message : `Nothing was posted. ${ACCOUNT_ERRORS[code].message}`,
+    );
     await press(label);
     await waitFor(() => expect(inside().getByRole('heading', { name: 'Check what will be posted' })).toHaveFocus());
     expect(own.bodiesOf(PREVIEW).at(-1)).toEqual({ findingIds: ['f1', 'f8', 'f4', 'f2', 'f5', 'f7'], placement });
@@ -313,7 +319,7 @@ describe('when it does not work', () => {
     await press('Review it again');
     expect(requestStart).toHaveBeenCalledExactlyOnceWith({ url: PULL_REQUEST, mode: 'multi-agent' }, expect.any(Function));
     requestStart.mock.calls[0][1]('/');
-    expect(push).toHaveBeenCalledWith('/');
+    expect(router.push).toHaveBeenCalledWith('/');
     expect(inside().getByRole('button', { name: 'Starting' })).toBeInTheDocument();
   });
 
@@ -350,7 +356,20 @@ describe('when it does not work', () => {
     await press('Preview');
     await alert();
     expect(inside().queryByRole('link', { name: /Install/ })).not.toBeInTheDocument();
-    expect(inside().getByText('Close', { selector: 'button' })).toBeInTheDocument();
+    expect(inside().getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('not_installed: says what else the App does, and goes on with the same choice once it is there', async () => {
+    const own = await open();
+    await userEvent.click(box(/^Critical/));
+    const installUrl = 'https://github.com/apps/codereview-ai/installations/new';
+    own.answer(PREVIEW, refusal('not_installed', { installUrl, automaticReviews: true }));
+    await press('Preview');
+    expect(await alert()).toHaveTextContent(AUTOMATIC_REVIEWS_NOTE);
+    // Installed in the other tab meanwhile.
+    await press('Try again');
+    await screen.findByRole('dialog', { name: 'Check what will be posted' });
+    expect(own.bodiesOf(PREVIEW).at(-1)).toEqual({ findingIds: ['f8', 'f4', 'f2', 'f5', 'f7'], placement: 'inline' });
   });
 
   it('already_posted: reads the marks again, and chooses again', async () => {

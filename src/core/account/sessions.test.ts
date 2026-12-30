@@ -6,6 +6,7 @@ import {
   ACCOUNT_TTL_SECONDS,
   accountEpochKey,
   accountSessionsKey,
+  replacedSessionKey,
   sessionKey,
   sessionTokenKey,
 } from "./keys";
@@ -16,7 +17,10 @@ import {
   endSession,
   isEpochCurrent,
   isSessionLive,
+  isSignInAlive,
+  type LiveSession,
   readTokens,
+  replaceSession,
   resolveSession,
   sealTokens,
 } from "./sessions";
@@ -135,6 +139,55 @@ describe.each(TEST_STORES)("sessions (%s)", (name, create) => {
     expect(await resolve(second.cookieValue)).toEqual(second.session);
     expect(await readTokens(store, keys, first.session)).toBeNull();
     expect([...(await store.hashGetAll(accountSessionsKey(ME))).keys()]).toEqual([second.session.hash]);
+  });
+
+  describe("signing in again", () => {
+    it("goes on for the same person, as often as they do it", async () => {
+      const first = await signIn();
+      let last = first;
+      for (let i = 0; i < 3; i += 1) {
+        const next = await signIn();
+        await replaceSession(store, last.session, next.session);
+        last = next;
+      }
+      expect(await resolve(first.cookieValue)).toBeNull();
+      expect(await isSessionLive(store, first.session)).toBe(false);
+      expect(await isSignInAlive(store, first.session)).toBe(true);
+      // It says so for a while only, and nothing that could be used as a cookie.
+      const mark = await store.get(replacedSessionKey(first.session.hash));
+      expect(mark).toMatch(/^[0-9a-f]{64}$/);
+      expect(last.cookieValue).not.toContain(mark);
+      test.advance(ACCOUNT_TTL_SECONDS.replacedSession + 1);
+      expect(await isSignInAlive(store, first.session)).toBe(false);
+      expect(await isSignInAlive(store, last.session)).toBe(true);
+    });
+
+    it.each([
+      ["signed out afterwards", (_: LiveSession, second: LiveSession) => endSession(store, second)],
+      ["signed out everywhere", () => endAllSessions(store, ME)],
+    ])("is over when they %s", async (_, end) => {
+      const [first, second] = [await signIn(), await signIn()];
+      await replaceSession(store, first.session, second.session);
+      await end(first.session, second.session);
+      expect(await isSignInAlive(store, first.session)).toBe(false);
+    });
+
+    it("is over when somebody else signs in, or after a normal sign-out", async () => {
+      const [first, foreign] = [await signIn(), await signIn(OTHER)];
+      await replaceSession(store, first.session, foreign.session);
+      expect(await isSignInAlive(store, first.session)).toBe(false);
+      expect(await store.get(replacedSessionKey(first.session.hash))).toBeNull();
+      await signIn();
+      await endSession(store, foreign.session);
+      expect(await isSignInAlive(store, foreign.session)).toBe(false);
+    });
+
+    it("never goes round in circles", async () => {
+      const [first, second] = [await signIn(), await signIn()];
+      await replaceSession(store, first.session, second.session);
+      await replaceSession(store, second.session, first.session);
+      expect(await isSignInAlive(store, first.session)).toBe(false);
+    });
   });
 
   it("ends every session of the account, and only of this one", async () => {

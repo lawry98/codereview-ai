@@ -53,6 +53,8 @@ export interface GitHubReportProps {
   /** The finding that somebody just asked to see: its file opens, even if it was closed by hand. */
   openRequest: OpenRequest | null;
   running: boolean;
+  /** The run failed, maybe before there was a diff: without findings nobody misses one. */
+  failed?: boolean;
   /** A filter is hiding findings, so nothing may say that a file has none. */
   filtered: boolean;
   /** What the owner of the review can do in a note. */
@@ -95,6 +97,7 @@ export default function GitHubReport({
   selectedId,
   openRequest,
   running,
+  failed = false,
   filtered,
   account = null,
 }: GitHubReportProps) {
@@ -139,9 +142,10 @@ export default function GitHubReport({
   // so what stands below does not move when that finding lands.
   const waiting = running && findings.length === 0;
   const besideNoFiles = reason !== 'general' && reason !== 'elsewhere' && reason !== 'unlisted';
+  const hasNone = findings.length === 0 && !filtered;
   const reasonText = [
-    // The diff can still come while the review goes on.
-    reason === 'no-diff' && running ? null : REASONS[reason],
+    // The diff can still come while the review goes on, and a run that failed at once never had one.
+    reason === 'no-diff' && (running || (failed && hasNone)) ? null : REASONS[reason],
     target !== null && besideNoFiles && findings.length > 0 ? LOCATIONS : null,
   ]
     .filter((sentence) => sentence !== null)
@@ -254,7 +258,7 @@ const ReportFinding = memo(function ReportFinding({
     >
       <div
         aria-hidden
-        className="relative flex flex-col justify-between py-4 pr-1.5 text-right font-mono text-[12px] leading-(--lh-code) text-line-number select-none @max-[600px]/pane:py-3.5"
+        className="relative flex flex-col justify-between py-4 pr-1.5 max-md:pr-1 text-right font-mono text-[0.75rem] leading-(--lh-code) text-line-number select-none @max-[600px]/pane:py-3.5"
       >
         <div className="absolute inset-y-4 left-0 w-(--gutter-mark) @max-[600px]/pane:inset-y-3.5">
           {isRange && <BracketLine severity={severity} start end crossed />}

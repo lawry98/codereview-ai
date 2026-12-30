@@ -390,6 +390,15 @@ export function githubAppStatus(config: Pick<CoreConfig, "githubApp">): GithubAp
   return missing.length === 0 ? { configured: true } : { configured: false, missing };
 }
 
+/**
+ * Whether the GitHub App reviews every new pull request by itself wherever it is installed, and comments there. People who
+ * install it for something else have to know that first. `GITHUB_APP_REVIEW_MODE` says only how it reviews: no value of it
+ * turns this off, and a wrong one means the default.
+ */
+export function reviewsAutomatically(config: Pick<CoreConfig, "githubApp">): boolean {
+  return githubAppStatus(config).configured;
+}
+
 const KEY_VARS: Record<Exclude<ProviderId, "mock">, string> = {
   anthropic: "ANTHROPIC_API_KEY",
   openai: "OPENAI_API_KEY",

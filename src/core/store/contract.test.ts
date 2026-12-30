@@ -244,6 +244,27 @@ describe.each(ADAPTERS)("AccountStore on %s", (kind, create) => {
   });
 });
 
+describe("a lost request to Upstash", () => {
+  it("leaves no hash without an end: a field and the lifetime arrive together or not at all", async () => {
+    const server = createFakeUpstash({ now });
+    let requests = 0;
+    let lost = 0;
+    vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+      requests += 1;
+      return requests === lost ? Response.json({ error: "ERR down" }, { status: 500 }) : server.fetch(...args);
+    });
+    const store = createUpstashStore({ url: server.url, token: server.token });
+    for (lost of [1, 2]) {
+      requests = 0;
+      const write = store.hashSet(`h${lost}`, "f", 1, { ttlSeconds: 60 });
+      await write.catch(() => undefined);
+      expect(requests).toBe(1);
+    }
+    expect(server.keys()).toEqual(["h2"]);
+    expect(server.ttl("h2")).toBe(60);
+  });
+});
+
 describe("the Upstash server for tests", () => {
   it("shows what was sent and stored, and refuses a wrong token, another host and unknown commands", async () => {
     const server = createFakeUpstash({ now });

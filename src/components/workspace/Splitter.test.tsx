@@ -57,6 +57,29 @@ describe('Splitter', () => {
     expect(now()).toBe(400);
   });
 
+  it('goes to the next of three widths with a press, for whoever cannot drag', () => {
+    render(<Frame />);
+    const drag = (from: number, ...to: number[]) => {
+      fireEvent.pointerDown(handle(), { button: 0, clientX: from, pointerId: 1 });
+      for (const clientX of to) fireEvent.pointerMove(handle(), { clientX, pointerId: 1 });
+      fireEvent.pointerUp(handle(), { clientX: to.at(-1) ?? from, pointerId: 1 });
+    };
+    drag(400);
+    expect(now()).toBe(560);
+    drag(560);
+    expect(now()).toBe(320);
+    // A hand that shakes is still a press.
+    drag(320, 322);
+    expect(now()).toBe(400);
+    // A drag is not, also when it ends where it began.
+    drag(400, 450);
+    expect(now()).toBe(450);
+    drag(450, 480, 450);
+    expect(now()).toBe(450);
+    drag(450);
+    expect(now()).toBe(560);
+  });
+
   it('follows the pointer within its limits, and stores the width only on release', () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
     render(<Frame />);

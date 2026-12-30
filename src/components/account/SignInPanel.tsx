@@ -6,12 +6,12 @@ import { type ReactNode, useEffect, useId } from 'react';
 import AccountFrame from '@/components/account/AccountFrame';
 import { DOCUMENT_EDGES } from '@/components/account/edges';
 import FactRow from '@/components/account/FactRow';
+import { markReturn } from '@/components/account/review/after-sign-in';
 import SignInButton from '@/components/account/SignInButton';
+import { howLongReviewsLast, type SiteFacts } from '@/components/account/site-facts';
+import { useHydrated } from '@/components/source/use-hydrated';
 import { Button } from '@/components/ui/button';
-import { HISTORY_DAYS, MAX_HISTORY_ENTRIES } from '@/core/account/limits';
 import { RETURN_TO_FIELD, SIGN_IN_PATH, SIGN_IN_REASONS, type SignInReason } from '@/lib/account-protocol';
-import { formatNumber } from '@/lib/format';
-import { daysAsMonths } from '@/lib/relative-time';
 import { loadSession, useClientSession } from '@/lib/session-client';
 import { cn } from '@/lib/utils';
 
@@ -26,6 +26,7 @@ export interface SignInPanelProps {
   reason?: SignInReason | null;
   /** The server saw a sign-in. Only `/sign-in` shows this panel then. */
   signedIn?: boolean;
+  facts: SiteFacts;
   /** Shown in the pane first, for what a page offers without an account. */
   children?: ReactNode;
 }
@@ -37,9 +38,11 @@ export default function SignInPanel({
   returnTo,
   reason = null,
   signedIn = false,
+  facts,
   children,
 }: SignInPanelProps) {
   const session = useClientSession();
+  const hydrated = useHydrated();
   useEffect(() => void loadSession(), []);
   const login = session.state === 'signed_in' ? session.viewer.login : null;
   const elsewhere = session.state === 'off' ? (session.signInAt ?? null) : null;
@@ -56,7 +59,8 @@ export default function SignInPanel({
             {!inside ? lead : login === null ? 'You are signed in.' : `You are signed in as ${login}.`}
           </p>
           {reason !== null && !inside && (
-            <p role="alert" className="mt-3.5 text-sm text-destructive">
+            // New once the page runs: an alert that came with the page is not read out.
+            <p key={String(hydrated)} role="alert" className="mt-3.5 text-sm text-destructive">
               {SIGN_IN_REASONS[reason]}
             </p>
           )}
@@ -68,7 +72,8 @@ export default function SignInPanel({
             <>
               {elsewhere === null ? (
                 <SignInButton
-                  returnTo={returnTo}
+                  // A review from before the sign-in stays without notes, and its page then says so.
+                  returnTo={markReturn(returnTo)}
                   size="field"
                   className="mt-3.5"
                   buttonClassName="max-md:w-full"
@@ -96,12 +101,12 @@ export default function SignInPanel({
       }
     >
       {children}
-      <WhatIsKept />
+      <WhatIsKept facts={facts} />
     </AccountFrame>
   );
 }
 
-function WhatIsKept() {
+function WhatIsKept({ facts }: { facts: SiteFacts }) {
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className={cn(DOCUMENT_EDGES, 'pt-[22px] pb-8')}>
@@ -113,14 +118,23 @@ function WhatIsKept() {
           Your user name and id. Your GitHub sign-in is stored encrypted until you sign out.
         </FactRow>
         <FactRow title="Your reviews">
-          Up to {formatNumber(MAX_HISTORY_ENTRIES)} of them, for {daysAsMonths(HISTORY_DAYS)}. Pasted code is not among
-          them.
+          {howLongReviewsLast(facts)} Reviews of pasted code are not kept.
         </FactRow>
         <FactRow title="Your notes">
           Comments, and what you resolved or dismissed. Only you see them. They are never part of a share link.
         </FactRow>
-        <FactRow title="Never kept">Your own API key, and code from private repositories.</FactRow>
-        <FactRow title="On GitHub">Nothing is posted until you have seen the exact text and pressed Post.</FactRow>
+        <FactRow title="Never kept">Your own API key.</FactRow>
+        <FactRow title="Private repositories">They cannot be reviewed here. Only public ones are listed.</FactRow>
+        <FactRow title="On GitHub">
+          {facts.automaticReviews ? (
+            <>
+              From this site, nothing is posted until you have seen the exact text and pressed Post. Where you install the
+              GitHub App, it also reviews new and updated pull requests by itself, and posts the result there as a review.
+            </>
+          ) : (
+            'Nothing is posted until you have seen the exact text and pressed Post.'
+          )}
+        </FactRow>
       </div>
     </section>
   );

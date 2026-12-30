@@ -1,4 +1,4 @@
-import { appInstallUrl, listConnectedRepositories, withUserClient } from '@/core';
+import { appInstallUrl, listConnectedRepositories, reviewsAutomatically, withUserClient } from '@/core';
 import { accountJson, accountRoute, accountTokenError } from '@/lib/account-guard';
 import type { RepositoriesBody } from '@/lib/account-protocol';
 
@@ -16,5 +16,9 @@ export const { GET } = accountRoute('GET', { bucket: 'github' }, async ({ ctx, s
   const options = { signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) };
   const result = await withUserClient(ctx, ctx.session, (client) => listConnectedRepositories(client, options));
   if (!result.ok) return accountTokenError(result);
-  return accountJson<RepositoriesBody>({ ...result.value, installUrl: appInstallUrl(ctx.config.accounts.appSlug) });
+  return accountJson<RepositoriesBody>({
+    ...result.value,
+    installUrl: appInstallUrl(ctx.config.accounts.appSlug),
+    automaticReviews: reviewsAutomatically(ctx.config),
+  });
 });

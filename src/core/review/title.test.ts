@@ -81,8 +81,9 @@ describe("findingHeadline", () => {
   });
 });
 
-it("needs nothing at runtime, so any client component can import it", () => {
+it("needs nothing at runtime but constants, so any client component can import it", () => {
   const text = readFileSync(fileURLToPath(new URL("./title.ts", import.meta.url)), "utf8");
   const imports = text.match(/^import .*$/gm) ?? [];
-  expect(imports.filter((line) => !line.startsWith("import type "))).toEqual([]);
+  // `patterns.test.ts` sees to it that this one needs nothing itself.
+  expect(imports.filter((line) => !line.startsWith("import type "))).toEqual(['import { UNSAFE_IN_LINE } from "../patterns";']);
 });

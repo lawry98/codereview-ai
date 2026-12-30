@@ -177,7 +177,7 @@ describe('RunReplay', () => {
   it('opens a finding from Activity', async () => {
     render(replayOf(makeRecording(richRun())));
     const tab = screen.getByRole('tab', { name: 'Activity' });
-    fireEvent.mouseDown(tab);
+    fireEvent.click(tab);
     await act(() => vi.dynamicImportSettled()); // the tab loads what it shows
     const lanes = screen.getByRole('list', { name: 'Specialist reviewers' });
     fireEvent.click(within(lanes).getByRole('link', { name: 'Reported f4' }));
@@ -201,7 +201,7 @@ describe('RunReplay', () => {
     const failed = stampRun([...SINGLE_INPUTS.slice(0, 1), failure({ code: 'source_rate_limit', message })]);
     render(replayOf(makeRecording(failed)));
     expect(screen.getByRole('alert')).toHaveTextContent('GitHub is limiting requests from this server right now');
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Activity' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Activity' }));
     await act(() => vi.dynamicImportSettled());
     expect(screen.getByText('Run failed')).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('GITHUB_TOKEN');

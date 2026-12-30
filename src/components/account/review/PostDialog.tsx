@@ -29,7 +29,6 @@ import { MAX_POST_FINDINGS } from '@/core/account/limits';
 import type { ReviewMode } from '@/core/events';
 import { findingHeadline } from '@/core/review/title';
 import type { GitHubPrTarget } from '@/core/source/types';
-import { accountRequest } from '@/lib/account-client';
 import {
   type FindingTriage,
   postEndpoint,
@@ -82,6 +81,8 @@ export default function PostDialog(props: PostDialogProps) {
       className={cn(
         'flex w-[min(44rem,calc(100vw-2rem))] flex-col gap-0 overflow-hidden p-0',
         'max-md:inset-0 max-md:h-dvh max-md:max-h-none max-md:w-full max-md:translate-0 max-md:rounded-none max-md:border-0',
+        // In a low window, or with strong zoom, head and foot would leave no room for the text: all of it scrolls.
+        'short:block short:overflow-y-auto',
       )}
     >
       <PostSteps {...props} />
@@ -107,7 +108,7 @@ function PostSteps({ shareId, notes, findings, target, mode, onClose, onLock }: 
   const [failure, setFailure] = useState<PostFailure | null>(null);
 
   const title = useRef<HTMLHeadingElement>(null);
-  const alert = useRef<HTMLParagraphElement>(null);
+  const alert = useRef<HTMLDivElement>(null);
   /** The preview that is being made. It counts for nothing once the person has gone on, or closed the dialog. */
   const request = useRef<AbortController | null>(null);
   const goTo = (next: Step) => {
@@ -136,8 +137,8 @@ function PostSteps({ shareId, notes, findings, target, mode, onClose, onLock }: 
     setFailure(null);
     setBusy('preview');
     const json: PostPreviewRequest = { findingIds: [...ids], placement };
-    const result = await accountRequest<PostPreviewBody>(postPreviewEndpoint(shareId), { method: 'POST', json, signal });
-    if (!result.ok && result.code === 'signed_out') notes.signedOut('Nothing was posted.');
+    const init = { method: 'POST', json, signal } as const;
+    const result = await notes.request<PostPreviewBody>(postPreviewEndpoint(shareId), init, 'Nothing was posted.');
     if (signal.aborted) return;
     if (result.ok) {
       goTo({ name: 'check', preview: result.body, ids });
@@ -145,7 +146,7 @@ function PostSteps({ shareId, notes, findings, target, mode, onClose, onLock }: 
     }
     if (result.code === 'already_posted') void notes.refresh();
     setBusy(null);
-    setFailure(postFailure(result, false));
+    setFailure(postFailure(result, { target, step: step.name === 'check' ? 'check' : 'choose' }));
   };
 
   const post = async ({ preview: { previewId, contentHash }, ids }: Extract<Step, { name: 'check' }>) => {
@@ -153,16 +154,15 @@ function PostSteps({ shareId, notes, findings, target, mode, onClose, onLock }: 
     setBusy('post');
     onLock(true);
     const json: PostRequest = { previewId, contentHash };
-    const result = await accountRequest<PostResultBody>(postEndpoint(shareId), { method: 'POST', json });
+    const result = await notes.request<PostResultBody>(postEndpoint(shareId), { method: 'POST', json }, 'Nothing was posted.');
     onLock(false);
-    if (!result.ok && result.code === 'signed_out') notes.signedOut('Nothing was posted.');
     if (result.ok) {
       const { url } = result.body;
       notes.markPosted(ids, { url, unconfirmed: false });
       goTo({ name: 'posted', url, count: ids.length });
       return;
     }
-    const failed = postFailure(result, true);
+    const failed = postFailure(result, { target, step: 'post' });
     if (failed.code === 'post_unknown') {
       notes.markPosted(ids, { url: null, unconfirmed: true });
       setTicked((current) => new Set([...current].filter((id) => !ids.includes(id))));
@@ -192,7 +192,8 @@ function PostSteps({ shareId, notes, findings, target, mode, onClose, onLock }: 
       <>
         <Said>Posted</Said>
         <Head titleRef={title} title="Posted">
-          {step.count === 1 ? '1 finding is' : `${step.count} findings are`} on {where}.
+          {step.count === 1 ? '1 finding is' : `${step.count} findings are`} on {where}. To change or delete a comment, open it on
+          GitHub.
         </Head>
         <div className={cn('flex flex-wrap items-center gap-2 py-4', EDGES)}>
           <Button asChild>
@@ -299,7 +300,7 @@ function PostSteps({ shareId, notes, findings, target, mode, onClose, onLock }: 
         </Head>
       )}
       {/* Each step starts at its top. */}
-      <div key={step.name} className="scrollbar-thin min-h-0 flex-1 overflow-y-auto max-md:grow">
+      <div key={step.name} className="scrollbar-thin min-h-0 flex-1 overflow-y-auto max-md:grow short:overflow-visible">
         {step.name === 'choose' ? (
           <Choice
             findings={findings}
@@ -317,9 +318,10 @@ function PostSteps({ shareId, notes, findings, target, mode, onClose, onLock }: 
       </div>
       <div className={cn('border-t border-border py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]', EDGES)}>
         {failure !== null && (
-          <p ref={alert} role="alert" tabIndex={-1} className="mb-2.5 rounded-sm text-sm">
-            {failure.message}
-          </p>
+          <div ref={alert} role="alert" tabIndex={-1} className="mb-2.5 space-y-1 rounded-sm text-sm">
+            <p className="text-destructive">{failure.message}</p>
+            {failure.note !== null && <p>{failure.note}</p>}
+          </div>
         )}
         <div className="flex flex-wrap items-center justify-end gap-2">
           <p role="status" className="mr-auto text-sm text-muted-foreground">
@@ -328,6 +330,11 @@ function PostSteps({ shareId, notes, findings, target, mode, onClose, onLock }: 
           {step.name === 'check' && (
             <Button type="button" variant="outline" disabled={busy === 'post'} onClick={() => goTo({ name: 'choose' })}>
               Back
+            </Button>
+          )}
+          {way?.kind === 'link' && way.retry && (
+            <Button type="button" variant="outline" onClick={() => void preview(ids)}>
+              Try again
             </Button>
           )}
           {next}
@@ -348,7 +355,7 @@ function Head({
 }) {
   return (
     <DialogHeader className="border-b border-border px-5 pt-4 pr-13 pb-3.5 max-md:pl-4">
-      <DialogTitle ref={titleRef} tabIndex={-1} className="rounded-sm outline-none">
+      <DialogTitle ref={titleRef} tabIndex={-1} className="w-fit rounded-sm">
         {title}
       </DialogTitle>
       <DialogDescription className="[overflow-wrap:anywhere]">{children}</DialogDescription>

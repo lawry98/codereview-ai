@@ -13,31 +13,41 @@ const REPO_URL = 'https://github.com/lawry98/codereview-ai';
 /**
  * The one bar on every page: the wordmark, Evals, the repository and the theme. What belongs to an account comes later,
  * between the wordmark and the rest, so nothing that is there already moves. The rest leaves room for it at every width.
+ *
+ * What it shows follows its own width in rem, not the window's: with large text there is room for less. When even that is
+ * too much, the name of the app takes two lines first, then "Sign in".
  */
 export default function Header() {
   const pathname = usePathname();
   const account = useAccountParts();
 
   return (
-    <header className="stays-in-view sticky top-0 z-(--z-header) flex h-(--header-h) items-center border-b border-border bg-background pr-3 pl-5 max-md:pr-1 max-md:pl-4">
-      <Link
-        href="/"
-        className="flex h-full min-w-0 items-center text-md font-semibold tracking-[-0.005em] outline-offset-[-4px]"
-      >
-        {/* Only very large text on a phone needs this: cutting the name is better than a page that scrolls sideways. */}
-        <span className="truncate">CodeReview AI</span>
-      </Link>
-      {account && <account.AccountLinks />}
-      <nav aria-label="Main" className="ml-auto flex shrink-0 items-center gap-1 text-sm">
-        {account && <account.AccountControl />}
-        <Link href="/evals" aria-current={pathname === '/evals' ? 'page' : undefined} className={linkClasses}>
-          Evals
+    <header className="stays-in-view @container/header sticky top-0 z-(--z-header) h-(--header-h) border-b border-border bg-background">
+      {/* The sides are in here, because a container is measured without its own. */}
+      <div className="flex h-full items-center pr-3 pl-5 max-md:pr-1 max-md:pl-4">
+        <Link
+          href="/"
+          className="flex h-full min-w-min shrink-[999] items-center text-[length:min(var(--fs-md),5cqi)] leading-[1.1] font-semibold tracking-[-0.005em] outline-offset-[-4px]"
+        >
+          CodeReview AI
         </Link>
-        <a href={REPO_URL} target="_blank" rel="noopener noreferrer" className={cn(linkClasses, 'max-[22.4375rem]:hidden')}>
-          GitHub
-        </a>
-        <ThemeMenu />
-      </nav>
+        {account && <account.AccountLinks />}
+        <nav aria-label="Main" className="ml-auto flex min-w-min items-center gap-[min(0.25rem,1.25cqi)]">
+          {account && <account.AccountControl />}
+          <Link href="/evals" aria-current={pathname === '/evals' ? 'page' : undefined} className={linkClasses}>
+            Evals
+          </Link>
+          <a
+            href={REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cn(linkClasses, '@max-[22.4375rem]/header:hidden')}
+          >
+            GitHub
+          </a>
+          <ThemeMenu />
+        </nav>
+      </div>
     </header>
   );
 }

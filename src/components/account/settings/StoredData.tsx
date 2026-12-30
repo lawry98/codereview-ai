@@ -6,6 +6,8 @@ import FactRow from '@/components/account/FactRow';
 import DeleteDialog from '@/components/account/settings/DeleteDialog';
 import { SettingsSection } from '@/components/account/settings/parts';
 import type { LeaveAccount } from '@/components/account/settings/use-leave-account';
+import { howLongReviewsLast, type SiteFacts } from '@/components/account/site-facts';
+import { forgetSavedRun } from '@/components/launch/review-memory';
 import { accountRequest, type AccountResult, endSession } from '@/lib/account-client';
 import {
   ACCOUNT_DATA_ENDPOINT,
@@ -16,36 +18,33 @@ import {
   type GithubRevokedBody,
   HISTORY_ENDPOINT,
   type HistoryBody,
-  type SettingsBody,
 } from '@/lib/account-protocol';
-import { formatNumber, pluralise } from '@/lib/format';
-import { daysAsMonths } from '@/lib/relative-time';
+import { pluralise } from '@/lib/format';
 
 /** What the server keeps about the account, and how to get rid of it. */
 export default function StoredData({
   known,
-  keeps,
+  facts,
   leave,
 }: {
   /** False while the page does not know who is signed in: no question stands open then. */
   known: boolean;
-  keeps: SettingsBody['keeps'];
+  facts: SiteFacts;
   leave: LeaveAccount;
 }) {
   return (
     <SettingsSection id="data">
       <FactRow title="What is kept">
-        Your last {formatNumber(keeps.maxReviews)} reviews for {daysAsMonths(keeps.days)}, your comments, and what you
-        resolved or dismissed. A share link works for {pluralise(keeps.shareLinkDays, 'day')}. Your GitHub sign-in is
-        stored encrypted until you sign out.
+        {howLongReviewsLast(facts)} Its share link works just as long. Your GitHub sign-in is stored encrypted until you
+        sign out.
       </FactRow>
-      <HistoryRow known={known} />
-      <AccountDataRow known={known} leave={leave} />
+      <HistoryRow known={known} facts={facts} />
+      <AccountDataRow known={known} facts={facts} leave={leave} />
     </SettingsSection>
   );
 }
 
-function HistoryRow({ known }: { known: boolean }) {
+function HistoryRow({ known, facts }: { known: boolean; facts: SiteFacts }) {
   const [open, setOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,6 +57,8 @@ function HistoryRow({ known }: { known: boolean }) {
     const result = await accountRequest(HISTORY_ENDPOINT, { method: 'DELETE', json });
     setDeleting(false);
     if (!result.ok) return setError(result.message);
+    // The review that this tab may still show has lost its link.
+    forgetSavedRun('all');
     setDeleted(true);
     setOpen(false);
   };
@@ -75,7 +76,7 @@ function HistoryRow({ known }: { known: boolean }) {
           }}
           title="Delete your review history?"
           action="Delete history"
-          description={<WhatGoes />}
+          description={<WhatGoes facts={facts} />}
           deleting={deleting}
           error={error}
           onDelete={() => void remove()}
@@ -91,7 +92,7 @@ function HistoryRow({ known }: { known: boolean }) {
 }
 
 /** With the number of reviews as soon as it is known. It is only asked for here, and it goes with the question. */
-function WhatGoes() {
+function WhatGoes({ facts }: { facts: SiteFacts }) {
   const [count, setCount] = useState<number | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -105,10 +106,14 @@ function WhatGoes() {
     count === 1
       ? '1 review, your notes on it and its share link are deleted.'
       : `${count ? pluralise(count, 'review') : 'Your reviews'}, your notes on them and their share links are deleted.`;
-  return <>{what} Reviews already posted to GitHub stay there. It cannot be undone.</>;
+  return (
+    <>
+      {what} {lateLinks(facts)} What you posted to GitHub stays there. This cannot be undone.
+    </>
+  );
 }
 
-function AccountDataRow({ known, leave }: { known: boolean; leave: LeaveAccount }) {
+function AccountDataRow({ known, facts, leave }: { known: boolean; facts: SiteFacts; leave: LeaveAccount }) {
   const [open, setOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -134,7 +139,7 @@ function AccountDataRow({ known, leave }: { known: boolean; leave: LeaveAccount 
           }}
           title="Delete your account data?"
           action="Delete account data"
-          description="Your reviews, notes, share links and settings are deleted, and you are signed out on every device. What you posted to GitHub stays there. It cannot be undone."
+          description={`Your reviews, notes, share links and settings are deleted, and you are signed out on every device. ${lateLinks(facts)} What you posted to GitHub stays there. This cannot be undone.`}
           deleting={deleting}
           error={error}
           onDelete={() => void remove()}
@@ -146,9 +151,17 @@ function AccountDataRow({ known, leave }: { known: boolean; leave: LeaveAccount 
   );
 }
 
+/** A review that has left the list is no longer known to be the person's, so its link cannot be deleted with the rest. */
+function lateLinks({ shareLinkDays }: SiteFacts): string {
+  return `Links of reviews that are no longer in your list end by themselves within ${pluralise(shareLinkDays, 'day')}.`;
+}
+
 async function deleteAccountData(): Promise<AccountResult<GithubRevokedBody>> {
   const json: DeleteDataRequest = { confirm: DELETE_DATA_CONFIRMATION };
   const result = await accountRequest<GithubRevokedBody>(ACCOUNT_DATA_ENDPOINT, { method: 'DELETE', json });
-  if (result.ok) await endSession(result.body);
+  if (result.ok) {
+    forgetSavedRun('all');
+    await endSession(result.body);
+  }
   return result;
 }

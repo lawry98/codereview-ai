@@ -21,7 +21,7 @@ export function hasFilters(filters: FindingFilters): boolean {
 }
 
 /**
- * Category, file, status and, for the owner of the review, handled: each a menu of tick boxes with counts, and how many
+ * Category, file, status and, for the owner of the review, progress (open, resolved, dismissed): each a menu of tick boxes with counts, and how many
  * findings the list shows. Severity is a filter too: the figures above are its switches.
  */
 export default function FilterBar({
@@ -49,13 +49,13 @@ export default function FilterBar({
       className={cn(
         'flex shrink-0 flex-wrap items-center gap-x-0.5 pt-0 pr-4 pb-1.5 pl-2 text-sm text-muted-foreground md:pt-1.5 md:pr-5 md:pl-3',
         // Beside the source the list scrolls in the sheet, and this stays with it, under the bar at the sheet's top.
-        'lg:sticky lg:top-(--panebar-h) lg:z-1 lg:mr-px lg:bg-background lg:pr-[19px] short:static',
+        'lg:sticky lg:top-(--tools-h,var(--panebar-h)) lg:z-1 lg:mr-px lg:bg-background lg:pr-[19px] short:static',
       )}
     >
       <FilterMenu name="category" label="Category" options={options.category} selected={filters.category} onToggle={onToggle} />
       <FilterMenu name="file" label="File" options={options.file} selected={filters.file} onToggle={onToggle} code />
       <FilterMenu name="status" label="Status" options={options.status} selected={filters.status} onToggle={onToggle} />
-      <FilterMenu name="handled" label="Handled" options={options.handled} selected={filters.handled} onToggle={onToggle} />
+      <FilterMenu name="handled" label="Progress" options={options.handled} selected={filters.handled} onToggle={onToggle} />
       <p
         className={cn(
           'ml-auto flex items-center gap-2.5 whitespace-nowrap',

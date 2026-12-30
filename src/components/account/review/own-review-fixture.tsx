@@ -81,8 +81,10 @@ export function installOwnRun({
       return Response.json(noteOf(id));
     }
     if (rest === 'comments') {
-      const comment = { id: `c${noteOf(id).comments.length + 1}`, text: (body as { text: string }).text.trim(), at: NOW };
-      noteOf(id).comments.push(comment);
+      const { id: commentId, text } = body as { id: string; text: string };
+      const known = noteOf(id).comments.find((comment) => comment.id === commentId);
+      const comment = known ?? { id: commentId, text: text.trim(), at: NOW };
+      if (known === undefined) noteOf(id).comments.push(comment);
       return Response.json(comment, { status: 201 });
     }
     if (rest?.startsWith('comments/')) {
@@ -121,8 +123,8 @@ export function installOwnRun({
     /** The next request that ends like this gets this answer. */
     answer: (to: string, answer: Answer) => void answers.push({ to, answer }),
     /** The next request that ends like this waits until the returned function is called. */
-    hold(to: string): (answer: Response) => void {
-      let release: (answer: Response) => void = () => undefined;
+    hold(to: string): (answer: Response | Promise<Response>) => void {
+      let release: (answer: Response | Promise<Response>) => void = () => undefined;
       answers.push({ to, answer: new Promise((resolve) => (release = resolve)) });
       return (answer) => release(answer);
     },

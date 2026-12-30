@@ -1,9 +1,10 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
-import { ACCOUNT_LINKS } from '@/components/shell/account-links';
+import { ACCOUNT_LINKS, ACCOUNT_LINKS_ID } from '@/components/shell/account-links';
 import type { MenuOnDemandProps } from '@/components/shell/use-menu-on-demand';
 import {
   DropdownMenu,
@@ -19,17 +20,12 @@ import { notify } from '@/lib/notify';
 
 export interface AccountMenuProps extends MenuOnDemandProps {
   login: string;
-  /** The links that the bar has no room for are in here, and whose account it is. */
-  phone: boolean;
   /** True from the press on, false when it did not work. */
   onSigningOut: (signingOut: boolean) => void;
 }
 
 /** The menu of `AccountControl`. Its own trigger is an empty box over the button, for the menu to stand under. */
-export default function AccountMenu({ open, onOpenChange, button, login, phone, onSigningOut }: AccountMenuProps) {
-  const pathname = usePathname();
-  const links = [...(phone ? ACCOUNT_LINKS : []), { href: SETTINGS_PATH, label: 'Settings' }];
-
+export default function AccountMenu({ open, onOpenChange, button, login, onSigningOut }: AccountMenuProps) {
   const leave = async () => {
     onSigningOut(true);
     const result = await signOut();
@@ -53,17 +49,32 @@ export default function AccountMenu({ open, onOpenChange, button, login, phone, 
           button.current?.focus({ preventScroll: true });
         }}
       >
-        {phone && <DropdownMenuLabel className="[overflow-wrap:anywhere]">Signed in as {login}</DropdownMenuLabel>}
-        {links.map(({ href, label }) => (
-          <DropdownMenuItem key={href} asChild>
-            <Link href={href} prefetch={false} aria-current={pathname === href ? 'page' : undefined}>
-              {label}
-            </Link>
-          </DropdownMenuItem>
-        ))}
+        <Places login={login} />
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => void leave()}>Sign out</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** Settings, and what the bar has no room for: its links, and whose account it is. It looks each time the menu opens. */
+function Places({ login }: { login: string }) {
+  const pathname = usePathname();
+  const [linksInBar] = useState(() => {
+    const links = document.getElementById(ACCOUNT_LINKS_ID);
+    return links !== null && getComputedStyle(links).display !== 'none';
+  });
+  const places = [...(linksInBar ? [] : ACCOUNT_LINKS), { href: SETTINGS_PATH, label: 'Settings' }];
+  return (
+    <>
+      {!linksInBar && <DropdownMenuLabel className="[overflow-wrap:anywhere]">Signed in as {login}</DropdownMenuLabel>}
+      {places.map(({ href, label }) => (
+        <DropdownMenuItem key={href} asChild>
+          <Link href={href} prefetch={false} aria-current={pathname === href ? 'page' : undefined}>
+            {label}
+          </Link>
+        </DropdownMenuItem>
+      ))}
+    </>
   );
 }

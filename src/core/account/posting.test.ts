@@ -189,7 +189,7 @@ describe("a post", () => {
     const url = "https://github.com/acme/projects-api/pull/42#pullrequestreview-1000";
     expect(await marks()).toEqual({ f1: { ...mark, url }, f2: { ...mark, url }, f4: { ...mark, url } });
     expect(await isFree()).toBe(true);
-    expect(await store.get(accountPreviewKey(ME))).toBeNull();
+    expect(await store.get(accountPreviewKey(ME, entry.runId))).toBeNull();
 
     // The preview is used up, and the findings are there.
     expect(await post(shown)).toEqual(refused("preview_expired"));
@@ -227,20 +227,31 @@ describe("a post", () => {
     // Of another review, though it is the same person's.
     const { previewId, contentHash } = await preview({ of: other });
     expect(await postReview(deps(), { entry, previewId, contentHash })).toEqual(refused("preview_expired"));
-    // An older one: the account has one preview.
+    // An older one: a review has one preview.
     const older = await preview();
     await preview();
     expect(await post(older)).toEqual(refused("preview_expired"));
     expect(api.posts).toEqual([]);
   });
 
+  it("works for two reviews that are looked at side by side", async () => {
+    const other = await addReview();
+    const [first, second] = [await preview(), await preview({ of: other })];
+    expect(await post(first)).toMatchObject({ ok: true });
+    const { previewId, contentHash } = second;
+    // Asked for with the wrong review, it is still there for its own.
+    expect(await postReview(deps(), { entry, previewId, contentHash })).toEqual(refused("preview_expired"));
+    expect(await postReview(deps(), { entry: other, previewId, contentHash })).toMatchObject({ ok: true });
+    expect(api.posts).toHaveLength(2);
+  });
+
   it("is refused when the stored text is not the one that was shown", async () => {
     const shown = await preview();
     const changed = { ...shown, payload: { ...shown.payload, body: `${shown.payload.body}!` } };
-    await store.set(accountPreviewKey(ME), changed, { ttlSeconds: 60 });
+    await store.set(accountPreviewKey(ME, entry.runId), changed, { ttlSeconds: 60 });
     expect(await post(shown)).toEqual(refused("preview_expired"));
     for (const broken of ["text", { ...shown, payload: { ...shown.payload, event: "APPROVE" } }]) {
-      await store.set(accountPreviewKey(ME), broken, { ttlSeconds: 60 });
+      await store.set(accountPreviewKey(ME, entry.runId), broken, { ttlSeconds: 60 });
       expect(await post(shown)).toEqual(refused("preview_expired"));
     }
     expect(api.posts).toEqual([]);
@@ -302,7 +313,7 @@ describe("before a preview", () => {
     const result = await tryPreview();
     expect(result).toEqual({ ok: false, ...failure });
     expect(JSON.stringify(result)).not.toContain("secret");
-    expect(app.upstash.keys()).not.toContain(accountPreviewKey(ME));
+    expect(app.upstash.keys()).not.toContain(accountPreviewKey(ME, entry.runId));
     expect(app.github.requests.join()).not.toMatch(/files|POST/);
   });
 
@@ -419,13 +430,13 @@ describe("between preview and post", () => {
       return answer(request);
     };
     expect(await tryPreview()).toEqual(refused("not_found"));
-    expect(app.upstash.keys()).not.toContain(accountPreviewKey(ME));
+    expect(app.upstash.keys()).not.toContain(accountPreviewKey(ME, entry.runId));
   });
 
   it("a preview is good for 15 minutes", async () => {
     const result = await tryPreview();
     expect(result).toMatchObject({ ok: true, expiresAt: "2026-12-29T12:15:00.000Z" });
-    expect(app.upstash.ttl(accountPreviewKey(ME))).toBe(900);
+    expect(app.upstash.ttl(accountPreviewKey(ME, entry.runId))).toBe(900);
   });
 });
 
@@ -612,7 +623,7 @@ describe("two at once", () => {
     const shown = await preview();
     // A second tab posted f4 meanwhile. Its own preview took the place of this one, so it is put back.
     await post(await preview({ findingIds: ["f4"] }));
-    await store.set(accountPreviewKey(ME), shown, { ttlSeconds: 60 });
+    await store.set(accountPreviewKey(ME, entry.runId), shown, { ttlSeconds: 60 });
     expect(await post(shown)).toEqual(refused("already_posted"));
     expect(api.posts).toHaveLength(1);
   });

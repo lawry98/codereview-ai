@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
+import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,12 +15,15 @@ import { EmptyPane, Loading, LoadFailed, type LoadFailure, SignInNotice, useRetr
 import TimeAgo from '@/components/account/TimeAgo';
 import { useAccountPage } from '@/components/account/use-account-page';
 import { CheckboxField } from '@/components/ui/checkbox';
+import { CopyStatusRegion } from '@/components/ui/copied';
 import { Textarea } from '@/components/ui/textarea';
 import { ACCOUNT_ERRORS, type SessionBody, type Viewer } from '@/lib/account-protocol';
 import { setClientSession } from '@/lib/session-client';
 
 const OCTOCAT: Viewer = { login: 'octocat', github: 'connected', reviewMode: 'single-agent' };
 const fetchMock = vi.fn<typeof fetch>();
+
+const FACTS = { shareLinkDays: 30, automaticReviews: false };
 
 /** Every request for the session gets this. */
 function session(body: SessionBody | 'broken') {
@@ -125,7 +129,7 @@ describe('SignInButton', () => {
 });
 
 describe('SignInPanel', () => {
-  const panel = <SignInPanel title="Reviews" lead="Sign in to see the reviews you started." returnTo="/reviews" />;
+  const panel = <SignInPanel facts={FACTS} title="Reviews" lead="Sign in to see the reviews you started." returnTo="/reviews" />;
 
   it('has the way in, the way without an account, and what is kept', async () => {
     render(panel);
@@ -140,9 +144,10 @@ describe('SignInPanel', () => {
       'Your reviews',
       'Your notes',
       'Never kept',
+      'Private repositories',
       'On GitHub',
     ]);
-    expect(screen.getByText(/^Up to 300 of them, for 12 months\./)).toBeInTheDocument();
+    expect(screen.getByText(/^The list keeps up to 300 reviews for 12 months\. .* for 30 days\./)).toBeInTheDocument();
   });
 
   it('is complete in the HTML of the server', () => {
@@ -152,15 +157,28 @@ describe('SignInPanel', () => {
   });
 
   it('says why the last try did not work, above the button', () => {
-    render(<SignInPanel title="Sign in" lead="Lead" returnTo="/" reason="denied" />);
+    render(<SignInPanel facts={FACTS} title="Sign in" lead="Lead" returnTo="/" reason="denied" />);
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('You did not allow access on GitHub, so you are not signed in.');
     expect(alert.compareDocumentPosition(screen.getByRole('button'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
+  it('puts the reason in anew once the page runs: an alert that came with the page is not read out', async () => {
+    const page = <SignInPanel facts={FACTS} title="Sign in" lead="Lead" returnTo="/" reason="denied" />;
+    const container = document.body.appendChild(document.createElement('div'));
+    container.innerHTML = renderToString(page);
+    const fromServer = within(container).getByRole('alert');
+    const root = await act(async () => hydrateRoot(container, page));
+    expect(within(container).getAllByRole('alert')).toHaveLength(1);
+    expect(within(container).getByRole('alert')).not.toBe(fromServer);
+    expect(within(container).getByRole('alert')).toHaveTextContent('You did not allow access on GitHub');
+    act(() => root.unmount());
+    container.remove();
+  });
+
   it('puts what the page offers without an account first in the pane', () => {
     render(
-      <SignInPanel title="Settings" lead="Lead" returnTo="/settings">
+      <SignInPanel facts={FACTS} title="Settings" lead="Lead" returnTo="/settings">
         <h2>Appearance and keyboard</h2>
       </SignInPanel>,
     );
@@ -172,7 +190,7 @@ describe('SignInPanel', () => {
 
   it('leads somebody who is signed in to a review', async () => {
     session(at(OCTOCAT));
-    render(<SignInPanel title="Sign in" lead="Lead" returnTo="/" signedIn reason="failed" />);
+    render(<SignInPanel facts={FACTS} title="Sign in" lead="Lead" returnTo="/" signedIn reason="failed" />);
     expect(screen.getByText('You are signed in.')).toBeInTheDocument();
     await settle();
     expect(screen.getByText('You are signed in as octocat.')).toBeInTheDocument();
@@ -183,7 +201,7 @@ describe('SignInPanel', () => {
 
   it('names the address where sign-in works, instead of a button that must fail', async () => {
     session(at(null, 'https://review.example.com'));
-    render(<SignInPanel title="Reviews" lead="Lead" returnTo="/reviews" />);
+    render(<SignInPanel facts={FACTS} title="Reviews" lead="Lead" returnTo="/reviews" />);
     await settle();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'https://review.example.com' })).toHaveAttribute(
@@ -389,6 +407,22 @@ describe('small parts', () => {
     render(<EmptyPane title="No reviews yet">Enter an address on the start page.</EmptyPane>);
     expect(screen.getByRole('heading', { level: 2, name: 'No reviews yet' })).toBeInTheDocument();
     expect(screen.getByText('Enter an address on the start page.')).toBeInTheDocument();
+  });
+
+  it('EmptyPane says its title after "Loading", in a live region that was there before', async () => {
+    const page = (empty: boolean) => (
+      <>
+        <CopyStatusRegion />
+        {empty ? <EmptyPane title="No reviews yet">Text</EmptyPane> : <Loading label="your reviews" />}
+      </>
+    );
+    const { rerender } = render(page(false));
+    const region = document.getElementById('copy-status');
+    expect(region).toBeEmptyDOMElement();
+    rerender(page(true));
+    await waitFor(() => expect(region).toHaveTextContent('No reviews yet'));
+    rerender(page(false));
+    expect(region).toBeEmptyDOMElement();
   });
 
   it('TimeAgo has the exact time', () => {

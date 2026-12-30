@@ -1,6 +1,6 @@
 "use client"
 
-import type { ReactNode } from "react"
+import { type ReactNode, useEffect, useState } from "react"
 import { createPortal } from "react-dom"
 
 /**
@@ -16,7 +16,7 @@ function CopyLabel({ copied, children }: { copied: boolean; children: ReactNode 
   )
 }
 
-/** The layout holds one live region for all copy buttons: one beside each of them would be a crowd of empty ones. */
+/** The layout holds one live region for all of these: one beside each of them would be a crowd of empty ones. */
 const COPY_STATUS_ID = "copy-status"
 
 function CopyStatusRegion() {
@@ -29,4 +29,17 @@ function CopiedStatus({ copied, children }: { copied: boolean; children: ReactNo
   return region && createPortal(children, region)
 }
 
-export { CopiedStatus, CopyLabel, CopyStatusRegion }
+/**
+ * Says it once, when it comes onto the page: what is there in place of what was loading. A live region that arrives together
+ * with its words stays silent in many screen readers, so this uses the one of the layout.
+ */
+function Announce({ children }: { children: ReactNode }) {
+  const [there, setThere] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setThere(true), 100)
+    return () => clearTimeout(timer)
+  }, [])
+  return <CopiedStatus copied={there}>{children}</CopiedStatus>
+}
+
+export { Announce, CopiedStatus, CopyLabel, CopyStatusRegion }

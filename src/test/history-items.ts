@@ -18,6 +18,7 @@ export function historyItem(change: Partial<HistoryItem> = {}): HistoryItem {
     model: 'some-model',
     mode: 'single-agent',
     score: 4,
+    stoppedEarly: false,
     critical: 0,
     warning: 0,
     info: 0,

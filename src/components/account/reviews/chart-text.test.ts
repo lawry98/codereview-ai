@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   bucketText,
   chartText,
-  findingsText,
   insteadOfChart,
+  outcomeText,
   periodText,
   rowText,
   tickText,
@@ -19,6 +19,8 @@ const dashboard = (items: HistoryItem[], period: Period = '13w', now = NOW) =>
 const bucket = (change: Partial<Bucket>): Bucket => ({
   start: '2026-11-02',
   reviews: 2,
+  failed: 0,
+  stoppedEarly: 0,
   critical: 0,
   warning: 0,
   info: 0,
@@ -37,12 +39,25 @@ describe('one week or month', () => {
     [bucket({ reviews: 1 }), 'Week of 2 Nov 2026: 1 review, no findings'],
     [bucket({ reviews: 0 }), 'Week of 2 Nov 2026: no reviews'],
   ])('reads as one line (%#)', (value, text) => {
-    expect(bucketText(value, 'week')).toBe(text);
+    expect(bucketText(value, 'week', false)).toBe(text);
   });
 
   it('names a month', () => {
-    expect(bucketText(bucket({ start: '2026-11-01', info: 1 }), 'month')).toBe('November 2026: 2 reviews, 1 info');
-    expect(findingsText(bucket({}))).toBe('no findings');
+    expect(bucketText(bucket({ start: '2026-11-01', info: 1 }), 'month', false)).toBe('November 2026: 2 reviews, 1 info');
+  });
+});
+
+describe('what a week found', () => {
+  it.each<[string, Partial<Bucket>, boolean, string]>([
+    ['one that failed', { reviews: 1, failed: 1 }, false, 'failed'],
+    ['two that failed', { reviews: 2, failed: 2 }, false, 'all failed'],
+    ['one that a limit ended', { reviews: 1, stoppedEarly: 1 }, false, 'stopped early'],
+    ['one failed and one stopped', { reviews: 2, failed: 1, stoppedEarly: 1 }, false, 'none finished'],
+    ['one that finished beside one that failed', { reviews: 2, failed: 1 }, false, 'no findings'],
+    ['a simulated one', { reviews: 1 }, true, 'nothing reported'],
+    ['findings before a limit', { reviews: 1, stoppedEarly: 1, info: 2 }, false, '2 info'],
+  ])('is no verdict where nothing judged all of it: %s', (_case, change, simulated, text) => {
+    expect(outcomeText(bucket(change), simulated)).toBe(text);
   });
 });
 
@@ -103,6 +118,16 @@ describe('without a chart', () => {
     ],
   ])('says what there is: %s', (_case, items, period, text) => {
     expect(insteadOfChart(dashboard(items, period), period === '12m' ? 'month' : 'week')).toBe(text);
+  });
+
+  it.each<[Partial<HistoryItem>, string]>([
+    [{ status: 'error' }, 'failed'],
+    [{ stoppedEarly: true }, 'stopped early'],
+    [{ simulated: true }, 'nothing reported'],
+  ])('does not take %o for a clean one', (change, text) => {
+    expect(insteadOfChart(dashboard([historyItem(change)]), 'week')).toMatch(
+      new RegExp(`^The only review is from the week of 28 December 2026: ${text}\\.`),
+    );
   });
 
   it('draws it with findings in two weeks', () => {

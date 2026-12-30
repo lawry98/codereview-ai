@@ -1,7 +1,8 @@
 /** The person's repositories and pull requests, and a review from there in one step. */
 import { PRIVATE_MARKER } from "../fixtures.mjs";
+import { PHONE } from "../lib/browser.mjs";
 import { reviewsOf } from "../lib/people-context.mjs";
-import { STEP_TIMEOUT_MS, waitForPhase, waitForShareId } from "../lib/ui.mjs";
+import { goBack, STEP_TIMEOUT_MS, waitForPhase, waitForShareId } from "../lib/ui.mjs";
 
 const main = (page) => page.locator("main");
 const plain = (text) => text.replace(/\s+/g, " ").trim();
@@ -78,17 +79,92 @@ export const PULLS = [
 
       await openPulls(page, "?repo=e2e-public/storefront");
       const row = rows(page, "storefront").filter({ hasText: "#418" });
-      await check.eventually("the list knows the review", async () => plain(await row.innerText()).includes("Reviewed today, 4 findings"), true);
+      await check.eventually("the list knows the review", async () => plain(await row.innerText()).includes("Reviewed today, simulated, 4 findings"), true);
       check.equal("and links to it", await row.getByRole("link", { name: /Reviewed today/ }).getAttribute("href"), `/r/${id}`);
       check.equal("the button offers another one", await row.getByRole("button", { name: /^Review again/ }).count() + (await row.getByRole("button", { name: /^Review #418/ }).count()), 1);
       people.set("new-commit");
       await openPulls(page, "?repo=e2e-public/storefront");
-      await check.eventually("after a new commit it says that, too", async () => plain(await row.innerText()).includes("New commits since the last review"), true);
+      await check.eventually("after a new commit it says that, too", async () => plain(await row.innerText()).includes("New commits since the last simulated review"), true);
       check.equal("no problems in the browser", problems, []);
 
       await page.goto("/?url=https://github.com/e2e-public/storefront/pull/418", { waitUntil: "networkidle" });
       await page.waitForTimeout(500);
       check.equal("no address starts a review by itself", await page.locator("[data-phase]").count(), 0);
+    },
+  },
+  {
+    name: "Pull requests: Back finds the list as it was",
+    async run({ check, people }) {
+      await people.fresh();
+      const { page, problems } = await people.visitor({ as: "octocat" });
+      await openPulls(page, "?repo=e2e-public/projects-api");
+      const filter = (name) => main(page).getByRole("group", { name: "State" }).getByRole("button", { name });
+      await filter("All").click();
+      await main(page).getByRole("button", { name: "Load older pull requests" }).click();
+      await check.eventually("two pages", async () => (await rows(page).count()) > 50, true);
+      const count = await rows(page).count();
+      const link = rows(page).getByRole("link", { name: /^Reviewed/ }).last();
+      await link.scrollIntoViewIfNeeded();
+      const top = await page.evaluate(() => scrollY);
+      await link.click();
+      await waitForPhase(page, "done");
+      await goBack(page);
+      await check.eventually("both pages are there again", () => rows(page).count(), count);
+      check.equal("the state is the same", await filter("All").getAttribute("aria-pressed"), "true");
+      await check.eventually("the page is where it was", async () => Math.abs((await page.evaluate(() => scrollY)) - top) < 4, true);
+      check.equal("the address has the repository and nothing else", new URL(page.url()).search, "?repo=e2e-public/projects-api");
+      check.equal("no problems in the browser", problems, []);
+    },
+  },
+  {
+    name: "Pull requests and reviews: nothing jumps, and nothing is hidden behind a bar",
+    async run({ check, people }) {
+      await people.fresh();
+      const topOf = (page, selector) => page.locator(selector).first().evaluate((row) => Math.round(row.getBoundingClientRect().top));
+      for (const [label, options] of [["1440", {}], ["820", { viewport: { width: 820, height: 1180 }, hasTouch: true }], ["375", { viewport: PHONE }]]) {
+        for (const path of ["/reviews", "/pulls"]) {
+          const { page } = await people.visitor({ as: "octocat", ...options });
+          let answer = () => {};
+          const waiting = new Promise((resolve) => (answer = resolve));
+          await page.route(/\/api\/account\/(history|repositories)/, async (route) => {
+            await waiting;
+            await route.continue();
+          });
+          await page.goto(path);
+          await page.locator("[data-row-placeholder]").first().waitFor();
+          const before = await topOf(page, "[data-row-placeholder]");
+          answer();
+          await page.locator("[data-run], [data-pull]").first().waitFor();
+          const after = await topOf(page, "[data-run], [data-pull]");
+          check(`${path} at ${label}: the first row comes where its placeholder was`, Math.abs(after - before) <= 4, `${before} -> ${after}`);
+          await page.context().close();
+        }
+      }
+
+      const { page: phone } = await people.visitor({ as: "octocat", viewport: PHONE });
+      await openPulls(phone);
+      const gap = await phone.evaluate(() => {
+        const [open, field] = ["[role=group][aria-label=State] button", '[aria-label="Search pull requests"]'].map((selector) => document.querySelector(selector).getBoundingClientRect());
+        return Math.round(field.top - open.bottom);
+      });
+      check.equal("the search field keeps its distance from the line under Open", gap, 8);
+
+      // As on a laptop at 400 %: the bars scroll away with the page, only the header stays.
+      const { page: low } = await people.visitor({ as: "octocat", viewport: { width: 320, height: 256 } });
+      await openPulls(low);
+      await rows(low).nth(4).getByRole("link").first().focus();
+      const hidden = [];
+      for (let step = 0; step < 25; step += 1) {
+        await low.keyboard.press("Shift+Tab");
+        const at = await low.evaluate(() => {
+          const element = document.activeElement;
+          if (element === document.body || element.closest("header")) return null;
+          return { name: element.getAttribute("aria-label") ?? element.closest("label")?.textContent ?? element.textContent, top: element.getBoundingClientRect().top };
+        });
+        if (at === null) break;
+        if (at.top < 43) hidden.push(at.name);
+      }
+      check.equal("in a low window, going back with Shift and Tab shows each control", hidden, []);
     },
   },
   {
@@ -119,7 +195,7 @@ export const PULLS = [
       await people.fresh("none");
       const { page: newcomer } = await people.visitor({ as: "newcomer" });
       await openPulls(newcomer);
-      await says("no installation", newcomer, "Install the GitHub App on your repositories to choose a pull request here.", "No repositories yet");
+      await says("no installation", newcomer, "Install the GitHub App on your public repositories to choose a pull request here.", "No repositories yet");
       check.equal("no installation: the link leads to the app", await main(newcomer).getByRole("link", { name: /^Install the GitHub App/ }).first().getAttribute("href"), "https://github.com/apps/e2e-review/installations/new");
 
       const cases = [

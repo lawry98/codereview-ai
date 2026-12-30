@@ -1,10 +1,11 @@
-import { historyEntryOf, isSessionLive, recordHistory, type ReviewMode, type RunRecording } from '@/core';
+import { historyEntryOf, isSignInAlive, recordHistory, type ReviewMode, type RunRecording } from '@/core';
 import type { AccountContext } from '@/lib/account-guard';
 
 /**
  * - `added`: the run is in the history of the person who started it.
  * - `not_added`: nobody is signed in, or it did not work. The run is saved all the same.
- * - `removed`: the sign-in ended while the review ran, so the run is deleted again and its link must not be handed out.
+ * - `removed`: the person signed out while the review ran, so the run is deleted again and its link must not be handed out.
+ *   Signing in again in the same browser is not signing out.
  */
 export type HistoryOutcome = 'added' | 'not_added' | 'removed';
 
@@ -23,7 +24,7 @@ export async function addToHistory(
   try {
     const added = await recordHistory(store, session.accountId, historyEntryOf(stored, { mode }), {
       stillAllowed: async () => {
-        isOver = !(await isSessionLive(store, session));
+        isOver = !(await isSignInAlive(store, session));
         return !isOver;
       },
     });

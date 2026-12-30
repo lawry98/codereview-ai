@@ -229,8 +229,8 @@ export async function runMultiAgentReview(options: RunMultiAgentReviewOptions): 
     const verdicts: MultiAgentVerdict[] = [];
     let kept: FindingWithId[] = [];
     let merged = 0;
-    let verify: VerifyFindingsResult = { verdicts: [], usage: ZERO_USAGE, calls: 0, model: null };
-    let proofs: SandboxProofsResult = { proofs: [], usage: ZERO_USAGE, calls: 0 };
+    let verify: VerifyFindingsResult = { verdicts: [], usage: ZERO_USAGE, calls: 0, unansweredCalls: 0, model: null };
+    let proofs: SandboxProofsResult = { proofs: [], usage: ZERO_USAGE, calls: 0, unansweredCalls: 0 };
     if (reported.length > 0) {
       const merge = mergeFindings(reported);
       emitter.emit({ type: "step_started", stepId: MERGE_STEP_ID, label: MERGE_STEP_LABEL, kind: "other" });
@@ -304,6 +304,7 @@ export async function runMultiAgentReview(options: RunMultiAgentReviewOptions): 
       provider: provider.id,
       simulated: provider.simulated,
       usage,
+      unansweredCalls: [...loops, verify, proofs].reduce((sum, stage) => sum + stage.unansweredCalls, 0),
       models: [
         ...loops.map((loop) => loop.model),
         ...(verify.model === null ? [] : [verify.model]),

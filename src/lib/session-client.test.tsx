@@ -54,6 +54,62 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('an answer that is no use', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  it('is asked for again after 2 and 10 seconds, and then no more', async () => {
+    fetchMock.mockResolvedValue(new Response('', { status: 503 }));
+    await loadSession({ force: true });
+    await wait(1_900);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await wait(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await wait(10_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await wait(60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(getClientSession()).toEqual({ state: 'unknown', failed: true });
+    // Somebody presses "Try again": all from the start.
+    await loadSession({ force: true });
+    await wait(2_100);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  it('waits anew after a press, instead of asking twice', async () => {
+    fetchMock.mockResolvedValue(new Response('', { status: 503 }));
+    await loadSession({ force: true });
+    await wait(1_000);
+    await loadSession({ force: true });
+    await wait(1_500);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await wait(600);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('brings the person back when the next one is good', async () => {
+    render(<Shown />);
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    answer(signedIn());
+    await act(() => loadSession({ force: true }));
+    expect(screen.getByText('unknown')).toBeInTheDocument();
+    await wait(2_000);
+    expect(screen.getByText('private to octocat')).toBeInTheDocument();
+    await wait(60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('is forgotten when something else has said who is there', async () => {
+    fetchMock.mockResolvedValue(new Response('', { status: 503 }));
+    await loadSession({ force: true });
+    setClientSession({ state: 'signed_out' });
+    await wait(60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(getClientSession()).toEqual({ state: 'signed_out' });
+  });
+});
+
 describe('loadSession', () => {
   it.each<[string, unknown, ClientSession]>([
     ['nobody', signedIn(null), { state: 'signed_out' }],

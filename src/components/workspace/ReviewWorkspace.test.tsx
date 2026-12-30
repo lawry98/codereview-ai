@@ -12,6 +12,7 @@ import {
   failure,
   makeFinding,
   report,
+  reviewedSource,
   richRun,
   RICH_FINDINGS,
   RICH_STAGES,
@@ -259,6 +260,18 @@ describe('a finished review', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Require sign-in' })).toHaveAttribute('tabindex', '-1');
     expect(screen.getByText('demo/js-jwt-decode')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /GitHub/ })).not.toBeInTheDocument();
+  });
+
+  it('has the title of the pull request under its number, as text', () => {
+    const title = 'Page the list of projects <b>now</b>';
+    const reviewed = { ...reviewedSource(), title };
+    const { unmount } = show(finished(), { source: { kind: 'github', target: PR, reviewed } });
+    const heading = screen.getByRole('heading', { level: 1, name: 'acme/projects-api#42' });
+    expect(heading.nextElementSibling).toHaveTextContent(title);
+    expect(document.querySelector('header b')).toBeNull();
+    unmount();
+    show(finished(), { source: { kind: 'github', target: PR, reviewed: { ...reviewed, title: null } } });
+    expect(document.querySelector('[data-pull-request-title]')).toBeNull();
   });
 
   it('shows untrusted text as text', () => {

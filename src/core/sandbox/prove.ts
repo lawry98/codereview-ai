@@ -112,6 +112,8 @@ export interface SandboxProofsResult {
   usage: TokenUsage;
   /** Prover requests made to the provider (repair retries and failed requests included). */
   calls: number;
+  /** Those of them that gave no answer: `usage` does not know what they used. */
+  unansweredCalls: number;
 }
 
 export interface ProofCandidate {
@@ -169,7 +171,7 @@ function duration(ms: number): number {
 
 /** Sees every prover response of the passed provider: sums usage and requests and charges the pool. */
 function meterProver(provider: LLMProvider, pool: ProofTokenPool) {
-  const state = { usage: { inputTokens: 0, outputTokens: 0 } as TokenUsage, calls: 0 };
+  const state = { usage: { inputTokens: 0, outputTokens: 0 } as TokenUsage, calls: 0, unansweredCalls: 0 };
   const metered: LLMProvider = {
     id: provider.id,
     get model() {
@@ -178,7 +180,9 @@ function meterProver(provider: LLMProvider, pool: ProofTokenPool) {
     simulated: provider.simulated,
     async chat(req, opts) {
       state.calls += 1;
+      state.unansweredCalls += 1;
       const response = await provider.chat(req, opts);
+      state.unansweredCalls -= 1;
       state.usage = addUsage(state.usage, response.usage);
       pool.charge(response.usage);
       return response;
@@ -225,7 +229,7 @@ export async function runSandboxProofs(options: RunSandboxProofsOptions): Promis
     }
     proofs.push(await proveCandidate(candidate, context));
   }
-  return { proofs, usage: meter.state.usage, calls: meter.state.calls };
+  return { proofs, ...meter.state };
 }
 
 type ProofContext = Omit<RunSandboxProofsOptions, "now" | "limits"> & {

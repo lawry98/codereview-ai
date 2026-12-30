@@ -53,6 +53,15 @@ describe('relativeTime', () => {
   });
 });
 
+it('never says that something a day ago was today, also when the clocks were put back', () => {
+  // In Berlin, 25 October 2026 has 25 hours.
+  vi.stubEnv('TZ', 'Europe/Berlin');
+  const then = '2026-10-24T22:10:00.000Z';
+  const now = Date.parse('2026-10-25T22:20:00.000Z');
+  expect(new Date(then).getDate()).toBe(new Date(now).getDate());
+  expect(relativeTime(then, now)).toBe('yesterday');
+});
+
 describe('relativeDay', () => {
   it.each([
     [ago(0), 'today'],

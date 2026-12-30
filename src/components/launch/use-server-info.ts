@@ -9,9 +9,6 @@ export const HEALTH_ENDPOINT = '/api/health';
 
 const TIMEOUT_MS = 5_000;
 
-/** Said wherever a review can start on a server without an AI provider, so nobody takes its results for real ones. */
-export const SIMULATED_SERVER_TEXT = 'Without your own key, results here are simulated.';
-
 /** What a review without the visitor's own key runs on. */
 export interface ServerInfo {
   /** Results are made up by the Mock provider. */

@@ -10,8 +10,9 @@ import { z } from "zod";
 
 import { PROVIDER_IDS } from "../config";
 import { REVIEW_MODES } from "../events";
-import { isShareId } from "../runs/share";
-import { ReviewTargetSchema } from "../source/types";
+import { COMMIT_ID_PATTERN } from "../patterns";
+import { isShareId } from "../runs/share-id";
+import { GitHubUrlSchema, ReviewTargetSchema } from "../source/types";
 import { ACCOUNT_ID_PATTERN, FINDING_ID_PATTERN, RECORD_ID_PATTERN } from "./keys";
 import { MAX_COMMENT_CHARS, MAX_POST_FINDINGS } from "./limits";
 
@@ -20,10 +21,7 @@ const count = z.number().int().nonnegative();
 const findingId = z.string().regex(FINDING_ID_PATTERN);
 const recordId = z.string().regex(RECORD_ID_PATTERN);
 const runId = z.string().refine(isShareId, { error: "Not a run id" });
-/** Git writes commit ids in lower case: 40 hex digits, or 64 in a SHA-256 repository. */
-const commitId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
-/** Links to GitHub are shown to people, so nothing else may stand in their place. */
-const githubUrl = z.url().startsWith("https://github.com/").max(2_000);
+const commitId = z.string().regex(COMMIT_ID_PATTERN);
 
 export const AccountIdSchema = z.string().regex(ACCOUNT_ID_PATTERN);
 /** A GitHub user name. Letters, digits, `-` and `_` only (`_` is in the names of company-managed users). */
@@ -68,6 +66,8 @@ export const HistoryEntrySchema = z.object({
   /** The pull request's title; null when there is none. */
   title: z.string().min(1).max(200).nullable(),
   status: z.enum(["done", "error"]),
+  /** A limit ended the run before it was finished, so it may have missed something. Absent when it did not. */
+  stoppedEarly: z.boolean().optional(),
   simulated: z.boolean(),
   provider: z.enum(PROVIDER_IDS),
   model: z.string().min(1).max(200),
@@ -111,7 +111,7 @@ export const PostedFieldSchema = z.object({
   state: z.enum(["posted", "unconfirmed"]),
   postId: recordId,
   at: time,
-  url: githubUrl.nullable(),
+  url: GitHubUrlSchema.nullable(),
 });
 export type PostedField = z.infer<typeof PostedFieldSchema>;
 
@@ -145,7 +145,7 @@ const PostPayloadSchema = z.object({
   ),
 });
 
-/** `acct:<acct>:preview`: exactly what a person was shown, and what is posted after they agree. */
+/** `acct:<acct>:preview:<run>`: exactly what a person was shown, and what is posted after they agree. */
 export const PostPreviewRecordSchema = z.object({
   v: z.literal(1),
   previewId: recordId,

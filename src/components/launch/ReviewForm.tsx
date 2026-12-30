@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { MAX_GITHUB_URL_LENGTH, parseGitHubUrl } from '@/core/github/url';
 import type { ReviewTarget } from '@/core/source/types';
+import { cn } from '@/lib/utils';
 
 export const REVIEW_URL_PLACEHOLDER = 'github.com/owner/repo/pull/123';
 
@@ -31,6 +32,8 @@ export interface ReviewFormProps {
   onSubmit: (url: string, target: ReviewTarget) => void;
   onStop: () => void;
   state: StartState;
+  /** What is starting from here: `owner/repo#12`. The field may be too narrow to show it. */
+  starting?: string | null;
   /** Below the field, instead of addresses to try. */
   hint?: ReactNode;
   /** Why the review of this URL was refused, until the URL changes. */
@@ -63,6 +66,7 @@ export default function ReviewForm({
   onSubmit,
   onStop,
   state,
+  starting = null,
   hint = null,
   refusal = null,
   describedBy,
@@ -152,21 +156,25 @@ export default function ReviewForm({
         </FieldError>
       )}
 
-      <p id={hintId} className="mt-2 text-sm text-muted-foreground">
-        {hint ?? (
-          <>
-            Public repositories on github.com. Try{' '}
-            <ExampleTarget url={EXAMPLE_TARGETS.pullRequest} disabled={state !== 'ready'} onRun={runExample}>
-              a pull request
-            </ExampleTarget>{' '}
-            or{' '}
-            <ExampleTarget url={EXAMPLE_TARGETS.repository} disabled={state !== 'ready'} onRun={runExample}>
-              a repository
-            </ExampleTarget>
-            .
-          </>
-        )}
-      </p>
+      {/* Both in one place, so nothing below them moves. */}
+      <div className="mt-2 grid text-sm *:[grid-area:1/1]">
+        {starting !== null && <p className="[overflow-wrap:anywhere]">Starting the review of {starting}.</p>}
+        <p id={hintId} className={cn('text-muted-foreground', starting !== null && 'invisible')}>
+          {hint ?? (
+            <>
+              Public repositories on github.com. Try{' '}
+              <ExampleTarget url={EXAMPLE_TARGETS.pullRequest} disabled={state !== 'ready'} onRun={runExample}>
+                a pull request
+              </ExampleTarget>{' '}
+              or{' '}
+              <ExampleTarget url={EXAMPLE_TARGETS.repository} disabled={state !== 'ready'} onRun={runExample}>
+                a repository
+              </ExampleTarget>
+              .
+            </>
+          )}
+        </p>
+      </div>
     </form>
   );
 }

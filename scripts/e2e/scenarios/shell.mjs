@@ -1,6 +1,6 @@
 /** The header in every state, pages without accounts, and what the server sends with every answer. */
 import { allText } from "../lib/ui.mjs";
-import { accountButton, signInButton } from "./sign-in.mjs";
+import { accountButton, signInLink } from "./sign-in.mjs";
 
 const WIDTHS = [320, 360, 375, 768, 1440];
 const FIXED = ["Evals", "GitHub", "theme"];
@@ -17,6 +17,27 @@ const places = (page) =>
       Math.round(header.getBoundingClientRect().height),
     ];
   });
+
+/** Everything in the header can be seen, the name of the app in full, and the page does not scroll sideways. */
+async function fits(check, page, label) {
+  const { sideways, outside, cut } = await page.evaluate(() => {
+    const width = document.documentElement.clientWidth;
+    const shown = [...document.querySelectorAll("header a, header button")].filter((element) => element.getClientRects().length > 0);
+    const name = shown[0];
+    const text = document.createRange();
+    text.selectNodeContents(name);
+    return {
+      sideways: document.documentElement.scrollWidth - width,
+      outside: shown
+        .filter((element) => element.getBoundingClientRect().right > width + 1 || element.getBoundingClientRect().left < -1)
+        .map((element) => element.getAttribute("aria-label") ?? element.textContent),
+      cut: text.getBoundingClientRect().width > name.getBoundingClientRect().width + 1,
+    };
+  });
+  check(`${label}: no sideways scrolling`, sideways <= 0, `${sideways} pixels`);
+  check.equal(`${label}: everything in the header is inside the window`, outside, []);
+  check.equal(`${label}: the name of the app is not cut`, cut, false);
+}
 
 export const SHELL = [
   {
@@ -38,7 +59,7 @@ export const SHELL = [
           await page.waitForTimeout(150);
           const before = await places(page);
           release();
-          await (as === undefined ? signInButton(page) : accountButton(page)).waitFor();
+          await (as === undefined ? signInLink(page) : accountButton(page)).waitFor();
           seen[state] = await places(page);
           check.equal(`${width} px, ${state}: nothing moves when the session is known`, seen[state], before);
           const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -55,23 +76,45 @@ export const SHELL = [
       const { people, close } = await openBrowser(["--blink-settings=defaultFontSize=32"]);
       try {
         await people.fresh("one");
-        for (const width of [375, 768, 1440]) {
-          const { page } = await people.visitor({ viewport: { width, height: 800 }, as: "octocat" });
-          await page.goto("/reviews", { waitUntil: "networkidle" });
-          await accountButton(page).waitFor();
-          check.equal(`${width} px: the text is twice as large`, await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), "32px");
-          const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-          check(`${width} px: no sideways scrolling`, sideways <= 0, `${sideways} pixels`);
-          const outside = await page.getByRole("banner").evaluate((header) =>
-            [...header.querySelectorAll("a, button")]
-              .filter((element) => element.getClientRects().length > 0)
-              .filter((element) => element.getBoundingClientRect().right > innerWidth + 1 || element.getBoundingClientRect().left < -1)
-              .map((element) => element.getAttribute("aria-label") ?? element.textContent),
-          );
-          check.equal(`${width} px: everything in the header is inside the window`, outside, []);
+        for (const as of ["octocat", undefined]) {
+          const who = as === undefined ? "signed out" : "signed in";
+          for (const width of [320, 375, 768, 1024, 1440]) {
+            const { page } = await people.visitor({ viewport: { width, height: 800 }, as });
+            for (const path of ["/settings", "/evals"]) {
+              await page.goto(path, { waitUntil: "networkidle" });
+              await (as === undefined ? signInLink(page) : accountButton(page)).waitFor();
+              await fits(check, page, `${path}, ${who}, ${width} px`);
+            }
+            check.equal(`${who}, ${width} px: the text is twice as large`, await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), "32px");
+            await page.goto("/settings", { waitUntil: "networkidle" });
+            const { width: wide, height } = await page.getByRole("switch", { name: "Single-key shortcuts" }).boundingBox();
+            check(`${who}, ${width} px: a switch keeps its shape`, Math.abs(wide / height - 1.7) < 0.05, `${wide} x ${height}`);
+            if (as === undefined) continue;
+            const inBar = await page.getByRole("banner").getByRole("link", { name: "Reviews", exact: true }).count();
+            await accountButton(page).click();
+            await page.getByRole("menuitem", { name: "Settings" }).waitFor();
+            const inMenu = await page.getByRole("menuitem", { name: "Reviews" }).count();
+            check.equal(`${width} px: Reviews is in the bar or in the menu`, inBar + inMenu, 1);
+          }
         }
       } finally {
         await close();
+      }
+    },
+  },
+  {
+    name: "Header: more space between letters and words",
+    async run({ check, people }) {
+      await people.fresh("one");
+      for (const as of ["octocat", undefined]) {
+        for (const width of [320, 375, 768]) {
+          const { page } = await people.visitor({ viewport: { width, height: 800 }, as });
+          await page.goto("/settings", { waitUntil: "networkidle" });
+          await (as === undefined ? signInLink(page) : accountButton(page)).waitFor();
+          // The values of WCAG 1.4.12.
+          await page.addStyleTag({ content: "* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }" });
+          await fits(check, page, `${as === undefined ? "signed out" : "signed in"}, ${width} px`);
+        }
       }
     },
   },
@@ -88,6 +131,11 @@ export const SHELL = [
       const text = await allText(page);
       check.equal("no page mentions a sign-in", ["Sign in", "your pull requests", "Your reviews"].filter((word) => text.includes(word)), []);
       check.equal("no problems in the browser", problems, []);
+      for (const path of ["/sign-in", "/settings", "/reviews", "/pulls"]) {
+        await page.goto(path, { waitUntil: "networkidle" });
+        await page.waitForTimeout(300);
+        check.equal(`${path}: the tab says that there is no such page`, await page.title(), "Page not found");
+      }
     },
   },
   {

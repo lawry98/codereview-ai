@@ -9,11 +9,14 @@ import ThemeProvider from '@/components/ThemeProvider';
 import { ACCOUNT_ERRORS, type AccountErrorCode, type SessionBody, type Viewer } from '@/lib/account-protocol';
 import { getClientSession, setClientSession } from '@/lib/session-client';
 
+const { forgetSavedRun } = vi.hoisted(() => ({ forgetSavedRun: vi.fn() }));
+vi.mock('@/components/launch/review-memory', () => ({ forgetSavedRun }));
+
 const HERE = 'https://review.example.com';
 const OCTOCAT: Viewer = { login: 'octocat', github: 'connected', reviewMode: 'single-agent' };
 const PROPS: SettingsPageProps = {
   signedIn: true,
-  keeps: { maxReviews: 300, days: 365, shareLinkDays: 30 },
+  facts: { shareLinkDays: 30, automaticReviews: false },
   repositoriesUrl: 'https://github.com/apps/reviewer/installations/new',
 };
 
@@ -54,6 +57,7 @@ beforeEach(() => {
   setClientSession({ state: 'unknown' });
   answers = {};
   sent.mockReset();
+  forgetSavedRun.mockReset();
   assign.mockReset();
   document.cookie = 'cr_signed_in=1';
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
@@ -90,8 +94,10 @@ describe('/settings of a signed-in person', () => {
     expect(within(rowOf('Your own API key')).getByRole('link', { name: 'start page' })).toHaveAttribute('href', '/');
     expect(rowOf('Connection')).toHaveTextContent('Connected as octocat.');
     expect(screen.getByRole('link', { name: 'Change repositories on GitHub' })).toHaveAttribute('href', PROPS.repositoriesUrl);
-    expect(rowOf('What is kept')).toHaveTextContent('Your last 300 reviews for 12 months');
-    expect(rowOf('What is kept')).toHaveTextContent('A share link works for 30 days.');
+    expect(rowOf('Connection')).toHaveTextContent('Only public repositories can be reviewed here.');
+    expect(rowOf('What is kept')).toHaveTextContent(
+      'The list keeps up to 300 reviews for 12 months. A review itself, with its findings and your notes, can be opened for 30 days.',
+    );
   });
 
   it('is there before anybody knows who it is, with every control and nothing private', () => {
@@ -118,6 +124,29 @@ describe('/settings of a signed-in person', () => {
     await press('Try again');
     expect(await screen.findByText('You are signed in as octocat.')).toBeInTheDocument();
     await waitFor(() => expect(heading()).toHaveFocus());
+  });
+
+  it('says before the way to GitHub that the App also works by itself, when it does', async () => {
+    const note = /reviews new and updated pull requests in these repositories by itself/;
+    const { unmount } = await show();
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    unmount();
+    await show(OCTOCAT, { facts: { shareLinkDays: 30, automaticReviews: true } });
+    const link = screen.getByRole('link', { name: 'Change repositories on GitHub' });
+    expect(screen.getByText(note).compareDocumentPosition(link)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('says that "Sign out everywhere" means this device as well', async () => {
+    await show();
+    expect(rowOf('All devices')).toHaveTextContent('Ends every sign-in of this account, this one included');
+  });
+
+  it('hands the focus on when the answer comes without a press', async () => {
+    answers['GET /api/auth/session'] = () => new Response('', { status: 503 });
+    await show();
+    act(() => screen.getByRole('button', { name: 'Try again' }).focus());
+    act(() => setClientSession({ state: 'signed_in', viewer: OCTOCAT }));
+    expect(heading()).toHaveFocus();
   });
 
   it('asks for a new sign-in at GitHub when that is over', async () => {
@@ -159,7 +188,7 @@ describe('the multi-agent default', () => {
     await userEvent.click(toggle());
     expect(toggle()).toBeChecked();
     expect(screen.queryByText('Saved')).not.toBeInTheDocument();
-    await patch.give(Response.json({ reviewMode: 'multi-agent', keeps: PROPS.keeps }));
+    await patch.give(Response.json({ reviewMode: 'multi-agent', keeps: { maxReviews: 300, days: 365, shareLinkDays: 30 } }));
     expect(sent).toHaveBeenLastCalledWith('PATCH /api/account/settings', { reviewMode: 'multi-agent' });
     expect(screen.getByText('Saved')).toHaveAttribute('role', 'status');
     expect(toggle()).toBeChecked();
@@ -195,10 +224,10 @@ describe('the multi-agent default', () => {
     expect(changes()).toHaveLength(1);
     const last = later();
     answers['PATCH /api/account/settings'] = last.answer;
-    await first.give(Response.json({ reviewMode: 'multi-agent', keeps: PROPS.keeps }));
+    await first.give(Response.json({ reviewMode: 'multi-agent', keeps: { maxReviews: 300, days: 365, shareLinkDays: 30 } }));
     await waitFor(() => expect(changes()).toHaveLength(2));
     expect(changes()[1][1]).toEqual({ reviewMode: 'multi-agent' });
-    await last.give(Response.json({ reviewMode: 'multi-agent', keeps: PROPS.keeps }));
+    await last.give(Response.json({ reviewMode: 'multi-agent', keeps: { maxReviews: 300, days: 365, shareLinkDays: 30 } }));
     expect(toggle()).toBeChecked();
     expect(screen.getByText('Saved')).toBeInTheDocument();
   });
@@ -278,7 +307,7 @@ describe('signing out', () => {
     await show();
     answers['POST /api/auth/sign-out'] = refusal('unavailable');
     await press('Sign out everywhere');
-    expect(await within(rowOf('Other devices')).findByRole('alert')).toHaveTextContent(ACCOUNT_ERRORS.unavailable.message);
+    expect(await within(rowOf('All devices')).findByRole('alert')).toHaveTextContent(ACCOUNT_ERRORS.unavailable.message);
     expect(screen.getByRole('button', { name: 'Sign out everywhere' })).toHaveFocus();
     expect(screen.getByText('You are signed in as octocat.')).toBeInTheDocument();
   });
@@ -303,7 +332,7 @@ describe('deleting', () => {
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
     await waitFor(() =>
       expect(dialog).toHaveAccessibleDescription(
-        '24 reviews, your notes on them and their share links are deleted. Reviews already posted to GitHub stay there. It cannot be undone.',
+        '24 reviews, your notes on them and their share links are deleted. Links of reviews that are no longer in your list end by themselves within 30 days. What you posted to GitHub stays there. This cannot be undone.',
       ),
     );
     await userEvent.keyboard('{Enter}');
@@ -339,6 +368,7 @@ describe('deleting', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(sent).toHaveBeenLastCalledWith('DELETE /api/account/history', { confirm: 'delete-history' });
     expect(within(rowOf('Review history')).getByRole('status')).toHaveTextContent('Your history is deleted.');
+    expect(forgetSavedRun).toHaveBeenCalledExactlyOnceWith('all');
     expect(screen.getByRole('button', { name: 'Delete history' })).toHaveFocus();
   });
 
@@ -376,6 +406,7 @@ describe('deleting', () => {
     await deleteData(() => Response.json({ githubRevoked: true }));
     await waitFor(() => expect(assign).toHaveBeenCalledOnce());
     expect(sent).toHaveBeenLastCalledWith('DELETE /api/account/data', { confirm: 'delete-everything' });
+    expect(forgetSavedRun).toHaveBeenCalledExactlyOnceWith('all');
     expect(document.body).not.toHaveTextContent('octocat');
   });
 
@@ -388,6 +419,7 @@ describe('deleting', () => {
 
   it('all data: keeps the question when nothing was done', async () => {
     const dialog = await deleteData(refusal('unavailable'));
+    expect(forgetSavedRun).not.toHaveBeenCalled();
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(ACCOUNT_ERRORS.unavailable.message);
     expect(screen.getByRole('button', { name: 'Delete account data' })).toHaveFocus();
   });

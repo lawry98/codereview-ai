@@ -7,6 +7,7 @@ import type { ChangedFile } from "../source/types";
 import { createGitHubClient } from "./client";
 import {
   type PullRequestReviewPayload,
+  renderFindingComment,
   reviewMarker,
   SIMULATED_COMMENT_PREFIX,
   SIMULATED_REVIEW_BANNER,
@@ -68,6 +69,18 @@ const build = (findings: FindingWithId[], overrides: Partial<UserReviewInput> = 
 const texts = ({ body, comments }: PullRequestReviewPayload) => [body, ...comments.map((comment) => comment.body)];
 
 describe("buildUserReview", () => {
+  it.each([
+    ["bug", "Bug"],
+    ["security", "Security"],
+    ["performance", "Performance"],
+    ["best_practice", "Best practice"],
+    ["refactoring", "Refactoring"],
+  ] as const)("names the category %s as people read it, unlike the comments of the App", (category, name) => {
+    const [reported] = [finding({ category, line: null })];
+    expect(build([reported]).body).toContain(`**Critical - ${name}**`);
+    expect(renderFindingComment(reported, false)).toContain(`**Critical - ${category}**`);
+  });
+
   it("puts findings on their lines and the others into the text, the critical ones first", () => {
     const payload = build([
       finding({ id: "f1", severity: "info", line: 11, endLine: 13, title: "Token is trusted" }),
@@ -83,7 +96,7 @@ describe("buildUserReview", () => {
         "### Findings outside the diff",
         "These findings are not on a line of the diff that GitHub accepts comments on, so they are listed here.",
         "#### `README.md:3`",
-        "**Warning - security**",
+        "**Warning - Security**",
         "The signature is never checked.",
         "**Suggestion:** Verify it.",
         "---",
@@ -95,7 +108,7 @@ describe("buildUserReview", () => {
           path: "src/auth.ts",
           line: 12,
           side: "RIGHT",
-          body: "**Critical - security**\n\nThe signature is never checked.\n\n**Suggestion:** Verify it.\n\n```\nverify(token);\n```",
+          body: "**Critical - Security**\n\nThe signature is never checked.\n\n**Suggestion:** Verify it.\n\n```\nverify(token);\n```",
         },
         {
           path: "src/auth.ts",
@@ -103,7 +116,7 @@ describe("buildUserReview", () => {
           side: "RIGHT",
           start_line: 11,
           start_side: "RIGHT",
-          body: "**Info - security: Token is trusted**\n\nThe signature is never checked.\n\n**Suggestion:** Verify it.",
+          body: "**Info - Security: Token is trusted**\n\nThe signature is never checked.\n\n**Suggestion:** Verify it.",
         },
       ],
     });

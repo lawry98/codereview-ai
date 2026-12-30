@@ -53,6 +53,7 @@ export function historyEntryOf(stored: RunRecording, options: HistoryEntryOption
     label,
     title: source?.title ?? null,
     status: report.status,
+    ...(report.stopReason !== null && report.stopReason !== "finished" && { stoppedEarly: true }),
     simulated,
     provider,
     model,
@@ -127,7 +128,8 @@ export async function readHistory(
 /** What the list of reviews shows; the rest of an entry is for the server. */
 const HistoryListItemSchema = HistoryEntrySchema.omit({ v: true, findingIds: true });
 
-export type HistoryListItem = Omit<HistoryEntry, "v" | "findingIds"> & {
+export type HistoryListItem = Omit<HistoryEntry, "v" | "findingIds" | "stoppedEarly"> & {
+  stoppedEarly: boolean;
   /** Findings with this status. The others are open. */
   resolved: number;
   dismissed: number;
@@ -149,6 +151,7 @@ export async function listHistory(
     const tally = parseRecord(TallyFieldSchema, tallies.get(entry.runId));
     return {
       ...HistoryListItemSchema.parse(entry),
+      stoppedEarly: entry.stoppedEarly === true,
       resolved: tally?.resolved ?? 0,
       dismissed: tally?.dismissed ?? 0,
       linkAlive: Date.parse(entry.expiresAt) > now.getTime(),
@@ -177,7 +180,7 @@ export async function isInHistory(store: AccountStore, accountId: string, runId:
 }
 
 /**
- * Deletes one review: entry, notes, tally, share link and a preview that may hold its findings. False when it is not in
+ * Deletes one review: entry, notes, tally, preview and share link. False when it is not in
  * this account's history; nothing is touched then. After a failure it can be repeated.
  */
 export async function deleteHistoryRun(store: AccountStore, accountId: string, runId: string): Promise<boolean> {
@@ -196,21 +199,22 @@ export async function deleteHistory(store: AccountStore, accountId: string): Pro
   await removeRuns(store, accountId, [...new Set([...runs.keys(), ...tallies.keys()])], { completely: true });
 }
 
-/** Removes what an account noted on these runs. */
+/** Removes what an account noted on these runs, and the previews, which hold findings of them. */
 export async function removeNotes(store: AccountStore, accountId: string, runIds: readonly string[]): Promise<void> {
   await Promise.all([
-    ...runIds.filter(isShareId).map((runId) => store.del(accountTriageKey(accountId, runId))),
+    ...runIds
+      .filter(isShareId)
+      .flatMap((runId) => [store.del(accountTriageKey(accountId, runId)), store.del(accountPreviewKey(accountId, runId))]),
     store.hashDelete(accountTallyKey(accountId), runIds),
   ]);
 }
 
 /**
- * Takes runs out of the history. `completely`: their share links go too, and the account's preview, which can hold
- * their findings.
+ * Takes runs out of the history. `completely`: their share links go too.
  *
- * The entry goes after everything that is found through it, so a removal that failed half-way can be repeated. The
- * notes and the preview go once more after it: what was written in between is caught here, and whoever writes later
- * sees that the entry is gone and takes it back.
+ * The entry goes after everything that is found through it, so a removal that failed half-way can be repeated. The notes
+ * go once more after it: what was written in between is caught here, and whoever writes later sees that the entry is gone
+ * and takes it back.
  */
 async function removeRuns(
   store: AccountStore,
@@ -219,14 +223,9 @@ async function removeRuns(
   { completely }: { completely: boolean },
 ): Promise<void> {
   const links = completely ? runIds.filter(isShareId) : [];
-  const removeWhatWritersAdd = () =>
-    Promise.all([
-      removeNotes(store, accountId, runIds),
-      ...(completely ? [store.del(accountPreviewKey(accountId))] : []),
-    ]);
-  await Promise.all([removeWhatWritersAdd(), ...links.map((runId) => store.del(runKey(runId)))]);
+  await Promise.all([removeNotes(store, accountId, runIds), ...links.map((runId) => store.del(runKey(runId)))]);
   await store.hashDelete(accountRunsKey(accountId), runIds);
-  await removeWhatWritersAdd();
+  await removeNotes(store, accountId, runIds);
 }
 
 function isTooOld(entry: HistoryEntry, now: Date): boolean {

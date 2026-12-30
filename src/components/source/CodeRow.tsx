@@ -16,7 +16,7 @@ export interface CodeRowProps extends Partial<RowBracket> {
   selectable?: boolean;
   /** Off for a removed line beside lines that are still there: two rows would have the same number. Default true. */
   numbered?: boolean;
-  /** What starts on this line, in words: the gutter with its number and its marks is hidden from screen readers. */
+  /** What starts on this line, as a sentence for screen readers, who do not get the marks in the gutter. */
   label?: string;
   /** The row's place in the lines of a planted bug. */
   planted?: PlantedPlace | null;
@@ -28,8 +28,8 @@ const LINE_TINTS = { context: '', add: 'bg-diff-add', del: 'bg-diff-del' } as co
 const GUTTER_TINTS = { context: 'bg-surface-code', add: 'bg-diff-add-gutter', del: 'bg-diff-del-gutter' } as const;
 const SIGNS = {
   context: null,
-  add: { sign: '+', className: 'text-diff-add-mark', label: 'Added: ', words: 'bg-diff-add-word' },
-  del: { sign: '−', className: 'text-diff-del-mark', label: 'Removed: ', words: 'bg-diff-del-word' },
+  add: { sign: '+', className: 'text-diff-add-mark', word: 'added', words: { tag: 'ins', className: 'bg-diff-add-word' } },
+  del: { sign: '−', className: 'text-diff-del-mark', word: 'removed', words: { tag: 'del', className: 'bg-diff-del-word' } },
 } as const;
 
 /** What the app says about a line, after its code. It is not part of a copy. */
@@ -37,7 +37,7 @@ const ROW_REMARK = 'ml-2 inline-block text-xs text-muted-foreground select-none 
 
 /**
  * One line: gutter (bracket, number, sign) and code. Numbers and signs are not selectable, so a copy holds the code
- * alone; screen readers get "Added" and "Removed" as words. Every prop is a primitive or keeps its identity, so a row
+ * alone; screen readers get them as words ("Line 6, added"), because the notes speak of lines. Every prop is a primitive or keeps its identity, so a row
  * renders again only when something about it changed.
  */
 function CodeRow({
@@ -63,7 +63,6 @@ function CodeRow({
       data-finding-start={starts || undefined}
       className={cn('relative grid scroll-mt-24 grid-cols-[var(--gutter)_minmax(0,1fr)]', LINE_TINTS[row.type])}
     >
-      {label !== undefined && <span className="sr-only select-none">{label}</span>}
       <div
         aria-hidden
         data-select={selectable && owner !== null ? owner : undefined}
@@ -82,14 +81,17 @@ function CodeRow({
             className="absolute top-[calc((var(--lh-code)-12px)/2)] left-[calc((var(--gutter-mark)-12px)/2)]"
           />
         )}
-        <span className="col-start-2 pr-1.5 text-right text-[12px] text-line-number">{numbered && row.line}</span>
+        {/* A number with a digit too many reaches into the column of the marks. It never breaks into two lines. */}
+        <span className="col-start-2 flex justify-end pr-1.5 text-[0.75rem] whitespace-nowrap text-line-number max-md:pr-1">
+          {numbered && row.line}
+        </span>
         {sign !== null && <span className={cn('text-center font-semibold', sign.className)}>{sign.sign}</span>}
       </div>
       <code
         style={hangingIndent(row.text)}
         className="relative block pr-(--pane-end) pl-[calc(var(--hang)+2px)] font-[inherit] [text-indent:calc(var(--hang)*-1)]"
       >
-        {sign !== null && <span className="sr-only select-none">{sign.label}</span>}
+        <span className="sr-only select-none">{inWords(numbered ? row.line : null, sign?.word, label)}</span>
         {/* An empty line needs a character to have a height and to survive a copy. */}
         {row.text === '' ? '\n' : renderLine(row.text, tokens, row.words, sign?.words)}
         {cut > 0 && (
@@ -109,6 +111,12 @@ function CodeRow({
 }
 
 export default memo(CodeRow);
+
+/** "Line 6, added: ", "Removed: " or "Line 23, added. Start of finding f1. ": what the gutter shows. */
+function inWords(line: number | null, change: string | undefined, label: string | undefined): string {
+  const place = [line !== null && `Line ${line}`, change].filter(Boolean).join(', ');
+  return `${place.charAt(0).toUpperCase()}${place.slice(1)}${label === undefined ? ':' : `. ${label}`} `;
+}
 
 const BAR_COLOURS: Record<Severity, string> = {
   critical: 'bg-critical-mark',

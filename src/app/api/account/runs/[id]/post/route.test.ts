@@ -12,7 +12,7 @@ import type { PostPreviewBody } from '@/lib/account-protocol';
 import { installAccounts, OCTOCAT, type TestAccounts } from '@/test/account-fixtures';
 import { reviewedSource } from '@/test/run-fixtures';
 
-import { accountIdOf, callRoute, OTHER_USER, privateKeys, routeStore, saveReview, watchStore, writes } from '../../../testing';
+import { accountIdOf, callRoute, OTHER_USER, privateKeys, routeStore, saveReview, WEBHOOK_ENV, watchStore, writes } from '../../../testing';
 import { POST as PREVIEW } from './preview/route';
 import { POST } from './route';
 
@@ -66,7 +66,7 @@ describe('the way to a posted review', () => {
       url: 'https://github.com/acme/projects-api/pull/42',
       body: expect.stringContaining('2 findings, selected by the person posting this.'),
       comments: [
-        { path: 'src/middleware/auth.js', startLine: 23, line: 28, body: expect.stringContaining('**Critical - security**') },
+        { path: 'src/middleware/auth.js', startLine: 23, line: 28, body: expect.stringContaining('**Critical - Security**') },
         { path: 'src/routes/projects.js', startLine: 9, line: 12, body: expect.stringContaining('parseId accepts') },
       ],
     });
@@ -133,12 +133,20 @@ describe('refusals', () => {
   it('says where to install the App', async () => {
     api.installations = [];
     const error = 'The GitHub App is not installed on this repository.';
-    expect(await preview()).toMatchObject({ status: 403, body: { code: 'not_installed', error, installUrl: null } });
+    expect(await preview()).toMatchObject({
+      status: 403,
+      body: { code: 'not_installed', error, installUrl: null, automaticReviews: false },
+    });
     app.restore();
-    await start({ GITHUB_APP_SLUG: 'codereview-ai' });
+    await start({ GITHUB_APP_SLUG: 'codereview-ai', ...WEBHOOK_ENV });
     api.installations = [];
     const { body, headers } = await preview();
-    expect(body.installUrl).toBe('https://github.com/apps/codereview-ai/installations/new');
+    expect(body).toEqual({
+      code: 'not_installed',
+      error,
+      installUrl: 'https://github.com/apps/codereview-ai/installations/new',
+      automaticReviews: true,
+    });
     expect(headers.get('cache-control')).toBe('private, no-store');
   });
 
@@ -185,10 +193,10 @@ describe('a request that is under way while something is deleted', () => {
     ['all sessions', () => endAllSessions(routeStore(), ME)],
   ])('keeps no preview when %s went meanwhile', async (_, remove) => {
     const watch = watchStore(app);
-    watch.after(writes(accountPreviewKey(ME)), remove);
+    watch.after(writes(accountPreviewKey(ME, run.id)), remove);
     expect(await preview()).toMatchObject({ status: 404, body: { code: 'not_found' } });
     expect(watch.hasActed()).toBe(true);
-    expect(privateKeys(app)).not.toContain(accountPreviewKey(ME));
+    expect(privateKeys(app)).not.toContain(accountPreviewKey(ME, run.id));
   });
 
   it('posts nothing when the review went right after its findings were marked', async () => {
@@ -208,7 +216,7 @@ it('writes nothing that is private into the log when the store fails', async () 
     vi.spyOn(console, level).mockImplementation((...args) => void written.push(args.map(String).join(' ')));
   }
   const watch = watchStore(app);
-  watch.fail(writes(accountPreviewKey(ME)));
+  watch.fail(writes(accountPreviewKey(ME, run.id)));
   expect(await preview()).toMatchObject({ status: 503, body: { code: 'unavailable' } });
   expect(written).toHaveLength(1);
   const { accessToken } = app.github.tokens[0];

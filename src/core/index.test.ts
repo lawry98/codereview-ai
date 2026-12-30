@@ -614,7 +614,7 @@ describe("core public API", () => {
       tokenPool: { remaining: () => 1_000, charge: () => {} },
       maxOutputTokens: 1_000,
     });
-    expect(none).toEqual({ proofs: [], usage: { inputTokens: 0, outputTokens: 0 }, calls: 0 });
+    expect(none).toEqual({ proofs: [], usage: { inputTokens: 0, outputTokens: 0 }, calls: 0, unansweredCalls: 0 });
 
     // A multi-agent demo review through the barrel with a fake sandbox: the Mock prover declines, nothing is created.
     let creates = 0;

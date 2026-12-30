@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+
 import { act, renderHook } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { COPIED_MS, useCopy } from '@/hooks/use-copy';
 import { useElapsed } from '@/hooks/use-elapsed';
-import { useMediaQuery } from '@/hooks/use-media-query';
+import { DESKTOP_QUERY, PHONE_QUERY, useMediaQuery } from '@/hooks/use-media-query';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -69,7 +71,7 @@ describe('useMediaQuery', () => {
       removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
     }));
     // The mock hands out a new list each time, so removal must go through the subscribed listener.
-    const { result, unmount } = renderHook(() => useMediaQuery('(min-width: 1024px)'));
+    const { result, unmount } = renderHook(() => useMediaQuery(DESKTOP_QUERY));
     expect(result.current).toBe(false);
     act(() => {
       matches = true;
@@ -80,8 +82,14 @@ describe('useMediaQuery', () => {
     expect(listeners.size).toBe(0);
   });
 
+  it('has the limits of the classes, in rem: they follow the text size that is set in the browser', () => {
+    expect([PHONE_QUERY, DESKTOP_QUERY]).toEqual(['not all and (min-width: 48rem)', '(min-width: 64rem)']);
+    const styles = readFileSync('src/app/globals.css', 'utf8');
+    expect(styles.match(/@media[^{]*width:\s*[\d.]+px/g)).toBeNull();
+  });
+
   it('uses the server value where there is no matchMedia', () => {
-    expect(renderHook(() => useMediaQuery('(min-width: 1024px)', true)).result.current).toBe(true);
+    expect(renderHook(() => useMediaQuery(DESKTOP_QUERY, true)).result.current).toBe(true);
   });
 });
 

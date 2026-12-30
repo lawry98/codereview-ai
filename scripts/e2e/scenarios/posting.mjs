@@ -1,5 +1,5 @@
 /** Posting findings to a pull request: only what was shown, once, and with an answer for everything that goes wrong. */
-import { openFinding, pathOf, waitForPhase } from "../lib/ui.mjs";
+import { openFinding, pathOf, reviewUrl, waitForPhase, waitForShareId } from "../lib/ui.mjs";
 import { openOwnReview } from "./notes.mjs";
 
 const plain = (text) => text.replace(/\s+/g, " ").trim();
@@ -77,14 +77,14 @@ export const POSTING = [
       /** What is switched on before the preview or after it, what the dialog then says, and what it offers. */
       const cases = [
         { name: "a new commit", before: { "new-commit": "" }, says: "The pull request has new commits since this review. Review it again to post.", offers: "Review it again" },
-        { name: "a new commit after the preview", after: { "new-commit": "" }, says: "The pull request has new commits since this review. Review it again to post.", offers: "Review it again" },
+        { name: "a new commit after the preview", after: { "new-commit": "" }, says: "Nothing was posted. The pull request has new commits since this review. Review it again to post.", offers: "Review it again" },
         { name: "renamed", before: { renamed: "" }, says: "This repository was renamed or moved. Review it under its new name to post.", offers: "Review it again" },
         { name: "turned private", before: { private: "" }, says: "Only public repositories can be used here.", offers: null },
-        { name: "the app is not installed", before: { "no-installation": "" }, says: "The GitHub App is not installed on this repository.", offers: "Install the GitHub App" },
+        { name: "the app is not installed", before: { "no-installation": "" }, says: "The GitHub App is not installed on e2e-public/storefront. Somebody who manages that repository has to install it.", offers: "Install the GitHub App" },
         { name: "GitHub wants a new sign-in", before: { "token-refused": "" }, says: "GitHub needs you to sign in again.", offers: "Sign in again" },
-        { name: "GitHub does not allow it", after: { post: "403" }, says: "GitHub does not let you review this pull request.", offers: null },
-        { name: "GitHub limits requests", after: { post: "429" }, says: "GitHub is limiting requests right now. Try again in a few minutes.", offers: "Try again" },
-        { name: "a redirect", after: { post: "307" }, says: "This repository was renamed or moved. Review it under its new name to post.", offers: "Open the pull request" },
+        { name: "GitHub does not allow it", after: { post: "403" }, says: "Nothing was posted. GitHub does not let you review this pull request.", offers: null },
+        { name: "GitHub limits requests", after: { post: "429" }, says: "Nothing was posted. GitHub is limiting requests right now. Try again in a few minutes.", offers: "Try again" },
+        { name: "a redirect", after: { post: "307" }, says: "Nothing was posted. This repository was renamed or moved. Review it under its new name to post.", offers: "Open the pull request" },
         { name: "no clear answer", after: { post: "drop" }, says: "GitHub did not confirm the review. Check the pull request before you try again.", offers: "Open the pull request", unclear: true },
       ];
       for (const { name, before = {}, after = {}, says, offers, unclear = false } of cases) {
@@ -126,7 +126,7 @@ export const POSTING = [
       await preview(page);
       people.set("post", "422");
       await post(page).click();
-      await check.eventually("refused lines: it offers one comment instead", async () => plain(await alertOf(page).first().innerText()), "GitHub did not accept the line comments. Preview them in one comment instead.");
+      await check.eventually("refused lines: it offers one comment instead", async () => plain(await alertOf(page).first().innerText()), "Nothing was posted. GitHub did not accept the line comments. Preview them in one comment instead.");
       people.unset("post");
       await dialogOf(page).getByRole("button", { name: "Preview in one comment" }).click();
       await check.eventually("the new preview is one text", () => dialogOf(page).locator("pre").count(), 1);
@@ -145,6 +145,51 @@ export const POSTING = [
         await dialogOf(other).getByRole("heading", { name: "Posted", exact: true }).waitFor({ timeout: 20_000 });
         check.equal(`${lost}: the app finds the review that arrived, and posts no second one`, [people.github.posts.length, people.github.reviews.length], [1, 1]);
       }
+    },
+  },
+  {
+    name: "Posting: a low window, as with strong zoom",
+    async run({ check, people }) {
+      await people.fresh("one");
+      const { page } = await people.visitor({ as: "octocat", viewport: { width: 320, height: 256 } });
+      await openDialog(people, page);
+      const dialog = dialogOf(page);
+      await dialog.getByRole("button", { name: "Preview", exact: true }).press("Enter");
+      await dialog.getByRole("heading", { name: "Check what will be posted" }).waitFor();
+      check.equal("the title of the new step has the focus, and shows it", await page.evaluate(() => [document.activeElement?.textContent, getComputedStyle(document.activeElement).outlineStyle]), ["Check what will be posted", "solid"]);
+      const inView = async (what) => {
+        await what.scrollIntoViewIfNeeded();
+        return what.evaluate((element) => {
+          const { top, bottom } = element.getBoundingClientRect();
+          return top >= 0 && bottom <= innerHeight + 1;
+        });
+      };
+      check("all of the window is for the text: head and foot scroll with it", await dialog.evaluate((element) => element.scrollHeight > element.clientHeight && getComputedStyle(element).overflowY === "auto"));
+      check("the button can be reached", await inView(post(page)));
+      people.set("post", "403");
+      await post(page).click();
+      await alertOf(page).first().waitFor();
+      check("a refusal can be read", await inView(alertOf(page).first()));
+    },
+  },
+  {
+    name: "Posting: what somebody who signs in on a finished review is told",
+    async run({ check, people }) {
+      await people.fresh("one");
+      const { page, problems } = await people.visitor();
+      await reviewUrl(page, "https://github.com/e2e-public/storefront/pull/418");
+      await waitForShareId(page);
+      const old = pathOf(page);
+      await page.getByRole("banner").getByRole("link", { name: "Sign in" }).click();
+      await page.getByRole("button", { name: "Sign in with GitHub" }).click();
+      await page.getByRole("link", { name: "Authorize as octocat" }).click();
+      await page.getByText("This review was not started while you were signed in").waitFor();
+      check.equal("back at the same address", pathOf(page), old);
+      await page.getByRole("button", { name: "Review it again" }).click();
+      await page.waitForURL((url) => url.pathname.startsWith("/r/") && !old.startsWith(url.pathname), { timeout: 20_000 });
+      await page.getByRole("button", { name: "Post to pull request" }).waitFor();
+      check("the new one is theirs", !plain(await page.locator("aside").innerText()).includes("not started while"));
+      check.equal("no problems in the browser", problems, []);
     },
   },
   {

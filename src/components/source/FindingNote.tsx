@@ -151,7 +151,7 @@ export default function FindingNote({
 function NoteRow({ level, title, children }: { level: 3 | 4; title: string; children: ReactNode }) {
   const Heading = level === 3 ? 'h4' : 'h5';
   return (
-    <div className="grid grid-cols-[112px_minmax(0,1fr)] border-t border-border py-3 last:pb-0 @max-[600px]/pane:grid-cols-[minmax(0,1fr)] @max-[600px]/pane:gap-y-1">
+    <div className="relative grid grid-cols-[112px_minmax(0,1fr)] border-t border-border py-3 last:pb-0 @max-[600px]/pane:grid-cols-[minmax(0,1fr)] @max-[600px]/pane:gap-y-1">
       <Heading className="text-sm leading-(--lh-base) font-semibold">{title}</Heading>
       <div className="min-w-0">{children}</div>
     </div>
@@ -224,8 +224,9 @@ function CopyFinding({ view }: { view: FindingView }) {
         size="sm"
         aria-label="Copy finding"
         title="Copy finding"
-        // The icon, not the button around it, ends where the code below it does.
-        className="-mr-1.5 -ml-2 max-md:-my-2 max-md:-mr-3.5 max-md:size-11"
+        // The icon, not the button around it, ends where the code below it does. In pixels like the edge of the pane, or
+        // larger text would push the button past it.
+        className="-mr-1.5 -ml-2 max-md:-my-2 max-md:-mr-[14px] max-md:size-[44px]"
         onClick={() => void copyFinding()}
       >
         {copied ? <Check aria-hidden className="text-pass" /> : <Copy aria-hidden />}

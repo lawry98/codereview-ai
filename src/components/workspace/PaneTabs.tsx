@@ -93,20 +93,20 @@ export default function PaneTabs({
   return (
     <div
       className={cn(
-        'stays-in-view sticky top-(--header-h) z-(--z-sticky) flex h-(--panebar-h) items-center justify-between gap-4 border-b border-border bg-surface-code short:static',
+        'stays-in-view sticky top-(--header-h) z-(--z-sticky) flex min-h-(--panebar-h) flex-wrap items-center justify-between gap-x-4 border-b border-border bg-surface-code short:static',
         // The icon of the wrap button ends at the pane's right edge, and the button goes a little past it.
         hasCode ? 'pr-[calc(var(--pane-end)-8px)]' : 'pr-(--pane-end)',
       )}
     >
-      {/* The first label starts at the file paths below it. */}
-      <TabsList aria-label="Source" className="pl-[calc(var(--gutter-mark)-8px)]">
+      {/* The first label starts at the file paths below it. With larger text the rest goes below the tabs. */}
+      <TabsList aria-label="Source" className="h-auto self-stretch pl-[calc(var(--gutter-mark)-8px)]">
         {tabs.map(({ value, label }) => (
           <TabsTrigger key={value} value={value} onClick={() => onPress(value)}>
             {label}
           </TabsTrigger>
         ))}
       </TabsList>
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="ml-auto flex min-w-0 items-center gap-2">
         {size !== null && <span className="truncate text-xs text-muted-foreground md:text-sm">{size}</span>}
         {hasCode && (
           <Tooltip>

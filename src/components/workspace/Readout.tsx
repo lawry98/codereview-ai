@@ -38,8 +38,8 @@ export default function Readout({
   onToggle: (severity: Severity) => void;
 }) {
   return (
-    <div className="mt-3 mr-4 ml-2 flex shrink-0 justify-between gap-x-2 md:mt-3.5 md:mr-5 md:ml-3 md:max-lg:justify-start md:max-lg:gap-x-7">
-      <div role="group" aria-label="Filter by severity" className="flex">
+    <div className="mt-3 mr-4 ml-2 flex shrink-0 flex-wrap justify-between gap-x-2 md:mt-3.5 md:mr-5 md:ml-3 md:max-lg:justify-start md:max-lg:gap-x-7">
+      <div role="group" aria-label="Filter by severity" className="flex flex-wrap">
         {options.map(({ value, count: matching }) => {
           const severity = value as Severity;
           const count = counts[severity];

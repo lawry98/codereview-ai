@@ -10,6 +10,7 @@
  */
 import { z } from "zod";
 
+import { COMMIT_ID_PATTERN, UNSAFE_IN_TEXT } from "../patterns";
 import { shortLine } from "../review/title";
 import { MAX_SOURCE_PATH_LENGTH } from "./paths";
 import {
@@ -43,9 +44,6 @@ export const MAX_REVIEWED_TITLE_CHARS = 200;
 export const PATCH_OMISSIONS = ["unavailable", "budget", "redacted"] as const;
 export type PatchOmission = (typeof PATCH_OMISSIONS)[number];
 
-/** Git writes commit ids in lower case: 40 hex digits, or 64 in a SHA-256 repository. */
-const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-
 const path = z.string().min(1).max(MAX_SOURCE_PATH_LENGTH);
 const count = z.number().int().nonnegative();
 
@@ -72,7 +70,7 @@ export const ReviewedFileSchema = z
 
 export const ReviewedSourceSchema = z.object({
   /** The reviewed commit: the head of the pull request, or the commit the branch pointed to. */
-  headSha: z.string().regex(COMMIT_SHA),
+  headSha: z.string().regex(COMMIT_ID_PATTERN),
   /** The pull request's title as one line of plain text; null for a whole repository. */
   title: z.string().min(1).max(MAX_REVIEWED_TITLE_CHARS).nullable(),
   /** Changed files in GitHub's order; empty for a whole repository. */
@@ -111,7 +109,7 @@ export function fitPatches(files: readonly ReviewedFile[], maxBytes: number = MA
  * unless the target is proven public (`info.visibility`) and `info.ref` is a commit id. Not redacted.
  */
 export function buildReviewedSource(info: SourceInfo, files: readonly ChangedFile[] | null): ReviewedSource | null {
-  if (info.visibility !== "public" || !COMMIT_SHA.test(info.ref)) return null;
+  if (info.visibility !== "public" || !COMMIT_ID_PATTERN.test(info.ref)) return null;
   const listed: ReviewedFile[] = [];
   let bytes = 0;
   for (const file of (files ?? []).slice(0, MAX_REVIEWED_FILES)) {
@@ -173,9 +171,6 @@ function toReviewedFile(file: ChangedFile): ReviewedFile {
   return patch.length > MAX_REVIEWED_PATCH_CHARS ? omitPatch(reviewed, "budget") : reviewed;
 }
 
-// Control characters except tab and line feed, and the bidirectional controls that can reorder what a line shows.
-const UNSAFE_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
-
 /**
  * The patch as text that is safe to show, without the marker of a cut. Unsafe characters are replaced one for one and only
  * the carriage return of a `\r\n` line end is dropped, so every line and column number stays right.
@@ -183,7 +178,7 @@ const UNSAFE_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066
 function readPatch(raw: string): { patch: string; truncated: boolean } {
   const truncated = raw === PATCH_TRUNCATED_MARKER || raw.endsWith(`\n${PATCH_TRUNCATED_MARKER}`);
   const patch = truncated ? raw.slice(0, -PATCH_TRUNCATED_MARKER.length - 1) : raw;
-  return { patch: patch.replace(/\r(?=\n|$)/g, "").replace(UNSAFE_TEXT, "\ufffd"), truncated };
+  return { patch: patch.replace(/\r(?=\n|$)/g, "").replace(UNSAFE_IN_TEXT, "\ufffd"), truncated };
 }
 
 function byText(a: string, b: string): number {

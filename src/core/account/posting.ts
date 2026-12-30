@@ -100,7 +100,7 @@ export interface PostPreviewRequest {
   signal: AbortSignal;
 }
 
-/** What is posted if the person agrees. Takes the place of the account's last preview. Writes nothing to GitHub. */
+/** What is posted if the person agrees. Takes the place of the review's last preview. Writes nothing to GitHub. */
 export async function createPostPreview(
   deps: PostingDeps,
   { entry, findingIds, placement, signal }: PostPreviewRequest,
@@ -165,7 +165,7 @@ export async function createPostPreview(
     payload,
     contentHash: hashOf(payload),
   });
-  const key = accountPreviewKey(accountId);
+  const key = accountPreviewKey(accountId, runId);
   const ttlSeconds = ACCOUNT_TTL_SECONDS.preview;
   const kept = await commitWrite({
     write: () => store.set(key, preview, { ttlSeconds }),
@@ -283,7 +283,7 @@ export async function postReview(
   const { session, store } = deps;
   const { accountId } = session;
   const { runId } = entry;
-  const preview = parseRecord(PostPreviewRecordSchema, await store.take(accountPreviewKey(accountId)));
+  const preview = parseRecord(PostPreviewRecordSchema, await store.take(accountPreviewKey(accountId, runId)));
   // The hash is worked out again, so a changed text in the store does not pass either.
   const isSeen =
     preview !== null &&

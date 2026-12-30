@@ -6,6 +6,7 @@ import type { Severity } from '@/core/review/schema';
 import type { ReviewTarget } from '@/core/source/types';
 import { preloadActivity } from '@/components/activity/LazyActivityView';
 import FileSection from '@/components/source/FileSection';
+import { GitHubLink } from '@/components/source/GitHubLinks';
 import GitHubReport, { type NoCodeReason } from '@/components/source/GitHubReport';
 import { CODE_INSET } from '@/components/source/layout-classes';
 import SourceCode from '@/components/source/SourceCode';
@@ -15,6 +16,7 @@ import type { WorkspaceAccount } from '@/components/workspace/workspace-account'
 import { pluralise } from '@/lib/format';
 import { compareFindings, type FindingView, type OpenedFile } from '@/lib/review-model';
 import type { SourceFile } from '@/lib/source-file';
+import { targetUrl } from '@/lib/source-links';
 import { plainRows } from '@/lib/source-rows';
 import { cn } from '@/lib/utils';
 import { whenIdle } from '@/lib/when-idle';
@@ -43,6 +45,8 @@ export interface SourcePaneProps {
   openRequest?: OpenRequest | null;
   marks?: readonly SourceMark[];
   running?: boolean;
+  /** The run failed. */
+  failed?: boolean;
   /** Default true. */
   wrap?: boolean;
   /** Order of the files: worst finding first (default), or by path. While a run is going it is always by path. */
@@ -73,6 +77,7 @@ export default function SourcePane({
   openRequest = null,
   marks = NO_MARKS,
   running = false,
+  failed = false,
   wrap = true,
   order = 'severity',
   filtered = false,
@@ -95,7 +100,7 @@ export default function SourcePane({
   const reviewed = source.kind === 'github' ? source.reviewed : null;
   const changed = useMemo(() => (reviewed === null ? [] : reviewedFiles(reviewed)), [reviewed]);
 
-  const report = { findings, openedFiles, selectedId, openRequest, running, filtered, account };
+  const report = { findings, openedFiles, selectedId, openRequest, running, failed, filtered, account };
   const inFiles = { findings, marks, selectedId, openRequest, running, wrap, order, filtered, account };
   let content;
   switch (source.kind) {
@@ -321,6 +326,11 @@ function Files({
       {moreFiles && (
         <p className={cn('border-b border-border py-3 text-sm text-muted-foreground', CODE_INSET)}>
           This pull request changes more files than are listed here.
+          {target?.kind === 'github_pr' && (
+            <GitHubLink href={`${targetUrl(target)}/files`} className="ml-3">
+              See all files on GitHub
+            </GitHubLink>
+          )}
         </p>
       )}
       {withoutCode(moreFiles ? 'unlisted' : 'elsewhere', elsewhere)}

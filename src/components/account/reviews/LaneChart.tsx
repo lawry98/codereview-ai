@@ -53,7 +53,7 @@ export default function LaneChart({ dashboard, period, now }: { dashboard: Dashb
   // Always in its place, two lines where one may not do, so the chart stays where it is under the pointer.
   const detail = (
     <p className="min-h-[1lh] text-sm text-muted-foreground @max-[600px]/pane:min-h-[2lh]">
-      {index === null ? 'A problem found again in a later review counts again.' : bucketText(buckets[index], unit)}
+      {index === null ? 'A problem found again in a later review counts again.' : bucketText(buckets[index], unit, dashboard.simulated)}
     </p>
   );
   const lanes = (

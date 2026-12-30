@@ -4,6 +4,7 @@
  * Paths come from the model and the reviewed repository, so they are untrusted: every segment is encoded, and a path
  * that could walk out of the repository (`..`) or is not a plain relative path gets no link at all.
  */
+import { COMMIT_ID_PATTERN } from '@/core/patterns';
 import type { GitHubTarget, ReviewTarget } from '@/core/source/types';
 
 /**
@@ -31,7 +32,6 @@ const encodeRef = (ref: string) => ref.split('/').map(encodeURIComponent).join('
 
 /** The hex SHA-256 of a file's path: GitHub's anchor for that file on a pull request's "Files changed" page. */
 const PATH_HASH = /^[0-9a-f]{64}$/;
-const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** Each path segment percent-encoded, or null for a path that must not become a link. */
 function encodePath(path: string): string | null {
@@ -64,7 +64,7 @@ export interface FileRevision {
 
 /** The commit or branch whose copy of the file a link opens; null when only the pull request's own page can show it. */
 function blobRef(target: GitHubTarget, { headSha, removed = false }: FileRevision): string | null {
-  if (!removed && headSha != null && COMMIT_SHA.test(headSha)) return headSha;
+  if (!removed && headSha != null && COMMIT_ID_PATTERN.test(headSha)) return headSha;
   if (target.kind === 'github_pr') return null;
   return target.ref === null ? 'HEAD' : encodeRef(target.ref);
 }

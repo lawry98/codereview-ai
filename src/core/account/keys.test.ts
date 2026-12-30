@@ -16,6 +16,7 @@ import {
   postLockKey,
   rateCounterKey,
   refreshLockKey,
+  replacedSessionKey,
   sessionKey,
   sessionTokenKey,
   statusField,
@@ -31,6 +32,7 @@ describe("store keys of the accounts", () => {
     expect([
       sessionKey(HASH),
       sessionTokenKey(HASH),
+      replacedSessionKey(HASH),
       refreshLockKey(HASH),
       accountEpochKey("583231"),
       accountSessionsKey("583231"),
@@ -38,13 +40,14 @@ describe("store keys of the accounts", () => {
       accountTallyKey("583231"),
       accountTriageKey("583231", RUN),
       accountSettingsKey("583231"),
-      accountPreviewKey("583231"),
+      accountPreviewKey("583231", RUN),
       postLockKey("583231", RUN),
       rateCounterKey("write", "583231", 2_944_411),
       rateCounterKey("byok-save", "a_b-C", "2026-12-29"),
     ]).toEqual([
       `sess:${HASH}`,
       `sess:${HASH}:token`,
+      `sess:${HASH}:replaced`,
       `sess:${HASH}:refresh-lock`,
       "acct:583231:epoch",
       "acct:583231:sessions",
@@ -52,7 +55,7 @@ describe("store keys of the accounts", () => {
       "acct:583231:tally",
       `acct:583231:triage:${RUN}`,
       "acct:583231:settings",
-      "acct:583231:preview",
+      `acct:583231:preview:${RUN}`,
       `acct:583231:post-lock:${RUN}`,
       "rl:write:583231:2944411",
       "rl:byok-save:a_b-C:2026-12-29",
@@ -70,11 +73,12 @@ describe("store keys of the accounts", () => {
   });
 
   it.each(["", "0", "01", "-1", "1:runs", "1\n", "octocat", "1".repeat(21), " 1"])("refuse the account id %j", (id) => {
-    for (const key of [accountEpochKey, accountSessionsKey, accountRunsKey, accountTallyKey, accountSettingsKey, accountPreviewKey]) {
+    for (const key of [accountEpochKey, accountSessionsKey, accountRunsKey, accountTallyKey, accountSettingsKey]) {
       expect(() => key(id)).toThrow(TypeError);
     }
     expect(() => accountTriageKey(id, RUN)).toThrow(TypeError);
     expect(() => postLockKey(id, RUN)).toThrow(TypeError);
+    expect(() => accountPreviewKey(id, RUN)).toThrow(TypeError);
   });
 
   it("refuse a number where text belongs", () => {

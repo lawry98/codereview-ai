@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { AUTOMATIC_REVIEWS_NOTE } from '@/components/account/site-facts';
 import { postFailure, wayOn } from '@/components/account/review/post-failure';
 import type { AccountFailure } from '@/lib/account-client';
 import { ACCOUNT_ERRORS } from '@/lib/account-protocol';
@@ -50,26 +51,60 @@ describe('the way on after a failure', () => {
 
   it('not_installed: links to the app when the server knows its address', () => {
     const installUrl = 'https://github.com/apps/codereview-ai/installations/new';
-    expect(way('not_installed', { installUrl })).toEqual({ kind: 'link', label: 'Install the GitHub App', href: installUrl });
-    expect(way('not_installed', { installUrl: null })).toEqual({ kind: 'close' });
-    expect(way('not_installed', { installUrl: 'javascript:alert(1)' })).toEqual({ kind: 'close' });
+    expect(way('not_installed', { installUrl })).toEqual({
+      kind: 'link',
+      label: 'Install the GitHub App',
+      href: installUrl,
+      retry: true,
+    });
+    // Somebody can have installed it meanwhile.
+    const again = { kind: 'preview', label: 'Try again' };
+    expect(way('not_installed', { installUrl: null })).toEqual(again);
+    expect(way('not_installed', { installUrl: 'javascript:alert(1)' })).toEqual(again);
   });
 });
 
-describe('a failure while posting', () => {
-  it('is unknown when no answer came, or one that is not from this server', () => {
+describe('what a failure says', () => {
+  const says = (failed: AccountFailure, step: 'choose' | 'check' | 'post') => postFailure(failed, { target: TARGET, step });
+
+  it('is unknown when no answer came to a post, or one that is not from this server', () => {
     const cut: AccountFailure = { ok: false, code: 'unavailable', message: 'x', retryAt: null, body: null };
     for (const lost of [failure('network'), cut]) {
-      expect(postFailure(lost, true)).toMatchObject({ code: 'post_unknown', message: ACCOUNT_ERRORS.post_unknown.message });
-      expect(postFailure(lost, false).code).toBe(lost.code);
+      expect(says(lost, 'post')).toMatchObject({ code: 'post_unknown', message: ACCOUNT_ERRORS.post_unknown.message });
+      expect(says(lost, 'check').code).toBe(lost.code);
+      expect(says(lost, 'choose').code).toBe(lost.code);
     }
   });
 
-  it('is what the server says otherwise', () => {
-    expect(postFailure(failure('unavailable'), true).code).toBe('unavailable');
-    expect(postFailure(failure('stale_head'), true).message).toBe(ACCOUNT_ERRORS.stale_head.message);
-    expect(postFailure(failure('not_found'), true).message).toBe(
+  it('begins with whether something was posted, once there was a text to post', () => {
+    for (const step of ['check', 'post'] as const) {
+      expect(says(failure('github_limited'), step).message).toBe(
+        'Nothing was posted. GitHub is limiting requests right now. Try again in a few minutes.',
+      );
+      expect(says(failure('unavailable'), step).message).toBe('Nothing was posted. Try again in a moment.');
+      // Here something is, or may be, on the pull request.
+      for (const code of ['post_unknown', 'already_posted', 'in_progress'] as const) {
+        expect(says(failure(code), step).message).toBe(ACCOUNT_ERRORS[code].message);
+      }
+    }
+    expect(says(failure('github_limited'), 'choose').message).toBe(ACCOUNT_ERRORS.github_limited.message);
+  });
+
+  it('names what did not work', () => {
+    expect(says(failure('unavailable'), 'choose').message).toBe('The preview could not be made. Try again in a moment.');
+    expect(says(failure('not_found'), 'choose').message).toBe(
       'This review is no longer in your reviews, so it cannot be posted.',
     );
+  });
+
+  it('says where the App is missing and who can help, and what else the App does before anybody installs it', () => {
+    const missing = says(failure('not_installed', { automaticReviews: true }), 'choose');
+    expect(missing.message).toBe(
+      'The GitHub App is not installed on acme/projects-api. Somebody who manages that repository has to install it.',
+    );
+    expect(missing.note).toBe(AUTOMATIC_REVIEWS_NOTE);
+    expect(says(failure('not_installed', { automaticReviews: false }), 'choose').note).toBeNull();
+    expect(says(failure('not_installed'), 'choose').note).toBeNull();
+    expect(says(failure('stale_head', { automaticReviews: true }), 'choose').note).toBeNull();
   });
 });

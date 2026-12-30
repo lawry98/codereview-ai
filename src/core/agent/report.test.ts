@@ -103,8 +103,10 @@ describe("buildRunReport on real Mock runs", () => {
 
   it.each(REVIEW_MODES)("matches the outcome and the done event of every demo example (%s)", async (mode) => {
     expect(examples.length).toBeGreaterThan(0);
+    let droppedSeen = 0;
     for (const example of examples) {
       const { outcome, events, done } = await demoRun(example.slug, mode);
+      droppedSeen += droppedIds(events).size;
       const report = buildRunReport(events, { label: outcome.label, runBy: MOCK_RUN_BY });
 
       expect(RunReportSchema.safeParse(report).success).toBe(true);
@@ -139,6 +141,8 @@ describe("buildRunReport on real Mock runs", () => {
         expect(report.droppedCount).toBe(0);
       }
     }
+    // At least one multi-agent run exercises the dropped-verdict subtraction.
+    if (mode === "multi-agent") expect(droppedSeen).toBeGreaterThan(0);
   });
 
   it("does not share objects with the events", async () => {
@@ -152,27 +156,30 @@ describe("buildRunReport on real Mock runs", () => {
 });
 
 describe("buildRunReport on the bundled recordings", () => {
-  it("builds a valid, simulated report for every recording, with the dropped findings removed", () => {
+  it("builds a valid report for every recording, simulated or not, with the dropped findings removed", () => {
     const recordings = getDemoCatalog().recordings;
     expect(recordings.length).toBeGreaterThan(0);
-    let droppedSeen = 0;
     for (const recording of recordings) {
       const report = buildRunReport(recording.events, {
         label: recording.label,
         runBy: { provider: recording.provider, model: recording.model, simulated: recording.simulated },
       });
       expect(RunReportSchema.safeParse(report).success).toBe(true);
-      expect(report).toMatchObject({ simulated: true, status: "done", label: recording.label, error: null });
+      expect(report).toMatchObject({
+        simulated: recording.simulated,
+        provider: recording.provider,
+        model: recording.model,
+        status: "done",
+        label: recording.label,
+        error: null,
+      });
       const dropped = droppedIds(recording.events);
       const kept = recording.events.flatMap((event) =>
         event.type === "finding" && !dropped.has(event.finding.id) ? [event.finding] : [],
       );
       expect(report.findings).toEqual(kept);
       expect(report.droppedCount).toBe(dropped.size);
-      droppedSeen += dropped.size;
     }
-    // At least one recording exercises the dropped-verdict subtraction.
-    expect(droppedSeen).toBeGreaterThan(0);
   });
 });
 

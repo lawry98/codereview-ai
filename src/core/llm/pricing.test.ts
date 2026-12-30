@@ -242,6 +242,7 @@ describe("runCostUsd", () => {
     ["a model that only starts like a known one", { provider: "openai", models: ["gpt-5-mini"] }],
     ["two models with different prices", { models: ["claude-opus-5-5", "claude-sonnet-5-6"] }],
     ["two models with their own price rows", { models: ["claude-opus-5-5", "claude-opus-5-6"] }],
+    ["a run with a call that gave no answer", { unansweredCalls: 1 }],
     ["no tokens", { usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 10 } }],
     ["tokens that are no number", { usage: { inputTokens: Number.NaN, outputTokens: 1 } }],
   ] as const)("is unknown for %s", (_name, overrides) => {

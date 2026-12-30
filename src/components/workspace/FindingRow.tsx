@@ -87,7 +87,7 @@ function FindingRow({
             <code className="col-start-2 truncate font-mono text-code leading-5 text-foreground">{flagged}</code>{' '}
           </>
         )}
-        <span className="col-start-2 mt-[3px] flex gap-3 text-xs whitespace-nowrap text-muted-foreground">
+        <span className="col-start-2 mt-[3px] flex gap-x-3 text-xs whitespace-nowrap text-muted-foreground @max-[19rem]/sheet:flex-wrap">
           {location} <span>{categoryLabel(finding.category)}</span>{' '}
           {handled === null ? <FindingState view={view} /> : <span data-handled={handled}>{HANDLED_LABELS[handled]}</span>}{' '}
           {commented && (

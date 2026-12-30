@@ -16,7 +16,7 @@ export const SETTINGS = [
       const { page, problems } = await people.visitor({ as: "octocat" });
       await openSettings(page);
       const text = plain(await main(page).innerText());
-      check("it says who is signed in, and what is kept", ["You are signed in as octocat.", "Connected as octocat.", "Your last 300 reviews for 12 months", "A share link works for 30 days."].every((part) => text.includes(part)), text.slice(0, 1_500));
+      check("it says who is signed in, and what is kept", ["You are signed in as octocat.", "Connected as octocat.", "The list keeps up to 300 reviews for 12 months.", "can be opened for 30 days."].every((part) => text.includes(part)), text.slice(0, 1_500));
       check("the own key is explained, and cannot be entered here", text.includes("never saved") && (await main(page).locator('input[type="password"], input[type="text"]').count()) === 0);
       const byDefault = main(page).getByRole("switch", { name: "Multi-agent review by default" });
       check.equal("multi-agent is off at first", await byDefault.isChecked(), false);
@@ -50,7 +50,7 @@ export const SETTINGS = [
       await openSettings(page);
       await main(page).getByRole("button", { name: "Delete history" }).click();
       const dialog = page.getByRole("dialog");
-      await check.eventually("the dialog says how much goes", async () => plain(await dialog.innerText()).includes("27 reviews, your notes on them and their share links are deleted. Reviews already posted to GitHub stay there. It cannot be undone."), true);
+      await check.eventually("the dialog says how much goes", async () => plain(await dialog.innerText()).includes("27 reviews, your notes on them and their share links are deleted. Links of reviews that are no longer in your list end by themselves within 30 days. What you posted to GitHub stays there. This cannot be undone."), true);
       check.equal("Cancel has the focus", await page.evaluate(() => document.activeElement?.textContent), "Cancel");
       await dialog.getByRole("button", { name: "Delete history" }).click();
       await check.eventually("it says when it is done", async () => plain(await main(page).innerText()).includes("Your history is deleted."), true);

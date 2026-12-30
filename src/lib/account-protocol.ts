@@ -2,8 +2,9 @@
  * Client-safe names of the account API: endpoints, page paths, request and response bodies and error codes, shared by the
  * route handlers and the browser so neither side spells them twice.
  *
- * Types and constants only. The core imports are types, which compile away.
+ * Types and constants, and one small function. The core imports are types, which compile away, but for that function's.
  */
+import { base64UrlEncode } from '@/core/base64url';
 import type { HistoryEntry } from '@/core/account/types';
 import type { ReviewMode } from '@/core/events';
 
@@ -89,7 +90,9 @@ export interface SettingsRequest {
 }
 
 /** One review of the history. It outlives its run: after `expiresAt`, `linkAlive` is false. */
-export type HistoryItem = Omit<HistoryEntry, 'v' | 'findingIds'> & {
+export type HistoryItem = Omit<HistoryEntry, 'v' | 'findingIds' | 'stoppedEarly'> & {
+  /** A limit ended it before it had read everything, so having no findings says nothing. False for a failed review. */
+  stoppedEarly: boolean;
   resolved: number;
   dismissed: number;
   linkAlive: boolean;
@@ -168,7 +171,17 @@ export interface StatusRequest {
 }
 
 export interface CommentRequest {
+  /**
+   * From `newCommentId()`: becomes the id of the comment. With an id that the finding already has, nothing is stored and the
+   * answer is the comment that is there, so a request whose answer was lost can be repeated. A changed text needs a new id.
+   */
+  id?: string;
   text: string;
+}
+
+/** An id for a new comment: 128 random bits as 22 characters of base64url, like the ids that the server makes. */
+export function newCommentId(): string {
+  return base64UrlEncode(crypto.getRandomValues(new Uint8Array(16)));
 }
 
 /* ---- Repositories and pull requests ------------------------------------------------------------------------------- */
@@ -202,6 +215,8 @@ export interface RepositoriesBody {
   installations: Installation[];
   /** Null when the server does not know the address of its app. */
   installUrl: string | null;
+  /** The app also reviews new pull requests by itself where it is installed, and comments on them. Say so before `installUrl`. */
+  automaticReviews: boolean;
 }
 
 export type PullState = 'open' | 'closed' | 'all';
@@ -229,8 +244,20 @@ export interface PullItem {
   /** ISO 8601. */
   updatedAt: string;
   headSha: string;
-  /** The newest review in the person's own history. `current`: of the commit that is newest now. */
-  lastReview: { runId: string; at: string; findings: number; current: boolean; linkAlive: boolean } | null;
+  /**
+   * The newest finished review in the person's own history; a simulated one only when there is no real one. `current`: of
+   * the commit that is newest now.
+   */
+  lastReview: {
+    runId: string;
+    at: string;
+    findings: number;
+    current: boolean;
+    linkAlive: boolean;
+    simulated: boolean;
+    /** As in `HistoryItem`. */
+    stoppedEarly: boolean;
+  } | null;
 }
 
 export interface PullsBody {
@@ -335,4 +362,7 @@ export interface AccountErrorBody {
   code: AccountErrorCode;
   /** With `moved`: the new `owner/repo`, once it is known to be public; else null. */
   movedTo?: string | null;
+  /** With `not_installed`: as in `RepositoriesBody`. */
+  installUrl?: string | null;
+  automaticReviews?: boolean;
 }

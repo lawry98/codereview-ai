@@ -15,21 +15,31 @@ export interface LinkedFile extends FileRevision {
   path: string;
 }
 
-/** Opens in a new tab: a finished run lives in this page's memory. */
-function GitHubLink({ href, hint, className, children }: { href: string; hint: string; className?: string; children: ReactNode }) {
+/** Opens in a new tab: a finished run lives in this page's memory. `hint`: what else screen readers need to know. */
+export function GitHubLink({
+  href,
+  hint,
+  className,
+  children,
+}: {
+  href: string;
+  hint?: string;
+  className?: string;
+  children: ReactNode;
+}) {
   return (
     <a
       href={href}
       target="_blank"
       rel="noopener noreferrer"
       className={cn(
-        // Above the file header's own button, which fills the whole bar.
-        'touch-target relative z-1 inline-flex items-center gap-1 rounded-sm whitespace-nowrap text-foreground underline decoration-border-strong underline-offset-3 hover:decoration-current',
+        // Above the file header's own button, which fills the whole bar, and high enough that a click does not slip onto it.
+        'touch-target relative z-1 inline-flex min-h-6 items-center gap-1 rounded-sm whitespace-nowrap text-foreground underline decoration-border-strong underline-offset-3 hover:decoration-current',
         className,
       )}
     >
       {/* The space keeps the words apart in the accessible name; a flex row does not show it. */}
-      {children} <span className="sr-only">{hint}</span>
+      {children} {hint !== undefined && <span className="sr-only select-none">{hint}</span>}
       <ExternalLink aria-hidden className="size-3.5 shrink-0" />
     </a>
   );

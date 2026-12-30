@@ -20,7 +20,12 @@ export function ReviewIdentity({
   source,
   playback,
   saved,
-}: Pick<ReviewWorkspaceProps, 'model' | 'title' | 'target' | 'source' | 'playback' | 'saved'>) {
+  isOwn = false,
+}: Pick<ReviewWorkspaceProps, 'model' | 'title' | 'target' | 'source' | 'playback' | 'saved'> & {
+  /** Somebody opened their own review, not one that was shared with them. */
+  isOwn?: boolean;
+}) {
+  const pullRequest = source.kind === 'github' ? (source.reviewed?.title ?? null) : null;
   return (
     <header className="shrink-0 px-4 pt-4 md:px-5">
       <h1
@@ -30,9 +35,15 @@ export function ReviewIdentity({
       >
         {title}
       </h1>
+      {/* The number says which one, the title what it is about. */}
+      {pullRequest !== null && (
+        <p data-pull-request-title className="mt-0.5 line-clamp-2 text-base text-foreground-soft [overflow-wrap:anywhere]">
+          {pullRequest}
+        </p>
+      )}
       <p className="mt-0.5 flex flex-wrap gap-x-3 text-sm text-muted-foreground empty:hidden">
         <Target title={title} target={target} source={source} />
-        {saved && <span>{savedText(saved)}</span>}
+        {saved && <span>{savedText(saved, isOwn)}</span>}
       </p>
       {model.simulated && <SimulatedNote kind={playback === 'live' ? 'live' : 'recorded'} className="mt-2.5" />}
       {model.summary !== null && <ReviewSummary summary={model.summary} />}
@@ -65,9 +76,9 @@ function Target({ title, target, source }: { title: string; target: ReviewTarget
 }
 
 /** The day it was made. The exact time is in the run details. */
-function savedText({ kind, createdAt, expiresAt }: NonNullable<ReviewWorkspaceProps['saved']>): string {
+function savedText({ kind, createdAt, expiresAt }: NonNullable<ReviewWorkspaceProps['saved']>, isOwn: boolean): string {
   if (kind === 'demo') return `Demo recording, ${formatDate(createdAt)}`;
-  return `Shared run, ${formatDate(createdAt)}${expiresAt === null ? '' : `, link expires ${formatDate(expiresAt)}`}`;
+  return `${isOwn ? 'Your review' : 'Shared run'}, ${formatDate(createdAt)}${expiresAt === null ? '' : `, link expires ${formatDate(expiresAt)}`}`;
 }
 
 /**

@@ -54,7 +54,7 @@ const MAX_BODY_BYTES = 8 * 1024;
  * or `{ demo }`) -> review mode (`single-agent` unless `mode: "multi-agent"`) -> config -> store -> provider (the
  * visitor's own key for BYOK) -> demo credit (one per server-key run in either mode; BYOK skips it), answering
  * 400/413/415/429/500 JSON. Then a 200 `text/event-stream` of the run's `RunEvent`s, with the share id (`X-Share-Id`),
- * the credit headers and any new visitor cookie; BYOK streams are redacted of the key. A multi-agent run gets the
+ * the credit headers and any new visitor cookie; the events are redacted. A multi-agent run gets the
  * server's sandbox when `resolveSandbox` finds one (else it runs without proofs, `done.sandbox: "off"`). Once the run
  * settles (unless the client went away) it is saved, sanitized, as the share link before the stream closes. All review
  * logic lives in `src/core/`.
@@ -84,7 +84,9 @@ export async function POST(request: NextRequest) {
     async (send, signal, frame) => {
       const secrets = [byokKey, ...secretValues(config)];
       const recorder = createRunRecorder();
-      const live: RunEventSink = byokKey ? createRedactingSink(send, [byokKey], { cutSecrets: [byokKey] }) : send;
+      // The model can quote a key that stands in the code. Of the server's own secrets only whole ones are looked for, or
+      // people could find one out piece by piece.
+      const live = createRedactingSink(send, secrets, { cutSecrets: [byokKey] });
       const emit: RunEventSink = (event) => {
         recorder.sink(event);
         live(event);

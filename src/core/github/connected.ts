@@ -12,9 +12,11 @@
 import { z } from "zod";
 
 import { SourceError } from "../errors";
+import { COMMIT_ID_PATTERN } from "../patterns";
 import { shortLine } from "../review/title";
-import { GITHUB_OWNER_PATTERN, isValidGitHubRepoName, MAX_PR_NUMBER } from "../source/types";
+import { GITHUB_OWNER_PATTERN, GitHubUrlSchema, isValidGitHubRepoName, MAX_PR_NUMBER } from "../source/types";
 import { type GitHubClient, toSourceError } from "./client";
+import { isPublicRepository } from "./visibility";
 
 /** Installations whose repositories are read, how many at a time, and how far each list is read. */
 const MAX_INSTALLATIONS = 20;
@@ -65,9 +67,7 @@ interface CallOptions {
 const time = z.iso.datetime({ offset: true });
 const count = z.number().int().nonnegative();
 const login = z.string().regex(GITHUB_OWNER_PATTERN);
-const githubUrl = z.url().startsWith("https://github.com/").max(2_000);
-/** Git writes commit ids in lower case: 40 hex digits, or 64 in a SHA-256 repository. */
-const commitId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+const commitId = z.string().regex(COMMIT_ID_PATTERN);
 
 /** The fields that say who can read a repository. Whatever they hold, they only ever prove that it is public. */
 const access = { private: z.unknown().optional(), visibility: z.unknown().optional() };
@@ -77,7 +77,7 @@ const InstallationSchema = z.object({
   account: z.object({ login: z.string().min(1).max(100) }),
   repository_selection: z.string(),
   suspended_at: z.string().nullish(),
-  html_url: githubUrl,
+  html_url: GitHubUrlSchema,
 });
 const InstallationsSchema = z.object({ total_count: count, installations: z.array(z.unknown()) });
 
@@ -109,12 +109,6 @@ const PullListSchema = z.array(
 );
 
 const PullSchema = z.object({ head: z.object({ sha: commitId }), base: BaseSchema });
-
-/** Public in every field that GitHub sends. An `internal` repository is not. The rule of `createGitHubSource`. */
-function isPublic(repository: { private?: unknown; visibility?: unknown }): boolean {
-  const { visibility } = repository;
-  return repository.private === false && (visibility === undefined || visibility === "public");
-}
 
 /** One request and its checked answer. */
 async function ask<T, R extends { data: unknown }>(
@@ -194,7 +188,7 @@ export async function listConnectedRepositories(
       for await (const page of readRepositories(client, id, MAX_REPOSITORY_PAGES, options)) {
         isComplete = page.complete;
         for (const item of page.repositories) {
-          if (!isPublic(item)) {
+          if (!isPublicRepository(item)) {
             hiddenPrivate += 1;
             continue;
           }
@@ -317,7 +311,7 @@ export async function listPullRequests(
     return { ok: false, code: (error as SourceError).kind === "not_found" ? "not_found" : "not_public" };
   }
   const { value: pulls, response } = answer;
-  if (!pulls.every(({ base }) => isPublic(base.repo))) return { ok: false, code: "not_public" };
+  if (!pulls.every(({ base }) => isPublicRepository(base.repo))) return { ok: false, code: "not_public" };
   if (!pulls.every(({ base }) => isNamed(base.repo, owner, repo))) return { ok: false, code: "not_found" };
   return {
     ok: true,
@@ -362,7 +356,7 @@ export async function readPullRequest(
     return { ok: false, code: "cannot_read" };
   }
   const { base, head } = pull;
-  if (!isPublic(base.repo)) return { ok: false, code: "not_public" };
+  if (!isPublicRepository(base.repo)) return { ok: false, code: "not_public" };
   if (!isNamed(base.repo, owner, repo)) return { ok: false, code: "moved", movedTo: asRepositoryName(base.repo.full_name) };
   return { ok: true, headSha: head.sha };
 }

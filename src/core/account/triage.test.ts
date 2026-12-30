@@ -264,6 +264,39 @@ describe.each(TEST_STORES)("notes on %s", (_kind, create) => {
       }
     });
 
+    it("adds a comment once when the same request comes twice, and keeps what was stored first", async () => {
+      const commentId = randomId();
+      const add = (text: string, findingId = "f1") =>
+        addComment(test.store, { ...ref, findingId, commentId, text, secrets: [] });
+      const first = await add("Only once");
+      if (!first.ok) throw new Error(first.reason);
+      expect(first.comment).toMatchObject({ id: commentId, text: "Only once" });
+      test.advance(60);
+      expect(await add("Only once")).toEqual(first);
+      expect(await add("Something else")).toEqual(first);
+      expect((await notes())?.f1.comments).toEqual([first.comment]);
+      // At the same moment too.
+      const otherId = randomId();
+      const twice = await test.interleave(
+        3,
+        [0, 1].map(() => (store) => addComment(store, { ...ref, findingId: "f1", commentId: otherId, text: "Two", secrets: [] })),
+      );
+      expect(twice.every((result) => result.status === "fulfilled" && result.value.ok)).toBe(true);
+      expect((await notes())?.f1.comments.map(({ text }) => text).sort()).toEqual(["Only once", "Two"]);
+      // The id is one inside the finding.
+      await add("On another one", "f4");
+      expect((await notes())?.f4.comments).toMatchObject([{ id: commentId, text: "On another one" }]);
+    });
+
+    it("answers a repeated request also when the review has as many comments as it can hold", async () => {
+      const commentId = randomId();
+      const add = () => addComment(test.store, { ...ref, findingId: "f1", commentId, text: "First", secrets: [] });
+      const first = await add();
+      for (let i = 1; i < MAX_COMMENTS_PER_RUN; i += 1) await comment(`${i}`);
+      expect(await comment("One too many")).toMatchObject({ reason: "too_many" });
+      expect(await add()).toEqual(first);
+    });
+
     it("adds a comment once when it is sent again after a failure", async () => {
       for (let at = 1; ; at += 1) {
         const failing = createFailingStore(test.store, { at, length: 1, carriedOut: true });

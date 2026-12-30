@@ -153,7 +153,7 @@ export default function SourceCode({
                 {...item.bracket}
                 numbered={row.type !== 'del' || onlyRemoved}
                 planted={placeOf(bugs)}
-                label={rowLabel(row, item.bracket, bugs, marks)}
+                label={rowLabel(item.bracket, bugs, marks)}
                 starts={[item.bracket?.starts, ...(bugs?.starts ?? [])].filter(Boolean).join(' ')}
               />
             );
@@ -229,21 +229,20 @@ function placeOf(bugs: PlantedRow | undefined): PlantedPlace | null {
   return bugs.last ? 'last' : 'inside';
 }
 
-/** "Line 23, start of finding f1.": the notes speak of lines, so where one starts has to be in the text of the page. */
+/** "Start of finding f1.": where a finding starts has to be in the text of the page too. */
 function rowLabel(
-  row: SourceRow,
   bracket: RowBracket | null,
   bugs: PlantedRow | undefined,
   marks: readonly SourceMark[],
 ): string | undefined {
   const ids = bracket?.starts ? bracket.starts.split(' ') : [];
-  const parts = ids.length === 0 ? [] : [`Line ${row.line}, start of finding ${ids.join(' and ')}. `];
+  const parts = ids.length === 0 ? [] : [`Start of finding ${ids.join(' and ')}.`];
   for (const { id, severity, line, endLine } of marks) {
     if (bugs?.starts.includes(id)) {
-      parts.push(`Planted bug: ${SEVERITY_LABELS[severity] ?? severity}, ${formatLines(line, endLine)}. `);
+      parts.push(`Planted bug: ${SEVERITY_LABELS[severity] ?? severity}, ${formatLines(line, endLine)}.`);
     }
   }
-  return parts.join('') || undefined;
+  return parts.join(' ') || undefined;
 }
 
 /** The notes under one line, sharing their borders. A bracket that goes on below them is drawn past them. */

@@ -17,6 +17,7 @@ import { getClientSession, setClientSession } from '@/lib/session-client';
 import { historyItem } from '@/test/history-items';
 
 const OCTOCAT: Viewer = { login: 'octocat', github: 'connected', reviewMode: 'single-agent' };
+const FACTS = { shareLinkDays: 30, automaticReviews: false };
 const EXAMPLES = { 'ts-sql-injection': 'Product search endpoint' };
 /** A Tuesday. */
 const NOW = new Date('2026-12-29T14:05:00.000Z');
@@ -67,6 +68,7 @@ beforeEach(() => {
   history = () => Response.json({ items: TYPICAL });
   remove = () => new Response(null, { status: 204 });
   setClientSession({ state: 'unknown' });
+  window.history.replaceState(null, '', '/reviews');
   fetchMock.mockReset();
   fetchMock.mockImplementation(async (input, init) => {
     const path = String(input);
@@ -82,6 +84,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  window.history.replaceState(null, '', '/');
 });
 
 const items = (entries: HistoryItem[]) => {
@@ -90,7 +93,7 @@ const items = (entries: HistoryItem[]) => {
 
 async function open(signedIn = true) {
   const user = userEvent.setup();
-  const view = render(<ReviewsPage signedIn={signedIn} examples={EXAMPLES} />);
+  const view = render(<ReviewsPage signedIn={signedIn} examples={EXAMPLES} facts={FACTS} />);
   await waitFor(() => expect(getClientSession().state).not.toBe('unknown'));
   return { user, ...view };
 }
@@ -126,7 +129,7 @@ describe('before anything is there', () => {
     const known = new Promise<Response>((resolve) => (answer = resolve));
     const real = fetchMock.getMockImplementation() as typeof fetch;
     fetchMock.mockImplementation((input, init) => (String(input) === SESSION_ENDPOINT ? known : real(input, init)));
-    render(<ReviewsPage signedIn examples={EXAMPLES} />);
+    render(<ReviewsPage signedIn examples={EXAMPLES} facts={FACTS} />);
     await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
     // The data was asked for at once, together with the session.
     expect(fetchMock.mock.calls.map(([input]) => input)).toContain(HISTORY_ENDPOINT);
@@ -149,7 +152,8 @@ describe('the reviews', () => {
     await openList();
     expect(figures()).toEqual({ reviews: '5', findings: '8', handled: '3' });
     expect(screen.getByText(/at list price/)).toHaveTextContent(
-      'About $0.08 at list price for 3 of 5 reviews. 1 review failed. Handled means you resolved or dismissed it.',
+      'About $0.08 at list price for 3 of 5 reviews. 1 review failed. Handled means you resolved or dismissed it. ' +
+        'Reviews stay in this list for 12 months and can be opened for 30 days.',
     );
     expect(rows()).toHaveLength(5);
     expect(screen.getByRole('heading', { level: 2, name: '5 reviews' })).toBeInTheDocument();
@@ -184,8 +188,38 @@ describe('the reviews', () => {
     expect(rowOf('Product search endpoint')).not.toHaveTextContent('demo/');
     expect(rowOf('acme/api#409')).toHaveTextContent('Failed');
     const old = rowOf('Old one');
-    expect(old).toHaveTextContent('Link expired');
+    expect(old).toHaveTextContent('No longer available');
     expect(within(old).queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it.each<[string, Partial<HistoryItem>, string]>([
+    ['a limit ended before it found anything', { stoppedEarly: true }, 'Stopped early'],
+    ['no AI has judged', { simulated: true }, 'Nothing reported'],
+  ])('that %s are not called clean and have no score', async (_case, change, words) => {
+    items([historyItem({ title: 'This one', score: 9, ...change })]);
+    await openList();
+    const row = rowOf('This one');
+    expect(row).toHaveTextContent(words);
+    expect(row).not.toHaveTextContent(/No findings|score|\/10/);
+  });
+
+  it('that a limit ended say so beside what they found, in the row and for all of them', async () => {
+    items([historyItem({ title: 'Cut off', stoppedEarly: true, info: 2 }), historyItem({ createdAt: daysAgo(9), info: 1 })]);
+    await openList();
+    expect(rowOf('Cut off')).toHaveTextContent('Stopped early');
+    expect(rowOf('Cut off')).toHaveTextContent('score 4 of 10');
+    expect(screen.getByText(/1 review stopped early and may be incomplete\./)).toBeInTheDocument();
+  });
+
+  it('name the score, also for those who see it', async () => {
+    await openList();
+    expect(within(rowOf('Rotate tokens')).getByTitle('Score 4 of 10')).toHaveTextContent('Score 4/10');
+  });
+
+  it('say how long they can be opened only when one can not any more', async () => {
+    items([historyItem({ info: 1 })]);
+    await openList();
+    expect(screen.queryByText(/can be opened for/)).not.toBeInTheDocument();
   });
 
   it('change with the period, and the focus stays', async () => {
@@ -224,14 +258,14 @@ describe('the reviews', () => {
     const simulated = historyItem({ simulated: true, critical: 3, costUsd: null });
     items([simulated, simulated, historyItem({ info: 1 })].map((item, n) => ({ ...item, runId: `s${n}` })));
     const { unmount } = await openList();
-    expect(figures()).toMatchObject({ reviews: '1', findings: '1' });
+    expect(figures()).toMatchObject({ review: '1', finding: '1' });
     expect(screen.getByText(/2 simulated reviews are listed but not counted\./)).toBeInTheDocument();
     expect(rows()).toHaveLength(3);
     unmount();
 
     items([simulated]);
     await openList();
-    expect(figures()).toMatchObject({ reviews: '1', findings: '3' });
+    expect(figures()).toMatchObject({ review: '1', findings: '3' });
     expect(screen.getByText('Simulated.')).toBeInTheDocument();
     expect(screen.queryByText(/not counted/)).not.toBeInTheDocument();
   });
@@ -377,12 +411,20 @@ describe('deleting', () => {
     const dialog = screen.getByRole('dialog', { name: 'Delete this review?' });
     expect(dialog).toHaveTextContent('acme/api#418, 29 Dec 2026');
     expect(dialog).toHaveTextContent(
-      'This deletes the findings and your notes. The share link stops working for everyone. It cannot be undone.',
+      'This deletes the findings and your notes. The share link stops working for everyone. ' +
+        'What you posted to GitHub stays there. This cannot be undone.',
     );
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    // The words of the row, or nobody knows whether it is the right one.
+    expect(dialog).toHaveTextContent('Rotate tokens');
     await user.keyboard('{Enter}');
     await waitFor(() => expect(button).toHaveFocus());
     expect(deleted()).toEqual([]);
+  });
+
+  it('speaks of GitHub only where something can be posted', async () => {
+    const { user } = await openList();
+    expect(await ask(user, 'Product search endpoint')).not.toHaveTextContent('GitHub');
   });
 
   it('removes the row and its figures, and the next row takes the focus', async () => {
@@ -437,4 +479,62 @@ describe('deleting', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Delete review' }));
     await waitFor(() => expect(screen.queryByText('Rotate tokens')).not.toBeInTheDocument());
   });
+});
+
+describe('coming back', () => {
+  const many = Array.from({ length: 120 }, (_, n) =>
+    historyItem({ ...pull(n % 2 ? 'web' : 'api', n), title: `Change ${n}`, info: 1, createdAt: daysAgo(n / 2) }),
+  );
+  /** Chooses, opens a review far down, and steps back to the entry that was left. */
+  async function leaveAndReturn(as: Viewer = OCTOCAT) {
+    items(many);
+    const { user, unmount } = await openList();
+    await user.click(screen.getByRole('button', { name: '12 months' }));
+    await user.click(screen.getByRole('button', { name: /^acme\/api/ }));
+    await user.type(screen.getByRole('textbox', { name: 'Search reviews' }), 'change');
+    await user.click(screen.getByRole('button', { name: 'Show 10 more' }));
+    vi.stubGlobal('scrollY', 1234);
+    const link = screen.getByRole('link', { name: 'Change 110' });
+    link.addEventListener('click', (event) => event.preventDefault());
+    await user.click(link);
+    const entry = window.history.state;
+    unmount();
+
+    vi.stubGlobal('scrollY', 0);
+    window.history.pushState(null, '', '/r/x');
+    window.history.replaceState(entry, '', '/reviews');
+    vi.mocked(window.scrollTo).mockClear();
+    viewer = as;
+    act(() => setClientSession({ state: 'unknown' }));
+    await openList();
+  }
+
+  it('finds everything as it was: period, repository, search, rows, place and the row that was opened', async () => {
+    await leaveAndReturn();
+    expect(screen.getByRole('button', { name: '12 months' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /^acme\/api/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('textbox', { name: 'Search reviews' })).toHaveValue('change');
+    expect(rows()).toHaveLength(60);
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 1234);
+    expect(screen.getByRole('link', { name: 'Change 110' })).toHaveFocus();
+    expect(window.location.href).not.toMatch(/api|change|12m/);
+  });
+
+  it('starts anew for somebody else', async () => {
+    await leaveAndReturn({ ...OCTOCAT, login: 'mira-k' });
+    expect(screen.getByRole('button', { name: '13 weeks' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('textbox', { name: 'Search reviews' })).toHaveValue('');
+    expect(rows()).toHaveLength(50);
+    expect(window.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it.each([null, { page: '/pulls' }, { page: '/reviews', of: 'octocat', top: 5, view: { period: '99w' } }, 'text'])(
+    'takes no notice of an entry that it did not write: %o',
+    async (accountView) => {
+      window.history.replaceState({ accountView }, '', '/reviews');
+      await openList();
+      expect(screen.getByRole('button', { name: '13 weeks' })).toHaveAttribute('aria-pressed', 'true');
+      expect(window.scrollTo).not.toHaveBeenCalled();
+    },
+  );
 });

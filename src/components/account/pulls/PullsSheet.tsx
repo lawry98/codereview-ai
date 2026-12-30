@@ -7,9 +7,9 @@ import { type ReactNode, useId, useRef, useState } from 'react';
 import ChoiceRows, { ChoiceRowsSkeleton } from '@/components/account/ChoiceRows';
 import { changeUrl, repositoryName, repositoryUrl } from '@/components/account/pulls/repository';
 import SearchField, { matchesSearch } from '@/components/account/SearchField';
+import { AUTOMATIC_REVIEWS_NOTE } from '@/components/account/site-facts';
 import TimeAgo from '@/components/account/TimeAgo';
 import CreditsNotice from '@/components/CreditsNotice';
-import { SIMULATED_SERVER_TEXT } from '@/components/launch/use-server-info';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
@@ -81,7 +81,8 @@ export function PullRunOptions({
           whenExhausted="Review opens the start page, where you can use your own API key."
         />
       </div>
-      {simulated && <p>{SIMULATED_SERVER_TEXT}</p>}
+      {/* Not "without your own key", as on the start page: here is no place for one. */}
+      {simulated && <p>Results here are simulated.</p>}
     </section>
   );
 }
@@ -170,7 +171,7 @@ export function RepositoryChoice({
 
 /** Why a repository may be missing, and where to change that. */
 export function RepositoryNotes({ body, className }: { body: RepositoriesBody; className?: string }) {
-  const { hiddenPrivate, truncated, installations } = body;
+  const { hiddenPrivate, truncated, installations, automaticReviews } = body;
   const suspended = installations.filter((installation) => installation.suspended);
   const active = installations.filter((installation) => !installation.suspended);
   return (
@@ -187,6 +188,7 @@ export function RepositoryNotes({ body, className }: { body: RepositoriesBody; c
         </p>
       ))}
       {truncated && <p>Not all of your repositories are listed.</p>}
+      {automaticReviews && active.length > 0 && <p>{AUTOMATIC_REVIEWS_NOTE}</p>}
       {active.map(({ account, manageUrl }) => (
         <p key={account}>
           <GitHubLink href={manageUrl}>
@@ -199,9 +201,11 @@ export function RepositoryNotes({ body, className }: { body: RepositoriesBody; c
 }
 
 /** Nothing is connected yet: how to change that. */
-export function InstallApp({ installUrl }: { installUrl: string | null }) {
+export function InstallApp({ body: { installUrl, automaticReviews } }: { body: RepositoriesBody }) {
   return (
     <div className={cn(EDGES, 'pb-5')}>
+      {/* Before the button: it is about the pull requests of other people too. */}
+      {automaticReviews && <p className="mt-3.5 text-sm text-muted-foreground">{AUTOMATIC_REVIEWS_NOTE}</p>}
       {installUrl === null ? (
         <p className="mt-3.5 text-base">Ask the owner of this site how to install the GitHub App.</p>
       ) : (

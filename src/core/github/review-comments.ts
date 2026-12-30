@@ -22,6 +22,7 @@
 import { InputError } from "../errors";
 import type { ReviewMode } from "../events";
 import type { ProviderId } from "../llm/types";
+import { UNSAFE_IN_TEXT } from "../patterns";
 import { type FindingWithId, SEVERITIES } from "../review/schema";
 import type { ChangedFile } from "../source/types";
 
@@ -205,9 +206,6 @@ export function commentableLines(patch: string | null): DiffHunk[] {
 // ---------------------------------------------------------------------------------------------------------------
 // Markdown safety
 
-// C0 controls except tab and line feed, DEL, C1 controls, and the bidirectional embedding/override/isolate characters
-// that can reorder what a reader sees.
-const UNSAFE_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 /** The `&` of a character reference (`&#64;`, `&#x40;`, `&commat;`), which Markdown would decode. */
 const CHARACTER_REFERENCE = /&(?=#\d|#x[0-9a-f]|[a-z][a-z0-9]{0,31};)/gi;
 const REPLACEMENT_CHAR = "\ufffd";
@@ -215,7 +213,7 @@ const ZWSP = "\u200b";
 
 /** Line breaks normalised to `\n`; control and bidi characters replaced with U+FFFD. */
 function cleanText(text: string): string {
-  return text.replace(/\r\n?/g, "\n").replace(UNSAFE_CHARS, REPLACEMENT_CHAR);
+  return text.replace(/\r\n?/g, "\n").replace(UNSAFE_IN_TEXT, REPLACEMENT_CHAR);
 }
 
 /**
@@ -412,12 +410,16 @@ export function findingLocation(finding: FindingWithId): string {
 
 /**
  * A comment body: label (with the title, if any), issue, suggestion and the fixed code, capped at
- * `MAX_REVIEW_BODY_CHARS`.
+ * `MAX_REVIEW_BODY_CHARS`. `category` is the name of the category in the label; by default its id.
  */
-export function renderFindingComment(finding: FindingWithId, simulated: boolean): string {
+export function renderFindingComment(
+  finding: FindingWithId,
+  simulated: boolean,
+  category: string = finding.category,
+): string {
   const severity = SEVERITY_LABELS[finding.severity] ?? sanitizeLine(String(finding.severity));
   const title = finding.title === undefined ? "" : `: ${escapeInline(finding.title)}`;
-  const label = `**${severity} - ${sanitizeLine(String(finding.category))}${title}**`;
+  const label = `**${severity} - ${sanitizeLine(String(category))}${title}**`;
   const parts = [simulated ? `${SIMULATED_COMMENT_PREFIX} ${label}` : label, sanitizeMarkdown(finding.issue).trim()];
   parts.push(`**Suggestion:** ${sanitizeMarkdown(finding.suggestion).trim()}`);
   if (typeof finding.fixedCode === "string" && finding.fixedCode.trim() !== "") {

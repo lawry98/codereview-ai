@@ -25,6 +25,8 @@ const DAY = 86_400;
 /** Lifetimes in seconds. A hash starts again with every write. A session never does, and its token ends with it. */
 export const ACCOUNT_TTL_SECONDS = {
   session: SESSION_DAYS * DAY,
+  /** Longer than any review runs: that is what looks for it. */
+  replacedSession: 15 * 60,
   refreshLock: 20,
   /** Longer than any session, or an ended one would be valid again. */
   epoch: 400 * DAY,
@@ -59,6 +61,8 @@ const account = (accountId: string): string => `acct:${part(accountId, ACCOUNT_I
 export const sessionKey = session;
 /** The GitHub tokens of one session, sealed. */
 export const sessionTokenKey = (hash: string): string => `${session(hash)}:token`;
+/** The hash of the session that took the place of this one, when the same person signed in again in the same browser. */
+export const replacedSessionKey = (hash: string): string => `${session(hash)}:replaced`;
 /** Held while the token is refreshed; the value says by whom. */
 export const refreshLockKey = (hash: string): string => `${session(hash)}:refresh-lock`;
 
@@ -74,8 +78,8 @@ export const accountTallyKey = (accountId: string): string => `${account(account
 export const accountTriageKey = (accountId: string, runId: string): string => `${account(accountId)}:triage:${run(runId)}`;
 /** `AccountSettings`. */
 export const accountSettingsKey = (accountId: string): string => `${account(accountId)}:settings`;
-/** `PostPreviewRecord`, one per account: a new preview takes the place of the last. */
-export const accountPreviewKey = (accountId: string): string => `${account(accountId)}:preview`;
+/** `PostPreviewRecord`, one per review: a new preview takes the place of the last one of the same review. */
+export const accountPreviewKey = (accountId: string, runId: string): string => `${account(accountId)}:preview:${run(runId)}`;
 /** Held while a review is posted; the value says by whom. */
 export const postLockKey = (accountId: string, runId: string): string => `${account(accountId)}:post-lock:${run(runId)}`;
 

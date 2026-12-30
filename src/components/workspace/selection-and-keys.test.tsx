@@ -74,6 +74,23 @@ describe('selection and the address', () => {
     expect(window.location.pathname).toBe('/r/demo');
   });
 
+  it('takes the focus along when Back leads from one note to the one before, and leaves it alone elsewhere', async () => {
+    const user = userEvent.setup();
+    render(workspace());
+    link('f4').focus();
+    await user.keyboard('{Enter}');
+    link('f7').focus();
+    await user.keyboard('{Enter}');
+    expect(heading('f7')).toHaveFocus();
+    act(() => window.history.back());
+    await waitFor(() => expect(heading('f4')).toHaveFocus());
+
+    link('f1').focus();
+    act(() => window.history.back());
+    await waitFor(() => expect(selected()).toBe('f1'));
+    expect(link('f1')).toHaveFocus();
+  });
+
   it('opens the finding the address names', async () => {
     window.history.replaceState(null, '', '#f5');
     render(workspace());

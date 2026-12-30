@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -161,6 +161,42 @@ describe('Tabs', () => {
     expect(screen.getByRole('tab', { name: 'Activity' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tabpanel', { name: 'Activity' })).toHaveTextContent('The steps');
     expect(screen.queryByText('The diff')).not.toBeInTheDocument();
+  });
+});
+
+describe('Tabs with a mouse', () => {
+  const tabs = (onValueChange?: (value: string) => void, value?: string) => (
+    <Tabs value={value} defaultValue={value === undefined ? 'changes' : undefined} onValueChange={onValueChange}>
+      <TabsList aria-label="Source">
+        <TabsTrigger value="changes">Changes</TabsTrigger>
+        <TabsTrigger value="activity">Activity</TabsTrigger>
+      </TabsList>
+    </Tabs>
+  );
+  const tab = (name: string) => screen.getByRole('tab', { name });
+
+  it('change when the press is over, so moving away calls it off', async () => {
+    const onValueChange = vi.fn();
+    render(tabs(onValueChange));
+    const user = userEvent.setup();
+    await user.pointer({ keys: '[MouseLeft>]', target: tab('Activity') });
+    expect(tab('Activity')).toHaveAttribute('aria-selected', 'false');
+    await user.pointer({ keys: '[/MouseLeft]', target: document.body });
+    expect(tab('Activity')).toHaveAttribute('aria-selected', 'false');
+    await user.click(tab('Activity'));
+    expect(tab('Activity')).toHaveAttribute('aria-selected', 'true');
+    expect(tab('Activity')).toHaveFocus();
+    expect(onValueChange).toHaveBeenCalledExactlyOnceWith('activity');
+  });
+
+  it('change back with a click on a tab that kept the focus', async () => {
+    const onValueChange = vi.fn();
+    const { rerender } = render(tabs(onValueChange, 'changes'));
+    act(() => tab('Changes').focus());
+    // A key of the page went to the other one.
+    rerender(tabs(onValueChange, 'activity'));
+    await userEvent.click(tab('Changes'));
+    expect(onValueChange).toHaveBeenCalledExactlyOnceWith('changes');
   });
 });
 

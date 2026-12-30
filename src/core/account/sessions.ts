@@ -13,6 +13,7 @@ import {
   accountEpochKey,
   accountSessionsKey,
   INITIAL_EPOCH,
+  replacedSessionKey,
   SESSION_HASH_PATTERN,
   sessionKey,
   sessionTokenKey,
@@ -117,6 +118,25 @@ export async function isSessionLive(store: AccountStore, session: LiveSession): 
   return record?.accountId === session.accountId && record.epoch === session.epoch && isEpochCurrent(store, session);
 }
 
+/** Somebody can sign in again more than once while one review runs, but not for ever. */
+const MAX_REPLACED = 10;
+
+/**
+ * Whether the person is still signed in where this session began: with it, or with one that took its place because they
+ * signed in again there. For what takes minutes, like a review.
+ */
+export async function isSignInAlive(store: AccountStore, session: LiveSession): Promise<boolean> {
+  let current = session;
+  for (let replaced = 0; replaced <= MAX_REPLACED; replaced += 1) {
+    if (await isSessionLive(store, current)) return true;
+    const hash = await store.get(replacedSessionKey(current.hash));
+    if (typeof hash !== "string" || !SESSION_HASH_PATTERN.test(hash)) return false;
+    // The epoch stays: with another one, everything was signed out in between.
+    current = { ...current, hash };
+  }
+  return false;
+}
+
 /**
  * Whether nobody signed out everywhere or deleted the account's data since this session began. For writes that must
  * outlive a normal sign-out of the session that made them: settings and the preview.
@@ -137,6 +157,16 @@ export async function endSession(
   await store.del(sessionKey(hash));
   await store.del(sessionTokenKey(hash));
   await store.hashDelete(accountSessionsKey(accountId), [hash]);
+}
+
+/** Ends a session whose place `successor` takes. For the same account, what still runs in its name may go on. */
+export async function replaceSession(store: AccountStore, session: LiveSession, successor: LiveSession): Promise<void> {
+  if (successor.accountId === session.accountId) {
+    // Before the record goes, so nobody finds it gone without a word about why.
+    const ttlSeconds = ACCOUNT_TTL_SECONDS.replacedSession;
+    await store.set(replacedSessionKey(session.hash), successor.hash, { ttlSeconds });
+  }
+  await endSession(store, session);
 }
 
 /** Ends every session of the account, those of other browsers too, and removes their tokens. */

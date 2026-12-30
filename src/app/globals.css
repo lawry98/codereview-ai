@@ -112,7 +112,7 @@
   --panebar-h: 40px;
   --sheet-w: 400px;          /* resizable 320px to 560px */
   --gutter-mark: 24px;
-  --gutter-num: 40px;
+  --gutter-num: 2.5rem;
   --gutter-sign: 18px;
   --gutter: calc(var(--gutter-mark) + var(--gutter-num) + var(--gutter-sign));
   /* The two edges of everything in the pane: where code starts, and where text and controls end. */
@@ -270,14 +270,14 @@
 }
 
 /* Phones: larger text, 44px targets, a narrower gutter. */
-@media (max-width: 767px) {
+@media not all and (min-width: 48rem) {
   :root {
     --fs-sm: 0.875rem;    --lh-sm: 1.25rem;
     --fs-base: 0.9375rem; --lh-base: 1.4375rem;
     --fs-md: 1rem;        --lh-md: 1.5rem;
     --fs-code: 0.78125rem; --lh-code: 1.1875rem;
     --gutter-mark: 18px;
-    --gutter-num: 30px;
+    --gutter-num: 1.875rem;
     --gutter-sign: 14px;
     --pane-end: 16px;
     --control-h: 44px;
@@ -340,14 +340,14 @@
   --overlay: rgb(0 0 0 / 0.55);
 }
 
-@media (max-width: 767px) {
+@media not all and (min-width: 48rem) {
   :root {
     --control-h-sm: 44px;
   }
 }
 
 /* Below the two columns, a bar at the bottom of the window walks the findings. */
-@media (max-width: 1023px) {
+@media not all and (min-width: 64rem) {
   :root {
     --toast-bottom: calc(env(safe-area-inset-bottom) + 64px);
   }
@@ -386,7 +386,7 @@
     scroll-padding-top: var(--bars);
   }
 
-  @media (max-width: 1023px) {
+  @media not all and (min-width: 64rem) {
     html {
       /* The bar that walks the findings stands at the bottom of small screens. */
       scroll-padding-bottom: 56px;
@@ -487,6 +487,13 @@
   &:where([tabindex]),
   & :where(a, button, input, select, textarea, summary, [tabindex]) {
     scroll-margin-top: calc(-1 * var(--bars) - 4px);
+  }
+
+  /* A bar that scrolls away with the page in a short window has to come out from under the header. */
+  @media (max-height: 30rem) {
+    &:where(.short\:static) :where(a, button, input, select, textarea, summary, [tabindex]) {
+      scroll-margin-top: 0;
+    }
   }
 }
 

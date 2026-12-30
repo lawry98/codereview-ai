@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { appInstallUrl, createPostPreview, formatTargetLabel, targetUrl } from '@/core';
+import { appInstallUrl, type CoreConfig, createPostPreview, formatTargetLabel, reviewsAutomatically, targetUrl } from '@/core';
 import { accountError, accountJson, accountRoute } from '@/lib/account-guard';
 import { ACCOUNT_ERRORS, type AccountErrorBody, type PostPreviewBody } from '@/lib/account-protocol';
 
@@ -23,7 +23,7 @@ export const { POST } = accountRoute(
     if (!result.ok) {
       const { code, message, movedTo } = result;
       return code === 'not_installed'
-        ? notInstalled(appInstallUrl(ctx.config.accounts.appSlug))
+        ? notInstalled(ctx.config)
         : accountError(code, { error: message, movedTo });
     }
     const { preview, expiresAt } = result;
@@ -47,11 +47,16 @@ export const { POST } = accountRoute(
   },
 );
 
-/** The one refusal that people can put right somewhere else, so it says where. */
-function notInstalled(installUrl: string | null): Response {
+/** The one refusal that people can put right somewhere else, so it says where, and what else that brings. */
+function notInstalled(config: CoreConfig): Response {
   const { status, message } = ACCOUNT_ERRORS.not_installed;
-  return accountJson<AccountErrorBody & { installUrl: string | null }>(
-    { error: message, code: 'not_installed', installUrl },
+  return accountJson<AccountErrorBody>(
+    {
+      error: message,
+      code: 'not_installed',
+      installUrl: appInstallUrl(config.accounts.appSlug),
+      automaticReviews: reviewsAutomatically(config),
+    },
     { status },
   );
 }

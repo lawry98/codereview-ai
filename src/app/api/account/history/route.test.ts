@@ -15,7 +15,7 @@ import {
 } from '@/core';
 import type { HistoryBody } from '@/lib/account-protocol';
 import { installAccounts, OCTOCAT, type TestAccounts } from '@/test/account-fixtures';
-import { failure, stampRun } from '@/test/run-fixtures';
+import { failure, singleRun, stampRun } from '@/test/run-fixtures';
 
 import { accountIdOf, callRoute, DAY_MS, OTHER_USER, privateKeys, routeStore, saveReview, watchStore } from '../testing';
 import { DELETE, GET } from './route';
@@ -61,6 +61,7 @@ describe('GET /api/account/history', () => {
       label: 'acme/projects-api#42',
       title: 'Sign users in with a JWT instead of a session',
       status: 'done',
+      stoppedEarly: false,
       simulated: false,
       provider: 'anthropic',
       model: 'claude-opus-5-5',
@@ -84,11 +85,16 @@ describe('GET /api/account/history', () => {
     expect((await list()).items).toEqual([expect.objectContaining({ runId: id, linkAlive: false })]);
   });
 
+  it('says that a review stopped early', async () => {
+    await saveReview({ events: singleRun({ stopReason: 'time_limit' }) });
+    expect((await list()).items[0].stoppedEarly).toBe(true);
+  });
+
   it('lists failed reviews and those of a repository', async () => {
     const target: ReviewTarget = { kind: 'github_repo', owner: 'acme', repo: 'projects-api', ref: null };
     await saveReview({ target, events: stampRun([failure()]) });
     expect((await list()).items).toEqual([
-      expect.objectContaining({ status: 'error', score: null, title: null, headSha: null, target }),
+      expect.objectContaining({ status: 'error', stoppedEarly: false, score: null, title: null, headSha: null, target }),
     ]);
   });
 

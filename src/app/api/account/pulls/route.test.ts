@@ -5,7 +5,7 @@ import { deleteHistoryRun } from '@/core';
 import userAccess from '@/core/github/__fixtures__/user-access.json';
 import { pullsEndpoint, type PullsBody, type PullsQuery } from '@/lib/account-protocol';
 import { installAccounts, OCTOCAT, type TestAccounts } from '@/test/account-fixtures';
-import { failure, SINGLE_INPUTS, stampRun } from '@/test/run-fixtures';
+import { failure, SINGLE_INPUTS, singleRun, stampRun } from '@/test/run-fixtures';
 
 import { accountIdOf, DAY_MS, OTHER_USER, routeStore, saveReview } from '../testing';
 import { GET } from './route';
@@ -97,7 +97,7 @@ describe('GET /api/account/pulls', () => {
     await saveReview({ target: { kind: 'demo', slug: 'js-jwt-decode' } });
 
     const { body } = await list();
-    const expected = { runId: newest.id, at: newest.createdAt, findings: 2, current: false, linkAlive: true };
+    const expected = { runId: newest.id, at: newest.createdAt, findings: 2, current: false, linkAlive: true, simulated: false, stoppedEarly: false };
     expect(body.pulls.map(({ number, lastReview }) => [number, lastReview])).toEqual([
       [418, expected],
       [417, null],
@@ -106,6 +106,24 @@ describe('GET /api/account/pulls', () => {
     ]);
     pulls[0].head.sha = REVIEWED;
     expect(await reviewOf(418)).toEqual({ ...expected, current: true });
+  });
+
+  it('says that a review stopped early, or that it was simulated', async () => {
+    const stopped = await saveReview({ target: target(418), events: singleRun({ stopReason: 'time_limit' }) });
+    expect(await reviewOf(418)).toMatchObject({ runId: stopped.id, simulated: false, stoppedEarly: true });
+    const mock = { simulated: true, provider: 'mock', model: 'mock-1' } as const;
+    const simulated = await saveReview({ target: target(417), events: singleRun(mock) });
+    expect(await reviewOf(417)).toMatchObject({ runId: simulated.id, simulated: true, stoppedEarly: false });
+  });
+
+  it('prefers a real review to a newer simulated one', async () => {
+    const mock = { simulated: true, provider: 'mock', model: 'mock-1' } as const;
+    const at = (days: number) => new Date(Date.now() - days * DAY_MS);
+    await saveReview({ target: target(418), at: at(4), events: singleRun() });
+    await saveReview({ target: target(418), at: at(3), events: singleRun(mock) });
+    const real = await saveReview({ target: target(418), at: at(2) });
+    await saveReview({ target: target(418), at: at(1), events: singleRun(mock) });
+    expect(await reviewOf(418)).toMatchObject({ runId: real.id, simulated: false });
   });
 
   it('knows a review whose link has ended, and forgets a deleted one', async () => {

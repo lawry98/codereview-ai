@@ -833,6 +833,34 @@ describe("runAgentReview: titles and cost", () => {
     const { events } = await run({ provider });
     expect(doneEvent(events)).not.toHaveProperty("costUsd");
   });
+
+  it("leaves the cost out when the last answer was cut off: the provider may bill it", async () => {
+    const provider = realProvider("anthropic", ["claude-opus-5-5", "claude-opus-5-5"]);
+    let calls = 0;
+    const { events } = await run({
+      limits: { maxWallTimeMs: 100 },
+      provider: {
+        ...provider,
+        chat: (request, options) => {
+          calls += 1;
+          if (calls === 1) return provider.chat(request, options);
+          return new Promise((_, reject) => {
+            options?.signal?.addEventListener("abort", () => reject(options.signal?.reason));
+          });
+        },
+      },
+    });
+    expect(calls).toBe(2);
+    expect(doneEvent(events)).toMatchObject({ stopReason: "time_limit", usage: { inputTokens: 1_000 } });
+    expect(doneEvent(events)).not.toHaveProperty("costUsd");
+  });
+
+  it("states the cost of a run that a limit ended between two answers", async () => {
+    const provider = realProvider("anthropic", ["claude-opus-5-5", "claude-opus-5-5"]);
+    const { events } = await run({ provider, limits: { maxSteps: 1 } });
+    expect(doneEvent(events).stopReason).toBe("step_limit");
+    expect(doneEvent(events).costUsd).toBeGreaterThan(0);
+  });
 });
 
 describe("runAgentLoop", () => {
@@ -879,6 +907,7 @@ describe("runAgentLoop", () => {
       summary: "Security: one problem.",
       overallScore: 4,
       usage: expect.objectContaining({ inputTokens: 0 }),
+      unansweredCalls: 0,
       steps: 2,
       toolCalls: 2,
       stopReason: "finished",

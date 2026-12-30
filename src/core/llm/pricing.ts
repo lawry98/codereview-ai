@@ -166,8 +166,9 @@ export function costUsd(usage: TokenUsage, price: ModelPrice): number {
 
 /**
  * What one finished run cost in USD at list price, rounded to 6 decimals. Undefined when that is not fully known: for a
- * simulated run (its tokens are estimates and cost nothing), without tokens, and unless one price applies to every model
- * that answered. `models` names all of them, as the provider reported them; snapshots of one model count as one.
+ * simulated run (its tokens are estimates and cost nothing), without tokens, unless one price applies to every model that
+ * answered, and when a call gave no answer (cut off by a limit, or failed): the provider may bill it, and its tokens are not
+ * in `usage`. `models` names all that answered, as the provider reported them; snapshots of one model count as one.
  *
  * Store the result with the run. A price can change later, and then this is no longer what the run cost.
  */
@@ -175,10 +176,12 @@ export function runCostUsd(input: {
   provider: ProviderId;
   simulated: boolean;
   usage: TokenUsage;
+  /** Calls that began and gave no answer. */
+  unansweredCalls?: number;
   models: readonly string[];
 }): number | undefined {
-  const { provider, simulated, usage, models } = input;
-  if (simulated || provider === "mock") return undefined;
+  const { provider, simulated, usage, unansweredCalls = 0, models } = input;
+  if (simulated || provider === "mock" || unansweredCalls > 0) return undefined;
   if (usage.inputTokens === 0 && usage.outputTokens === 0) return undefined;
   const prices = new Set(models.map((model) => getModelPrice(provider, model)));
   const [price] = prices;

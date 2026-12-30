@@ -40,8 +40,11 @@ export const KEYBOARD = [
       };
 
       await page.goto("/evals", { waitUntil: "networkidle" });
-      await page.getByRole("banner").getByRole("button", { name: "Sign in" }).waitFor();
+      await page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true }).waitFor();
       await press("Sign in", /^Sign in$/);
+      await page.waitForURL("**/sign-in?**");
+      await page.locator("main").getByRole("button", { name: "Sign in with GitHub" }).waitFor();
+      await press("Sign in with GitHub", /^Sign in with GitHub$/);
       await page.waitForURL("https://github.com/login/oauth/authorize**");
       await tabTo(page, /^Authorize as octocat$/);
       await page.keyboard.press("Enter");

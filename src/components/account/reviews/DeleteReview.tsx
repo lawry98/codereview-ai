@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 
 import { type ExampleNames, reviewName } from '@/components/account/reviews/review-text';
 import FieldError from '@/components/launch/FieldError';
+import { forgetSavedRun } from '@/components/launch/review-memory';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -46,6 +47,7 @@ export default function DeleteReview({
     // Not found: it was deleted in another window, or the first try had worked and only its answer was lost.
     if (result.ok || result.code === 'not_found') {
       setState('deleted');
+      forgetSavedRun(item.runId);
       setOpen(false);
       onDeleted();
     } else {
@@ -68,11 +70,16 @@ export default function DeleteReview({
       >
         <DialogHeader>
           <DialogTitle>Delete this review?</DialogTitle>
-          <DialogDescription>{reviewName(item, examples)}</DialogDescription>
+          <DialogDescription className="[overflow-wrap:anywhere]">
+            {/* The words of the row that was pressed. */}
+            {item.title !== null && <span className="line-clamp-2 text-foreground">{item.title}</span>}
+            {reviewName(item, examples)}
+          </DialogDescription>
         </DialogHeader>
         <p className="text-base">
           This deletes the findings and your notes. {item.linkAlive && 'The share link stops working for everyone. '}
-          It cannot be undone.
+          {item.target.kind === 'github_pr' && 'What you posted to GitHub stays there. '}
+          This cannot be undone.
         </p>
         {error !== null && <FieldError>{error}</FieldError>}
         <DialogFooter>

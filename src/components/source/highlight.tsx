@@ -88,28 +88,35 @@ export function useHighlight(): Highlight | null {
 /** One rendered line is cut here; the rest of a minified line helps nobody and stalls the layout. */
 export const MAX_LINE_CHARS = 2_000;
 
-/** A line as elements: coloured, or plain without `tokens`. `changed` words get `changedClassName` in one text colour. */
+/** What changed words are: inserted or deleted, for everybody who does not see their background. */
+export interface ChangedWords {
+  tag: 'ins' | 'del';
+  className: string;
+}
+
+/** A line as elements: coloured, or plain without `tokens`. The `changed` parts are one element each, in one text colour. */
 export function renderLine(
   text: string,
   tokens: LineTokens | null = null,
   changed: readonly TextRange[] | null = null,
-  changedClassName = '',
+  { tag: Changed, className: changedClassName }: ChangedWords = { tag: 'ins', className: '' },
 ): ReactNode {
   const shown = text.length > MAX_LINE_CHARS ? text.slice(0, MAX_LINE_CHARS) : text;
   if (tokens === null && changed === null) return shown;
 
   const nodes: ReactNode[] = [];
   let at = 0;
-  const addUpTo = (end: number, className: string | null) => {
+  const addUpTo = (end: number, className: string | null, Tag: 'span' | ChangedWords['tag'] = 'span') => {
     if (end <= at) return;
     const piece = shown.slice(at, end);
     at = end;
     if (piece === '') return;
-    nodes.push(className === null ? piece : <span key={nodes.length} className={className}>{piece}</span>);
+    nodes.push(className === null ? piece : <Tag key={nodes.length} className={className}>{piece}</Tag>);
   };
 
   const ranges = changed ?? [];
-  const wordClassName = cn('rounded-sm text-code-foreground', changedClassName);
+  // Forced colours take the background away, so there the words are underlined.
+  const wordClassName = cn('rounded-sm text-code-foreground no-underline forced-colors:underline', changedClassName);
   let next = 0;
   let tokenEnd = 0;
   for (const token of tokens ?? [{ text, className: null }]) {
@@ -117,7 +124,7 @@ export function renderLine(
     for (; next < ranges.length && ranges[next].start < tokenEnd; next += 1) {
       addUpTo(ranges[next].start, token.className);
       // The whole change, even over several tokens: those then add nothing until they are past it.
-      addUpTo(ranges[next].end, wordClassName);
+      addUpTo(ranges[next].end, wordClassName, Changed);
     }
     addUpTo(tokenEnd, token.className);
   }

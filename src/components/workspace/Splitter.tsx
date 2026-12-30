@@ -13,12 +13,14 @@ import {
 import { cn } from '@/lib/utils';
 
 const STEP = 16;
+/** Where a press without a drag goes, one after the other. */
+const STOPS = [MIN_SHEET_WIDTH, DEFAULT_SHEET_WIDTH, MAX_SHEET_WIDTH];
 
 /**
  * The boundary between the sheet and the source, on wide screens. Put it between the two, in a grid whose columns are
  * `var(--sheet-w) 0 minmax(0, 1fr)` and which spreads `useSheetWidth().style`. It draws nothing at rest: the sheet's
  * own edge is the line. A drag only changes that grid's `--sheet-w`, so nothing renders until the width is stored, on
- * release or on a key.
+ * release or on a key. A press without a drag goes to the next of three widths, for whoever cannot drag.
  */
 export default function Splitter({
   controls,
@@ -29,7 +31,7 @@ export default function Splitter({
   label?: string;
 }) {
   const { width } = useSheetWidth();
-  const drag = useRef<{ x: number; from: number; width: number } | null>(null);
+  const drag = useRef<{ x: number; from: number; width: number; moved: boolean } | null>(null);
 
   const finish = () => {
     const ended = drag.current;
@@ -67,17 +69,24 @@ export default function Splitter({
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.currentTarget.setPointerCapture?.(event.pointerId);
-        drag.current = { x: event.clientX, from: width, width };
+        drag.current = { x: event.clientX, from: width, width, moved: false };
       }}
       onPointerMove={(event) => {
         const current = drag.current;
         if (current === null) return;
+        // A hand that shakes a little has not dragged anything.
+        if (Math.abs(event.clientX - current.x) > 3) current.moved = true;
+        if (!current.moved) return;
         const next = clampSheetWidth(current.from + event.clientX - current.x);
         if (next === current.width) return;
         current.width = next;
         event.currentTarget.parentElement?.style.setProperty('--sheet-w', `${next}px`);
       }}
-      onPointerUp={finish}
+      onPointerUp={() => {
+        const pressed = drag.current?.moved === false;
+        finish();
+        if (pressed) sheetWidthSetting.set(STOPS.find((stop) => stop > width) ?? STOPS[0]);
+      }}
       onLostPointerCapture={finish}
       className={cn(
         'stays-in-view sticky top-(--header-h) z-(--z-sticky) -ml-[5px] h-[calc(100dvh-var(--header-h))] w-[9px] cursor-col-resize touch-none outline-none select-none max-lg:hidden',

@@ -10,7 +10,7 @@ import {
   stampRun,
 } from "../../test/run-fixtures";
 import { InputError } from "../errors";
-import type { RunEvent } from "../events";
+import { RUN_STOP_REASONS, type RunEvent } from "../events";
 import type { RunRecording } from "../runs/recording";
 import { createShareId, loadRun, runKey, saveRun } from "../runs/share";
 import {
@@ -106,6 +106,18 @@ describe("historyEntryOf", () => {
     expect(historyEntryOf(simulated)).toMatchObject({ simulated: true, provider: "mock", costUsd: null });
   });
 
+  it.each(RUN_STOP_REASONS)("knows whether %s means that the run stopped early", (stopReason) => {
+    const { stoppedEarly } = historyEntryOf(recording(singleRun({ stopReason })));
+    expect(stoppedEarly).toBe(stopReason === "finished" ? undefined : true);
+  });
+
+  it("does not say of a failed run, or of an old one without a reason, that it stopped early", () => {
+    const failed = recording(stampRun([...SINGLE_INPUTS, failure()]), { source: undefined });
+    for (const run of [failed, recording(singleRun({ stopReason: undefined }))]) {
+      expect(historyEntryOf(run)).not.toHaveProperty("stoppedEarly");
+    }
+  });
+
   it("keeps a failed run with the findings it had, and the mode it was asked for", () => {
     const failed = recording(stampRun([...SINGLE_INPUTS, failure()]), { source: undefined });
     expect(historyEntryOf(failed)).toMatchObject({
@@ -184,7 +196,7 @@ describe.each(TEST_STORES)("history on %s", (_kind, create) => {
       { resolved: 1, dismissed: 0 },
       { ttlSeconds: DAY },
     );
-    await test.store.set(accountPreviewKey(accountId), item.runId, { ttlSeconds: DAY });
+    await test.store.set(accountPreviewKey(accountId, item.runId), item.runId, { ttlSeconds: DAY });
   }
 
   it("lists what was recorded, newest first, without what is for the server", async () => {
@@ -261,7 +273,7 @@ describe.each(TEST_STORES)("history on %s", (_kind, create) => {
       expect(raw.size).toBe(MAX_HISTORY_ENTRIES);
       expect(raw.has(latest.runId)).toBe(true);
       expect(raw.has(oldest.runId)).toBe(false);
-      expect(await test.keys()).toEqual([accountPreviewKey(ME), accountRunsKey(ME), runKey(oldest.runId)].sort());
+      expect(await test.keys()).toEqual([accountRunsKey(ME), runKey(oldest.runId)].sort());
 
       // Several at the same time agree on which ones go.
       let newer = 0;
@@ -366,8 +378,9 @@ describe.each(TEST_STORES)("history on %s", (_kind, create) => {
           accountRunsKey(ME),
           accountTallyKey(ME),
           accountTriageKey(ME, kept.runId),
+          accountPreviewKey(ME, kept.runId),
           runKey(kept.runId),
-          accountPreviewKey(OTHER),
+          accountPreviewKey(OTHER, foreign.runId),
           accountRunsKey(OTHER),
           accountTallyKey(OTHER),
           accountTriageKey(OTHER, foreign.runId),

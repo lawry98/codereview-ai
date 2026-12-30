@@ -14,13 +14,14 @@ import StoredData from '@/components/account/settings/StoredData';
 import { type Farewell, useLeaveAccount } from '@/components/account/settings/use-leave-account';
 import SignInButton from '@/components/account/SignInButton';
 import SignInPanel from '@/components/account/SignInPanel';
+import type { SiteFacts } from '@/components/account/site-facts';
 import { Loading, LoadFailed, SignInNotice, useRetryFocus } from '@/components/account/states';
 import { useAccountPage } from '@/components/account/use-account-page';
 import FieldError from '@/components/launch/FieldError';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { signOut } from '@/lib/account-client';
-import { GITHUB_AUTHORIZATIONS_URL, SETTINGS_PATH, type SettingsBody, type Viewer } from '@/lib/account-protocol';
+import { GITHUB_AUTHORIZATIONS_URL, SETTINGS_PATH, type Viewer } from '@/lib/account-protocol';
 import { cn } from '@/lib/utils';
 
 const TITLE = 'Settings';
@@ -32,13 +33,13 @@ const EMPTY_SHEET = <div className="h-5 shrink-0" />;
 export interface SettingsPageProps {
   /** What the server saw. */
   signedIn: boolean;
-  keeps: SettingsBody['keeps'];
+  facts: SiteFacts;
   /** Where GitHub lets people choose the repositories of the App. */
   repositoriesUrl: string;
 }
 
 /** The options of the account and of this browser, in every state of the sign-in. */
-export default function SettingsPage({ signedIn, keeps, repositoriesUrl }: SettingsPageProps) {
+export default function SettingsPage({ signedIn, facts, repositoriesUrl }: SettingsPageProps) {
   const page = useAccountPage(signedIn);
   const { leaving, farewell, leave } = useLeaveAccount();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -50,7 +51,12 @@ export default function SettingsPage({ signedIn, keeps, repositoriesUrl }: Setti
   if (farewell !== null && page.view !== 'signed_in') return <FarewellPage farewell={farewell} />;
   if (page.view === 'sign_in') {
     return (
-      <SignInPanel title={TITLE} lead="Sign in to change what is saved to your account." returnTo={SETTINGS_PATH}>
+      <SignInPanel
+        title={TITLE}
+        lead="Sign in to change what is saved to your account."
+        returnTo={SETTINGS_PATH}
+        facts={facts}
+      >
         <BrowserSettings />
       </SignInPanel>
     );
@@ -98,8 +104,8 @@ export default function SettingsPage({ signedIn, keeps, repositoriesUrl }: Setti
         </FactRow>
       </SettingsSection>
       <BrowserSettings />
-      <GitHubSection viewer={viewer} repositoriesUrl={repositoriesUrl} leave={leave} />
-      <StoredData known={viewer !== null} keeps={keeps} leave={leave} />
+      <GitHubSection viewer={viewer} facts={facts} repositoriesUrl={repositoriesUrl} leave={leave} />
+      <StoredData known={viewer !== null} facts={facts} leave={leave} />
     </>,
   );
 }

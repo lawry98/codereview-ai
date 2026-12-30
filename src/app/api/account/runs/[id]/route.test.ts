@@ -17,7 +17,7 @@ import {
 import { ACCOUNT_LIMITS } from '@/core/account/rate-limit';
 import { rateCounterKey } from '@/core/account/keys';
 import type { AccountRouteHandler } from '@/lib/account-guard';
-import type { AccountRunBody, CommentView, FindingStatus } from '@/lib/account-protocol';
+import { type AccountRunBody, type CommentView, type FindingStatus, newCommentId } from '@/lib/account-protocol';
 import { GET as getSharedRun } from '@/app/api/runs/[id]/route';
 import { installAccounts, OCTOCAT, type TestAccounts } from '@/test/account-fixtures';
 import { failure, SINGLE_INPUTS, stampRun } from '@/test/run-fixtures';
@@ -185,6 +185,28 @@ describe('POST and DELETE .../findings/[finding]/comments', () => {
     expect(await removeComment(id, body.id)).toMatchObject({ status: 204, text: '' });
     expect(await removeComment(id, body.id)).toMatchObject(NOT_FOUND);
     expect(await notes(id)).toEqual({});
+  });
+
+  it('adds a comment once when a request is repeated because its answer was lost', async () => {
+    const { id } = await saveReview();
+    const send = (json: unknown) =>
+      callRoute(app, postComment, { method: 'POST', cookie, json }, { id, finding: 'f1' });
+    const request = { id: newCommentId(), text: 'Only once' };
+    const first = await send(request);
+    expect(first).toMatchObject({ status: 201, body: request });
+    expect(await send(request)).toMatchObject({ status: 201, text: first.text });
+    expect((await notes(id)).f1.comments).toEqual([first.body]);
+    // A new id is a new comment, also with the same text.
+    await send({ ...request, id: newCommentId() });
+    expect((await notes(id)).f1.comments).toHaveLength(2);
+
+    for (const bad of ['', 'x', `${request.id}x`, 7, null, `${'a'.repeat(21)}:`]) {
+      expect(await send({ id: bad, text: 'No' })).toMatchObject({
+        status: 400,
+        body: { code: 'invalid', error: 'The field "id" is missing or not valid.' },
+      });
+    }
+    expect((await notes(id)).f1.comments).toHaveLength(2);
   });
 
   it('keeps markup as text, and takes out the secrets of the server and anything like a key', async () => {

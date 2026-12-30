@@ -3,7 +3,9 @@
 import { type ReactNode, type Ref, useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
+import Announcement from '@/components/account/Announcement';
 import { LIST_EDGES } from '@/components/account/edges';
+import type { PullFilters } from '@/components/account/pulls/pull-filters';
 import PullRows, { LoadOlder } from '@/components/account/pulls/PullRows';
 import { GitHubLink } from '@/components/account/pulls/PullsSheet';
 import { repositoryName, repositoryUrl } from '@/components/account/pulls/repository';
@@ -11,7 +13,7 @@ import type { PullList } from '@/components/account/pulls/use-pull-list';
 import SearchField, { matchesSearch } from '@/components/account/SearchField';
 import { Loading, LoadFailed, useRetryFocus } from '@/components/account/states';
 import { nameFailure } from '@/components/account/use-account-data';
-import { SEARCH_PAUSE_MS, usePaused } from '@/components/account/use-paused';
+import { SEARCH_PAUSE_MS } from '@/components/account/use-paused';
 import { Button } from '@/components/ui/button';
 import { CheckboxField } from '@/components/ui/checkbox';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -26,14 +28,9 @@ const STATES: readonly { value: PullState; label: string; adjective: string }[] 
   { value: 'all', label: 'All', adjective: '' },
 ];
 
-export interface PullFilter {
-  /** Asked of GitHub; the other two work on what is loaded. */
-  state: PullState;
-  drafts: boolean;
-  search: string;
-}
+type ListFilters = Pick<PullFilters, 'state' | 'drafts' | 'search'>;
 
-function filterPulls(pulls: readonly PullItem[], { drafts, search }: PullFilter): PullItem[] {
+function filterPulls(pulls: readonly PullItem[], { drafts, search }: ListFilters): PullItem[] {
   return pulls.filter(
     (pull) => (drafts || !pull.draft) && matchesSearch(search, `#${pull.number}`, pull.title, pull.author),
   );
@@ -59,10 +56,10 @@ export default function PullsPane({
   starting: number | null;
   onReview: (pull: PullItem) => void;
 }) {
-  const { pulls: view, filter, changeFilter, listKey } = list;
+  const { pulls: view, filters, changeFilters, listKey } = list;
   const searchField = useRef<HTMLInputElement>(null);
   const loaded = view.is === 'loaded' ? view.body.pulls : null;
-  const found = loaded === null ? [] : filterPulls(loaded, filter);
+  const found = loaded === null ? [] : filterPulls(loaded, filters);
   const onRetried = useRetryFocus(
     loaded !== null,
     useCallback(() => pullLink() ?? searchField.current, []),
@@ -70,30 +67,32 @@ export default function PullsPane({
 
   /** What the last press on "Load older" brought. */
   const [older, setOlder] = useState<{ listKey: string; first: number; count: number } | null>(null);
+  // It is no news any more once another list was there, or this one had to be loaded again.
+  if (older !== null && (older.listKey !== listKey || loaded === null)) setOlder(null);
   useEffect(() => {
     // After the last page the button is gone. The first of the new ones is what comes next.
     if (older !== null && document.activeElement === document.body) pullLink(older.first)?.focus();
   }, [older]);
 
-  const searching = filter.search.trim() !== '';
-  const announcement = usePaused(
-    loaded === null
-      ? ''
-      : searching
-        ? pullsText(found.length)
-        : older?.listKey === listKey
-          ? pluralise(older.count, 'more pull request')
-          : `${pullsText(found.length)} in ${repositoryName(repository)}`,
-    searching ? SEARCH_PAUSE_MS : 0,
-  );
+  const searching = filters.search.trim() !== '';
 
   return (
     <>
-      <p role="status" className="sr-only">
-        {/* New text each time: a second page of the same size has the same words. */}
-        <span key={loaded?.length}>{announcement}</span>
-      </p>
-      <PullsHead repository={repository} filter={filter} onFilterChange={changeFilter} searchRef={searchField} />
+      <Announcement
+        text={
+          loaded === null
+            ? ''
+            : searching
+              ? pullsText(found.length)
+              : older !== null
+                ? pluralise(older.count, 'more pull request')
+                : `${pullsText(found.length)} in ${repositoryName(repository)}`
+        }
+        // A second page of the same size has the same words.
+        id={loaded?.length}
+        pause={searching ? SEARCH_PAUSE_MS : 0}
+      />
+      <PullsHead repository={repository} filters={filters} onFiltersChange={changeFilters} searchRef={searchField} />
       {view.is === 'loading' && <PullRowsSkeleton label="pull requests" />}
       {view.is === 'failed' && (
         <LoadFailed
@@ -115,13 +114,13 @@ export default function PullsPane({
             <NoPulls
               repository={repository}
               pulls={view.body.pulls}
-              filter={filter}
+              filters={filters}
               onShowDrafts={() => {
-                flushSync(() => changeFilter({ drafts: true }));
+                flushSync(() => changeFilters({ drafts: true }));
                 pullLink()?.focus();
               }}
               onClearSearch={() => {
-                changeFilter({ search: '' });
+                changeFilters({ search: '' });
                 searchField.current?.focus();
               }}
             />
@@ -130,11 +129,11 @@ export default function PullsPane({
             <LoadOlder
               key={listKey}
               repository={repository}
-              state={filter.state}
+              state={filters.state}
               page={view.body.nextPage}
               loaded={view.body.pulls.length}
-              onLoaded={(body) => {
-                list.addOlder(body);
+              onLoaded={(body, page) => {
+                list.addOlder(body, page);
                 if (body.pulls.length > 0) setOlder({ listKey, first: body.pulls[0].number, count: body.pulls.length });
               }}
               onRefused={list.handle}
@@ -149,13 +148,13 @@ export default function PullsPane({
 /** What is above the rows and stays while they load. */
 function PullsHead({
   repository,
-  filter,
-  onFilterChange,
+  filters,
+  onFiltersChange,
   searchRef,
 }: {
   repository: ConnectedRepository;
-  filter: PullFilter;
-  onFilterChange: (change: Partial<PullFilter>) => void;
+  filters: ListFilters;
+  onFiltersChange: (change: Partial<ListFilters>) => void;
   searchRef: Ref<HTMLInputElement>;
 }) {
   return (
@@ -177,7 +176,7 @@ function PullsHead({
       <div
         className={cn(
           LIST_EDGES,
-          'stays-in-view sticky top-(--header-h) z-(--z-sticky) flex min-h-(--panebar-h) flex-wrap items-stretch gap-x-5 border-y border-border bg-surface-code text-sm short:static max-lg:border-t-0',
+          'stays-in-view sticky top-(--header-h) z-(--z-sticky) flex min-h-(--panebar-h) flex-wrap items-stretch gap-x-5 gap-y-2 border-y border-border bg-surface-code text-sm short:static max-lg:border-t-0',
           '@max-[600px]/pane:pb-2',
           // A field is 44px high on touch.
           '@min-[600px]/pane:pointer-coarse:min-h-14',
@@ -188,9 +187,9 @@ function PullsHead({
             <button
               key={value}
               type="button"
-              aria-pressed={value === filter.state}
+              aria-pressed={value === filters.state}
               data-label={label}
-              onClick={() => onFilterChange({ state: value })}
+              onClick={() => onFiltersChange({ state: value })}
               className={cn(tabClasses, 'px-0 outline-offset-2')}
             >
               {label}
@@ -198,8 +197,8 @@ function PullsHead({
           ))}
         </div>
         <CheckboxField
-          checked={filter.drafts}
-          onChange={(event) => onFilterChange({ drafts: event.target.checked })}
+          checked={filters.drafts}
+          onChange={(event) => onFiltersChange({ drafts: event.target.checked })}
           className="text-muted-foreground @max-[600px]/pane:ml-auto"
         >
           Drafts
@@ -209,8 +208,8 @@ function PullsHead({
             ref={searchRef}
             label="Search pull requests"
             placeholder="Search by title, number or author"
-            value={filter.search}
-            onChange={(search) => onFilterChange({ search })}
+            value={filters.search}
+            onChange={(search) => onFiltersChange({ search })}
           />
         </div>
       </div>
@@ -222,19 +221,19 @@ function PullsHead({
 function NoPulls({
   repository,
   pulls,
-  filter,
+  filters,
   onShowDrafts,
   onClearSearch,
 }: {
   repository: ConnectedRepository;
   /** All that are loaded. */
   pulls: readonly PullItem[];
-  filter: PullFilter;
+  filters: ListFilters;
   onShowDrafts: () => void;
   onClearSearch: () => void;
 }) {
-  const adjective = STATES.find(({ value }) => value === filter.state)?.adjective ?? '';
-  const hidden = filterPulls(pulls, { ...filter, drafts: true }).length;
+  const adjective = STATES.find(({ value }) => value === filters.state)?.adjective ?? '';
+  const hidden = filterPulls(pulls, { ...filters, drafts: true }).length;
   let content: ReactNode;
   if (pulls.length === 0) {
     content = (
@@ -269,7 +268,11 @@ export function PullRowsSkeleton({ label }: { label?: string }) {
   return (
     <Loading label={label}>
       {Array.from({ length: 6 }, (_, index) => (
-        <div key={index} className={cn(LIST_EDGES, 'flex items-center gap-4 border-b border-border py-2.5')}>
+        <div
+          key={index}
+          data-row-placeholder
+          className={cn(LIST_EDGES, 'flex items-center gap-4 border-b border-border py-2.5')}
+        >
           <div className="min-w-0 flex-1">
             <Skeleton className={cn('my-1 h-3.5 max-w-full', index % 2 === 0 ? 'w-72' : 'w-56')} />
             <Skeleton className="mt-2 h-2.5 w-44" />
@@ -292,7 +295,8 @@ export function PullsHeadSkeleton() {
       <div
         className={cn(
           LIST_EDGES,
-          'flex min-h-(--panebar-h) flex-wrap items-center justify-between gap-x-5 border-y border-border max-lg:border-t-0 @max-[600px]/pane:pb-2',
+          'flex min-h-(--panebar-h) flex-wrap items-center justify-between gap-x-5 gap-y-2 border-y border-border max-lg:border-t-0 @max-[600px]/pane:pb-2',
+          '@min-[600px]/pane:pointer-coarse:min-h-14',
         )}
       >
         <div className="flex h-(--panebar-h) items-center max-md:h-11">

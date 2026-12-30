@@ -1,6 +1,13 @@
 import { z } from 'zod';
 
-import { addComment, type AddCommentResult, MAX_COMMENT_CHARS, MAX_COMMENTS_PER_RUN, secretValues } from '@/core';
+import {
+  addComment,
+  type AddCommentResult,
+  MAX_COMMENT_CHARS,
+  MAX_COMMENTS_PER_RUN,
+  RECORD_ID_PATTERN,
+  secretValues,
+} from '@/core';
 import { accountError, accountJson, accountRoute } from '@/lib/account-guard';
 import type { CommentView } from '@/lib/account-protocol';
 
@@ -17,13 +24,14 @@ const REFUSALS: Record<Refusal, string> = {
 /** POST /api/account/runs/[id]/findings/[finding]/comments: adds a private comment. The answer has it as it was stored. */
 export const { POST } = accountRoute(
   'POST',
-  { bucket: 'write', params: { id: 'run', finding: 'finding' }, body: { text: z.string() } },
-  async ({ ctx, params, run, body: { text } }) => {
+  { bucket: 'write', params: { id: 'run', finding: 'finding' }, body: { id: z.string().regex(RECORD_ID_PATTERN).optional(), text: z.string() } },
+  async ({ ctx, params, run, body: { id, text } }) => {
     const { config, now, session, store } = ctx;
     const result = await addComment(store, {
       accountId: session.accountId,
       runId: run.runId,
       findingId: params.finding,
+      commentId: id,
       text,
       secrets: secretValues(config),
       now,

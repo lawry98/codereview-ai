@@ -27,6 +27,9 @@ export interface Bucket extends SeverityCounts {
   /** Its first day in UTC: `2026-12-28`. */
   start: string;
   reviews: number;
+  /** Of these reviews, the ones that failed, and the ones that ended before they had read everything. */
+  failed: number;
+  stoppedEarly: number;
 }
 
 export interface RepositoryChoice {
@@ -42,12 +45,16 @@ export interface Dashboard extends SeverityCounts {
   /** The counted reviews. A failed one is among them, but not what it had found until then. */
   reviews: number;
   failed: number;
+  /** Ended by a limit: counted with what they found, although there may be more. */
+  stoppedEarly: number;
   resolved: number;
   dismissed: number;
   /** All counted reviews are simulated. */
   simulated: boolean;
   /** Simulated reviews that are listed but not counted, because there are real ones. */
   simulatedLeftOut: number;
+  /** Listed reviews that cannot be opened any more. */
+  unavailable: number;
   /** Null when no cost is known; else what `known` of the `of` counted reviews cost together. */
   cost: { usd: number; known: number; of: number } | null;
   /** Oldest first, the empty ones included. */
@@ -119,16 +126,20 @@ export function buildDashboard(items: readonly HistoryItem[], { period, reposito
   const buckets = starts.map((start) => ({
     start: new Date(start).toISOString().slice(0, 10),
     reviews: 0,
+    failed: 0,
+    stoppedEarly: 0,
     critical: 0,
     warning: 0,
     info: 0,
   }));
-  const total = { reviews: 0, failed: 0, critical: 0, warning: 0, info: 0, resolved: 0, dismissed: 0 };
+  const total = { reviews: 0, failed: 0, stoppedEarly: 0, critical: 0, warning: 0, info: 0, resolved: 0, dismissed: 0 };
   const cost = { usd: 0, known: 0, of: counted.length };
   for (const { item, bucket } of counted) {
     const { critical, warning, info } = findingsOf(item);
     for (const into of [buckets[bucket], total]) {
       into.reviews += 1;
+      if (item.status === 'error') into.failed += 1;
+      else if (item.stoppedEarly) into.stoppedEarly += 1;
       into.critical += critical;
       into.warning += warning;
       into.info += info;
@@ -137,9 +148,7 @@ export function buildDashboard(items: readonly HistoryItem[], { period, reposito
       cost.usd += item.costUsd;
       cost.known += 1;
     }
-    if (item.status === 'error') {
-      total.failed += 1;
-    } else {
+    if (item.status !== 'error') {
       total.resolved += item.resolved;
       total.dismissed += item.dismissed;
     }
@@ -149,6 +158,7 @@ export function buildDashboard(items: readonly HistoryItem[], { period, reposito
     ...total,
     simulated,
     simulatedLeftOut: chosen.length - counted.length,
+    unavailable: chosen.filter(({ item }) => !item.linkAlive).length,
     cost: cost.known === 0 ? null : cost,
     buckets,
     repositories: repositoriesOf(

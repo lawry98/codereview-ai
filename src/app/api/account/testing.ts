@@ -24,6 +24,13 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const OTHER_USER: FakeUser = { id: 9_919, login: 'somebody-else' };
 
+/** With these, the GitHub App reviews pull requests by itself. Assembled here, so the repository holds no key. */
+export const WEBHOOK_ENV = {
+  GITHUB_APP_ID: '4711',
+  GITHUB_APP_PRIVATE_KEY: ['BEGIN', 'END'].map((word) => `-----${word} RSA PRIVATE KEY-----`).join('\nbm90IGEga2V5\n'),
+  GITHUB_APP_WEBHOOK_SECRET: 'a webhook secret for tests',
+};
+
 /** The store of the routes. */
 export const routeStore = () => getStore(getConfig());
 
@@ -45,6 +52,9 @@ export async function saveReview({
   events = singleRun(),
   at = new Date(),
 }: SavedReviewOptions = {}): Promise<RunRecording> {
+  const end = events.at(-1);
+  const { provider, model, simulated } =
+    end?.type === 'done' ? end : { provider: 'anthropic' as const, model: 'claude-opus-5-5', simulated: false };
   const recording: RunRecording = {
     v: 1,
     id: createShareId(),
@@ -52,9 +62,9 @@ export async function saveReview({
     expiresAt: null,
     target,
     label: formatTargetLabel(target),
-    provider: 'anthropic',
-    model: 'claude-opus-5-5',
-    simulated: false,
+    provider,
+    model,
+    simulated,
     events,
     ...(target.kind === 'github_pr' && { source: reviewedSource() }),
   };

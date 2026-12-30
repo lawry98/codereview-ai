@@ -10,17 +10,24 @@ import { RETURN_TO_FIELD, SIGN_IN_ENDPOINT } from '@/lib/account-protocol';
  * Leads to GitHub. It is a form and not a link, because it changes something on the server; that also works before the page
  * has its JavaScript.
  */
-export function SignInForm({
+export default function SignInButton({
   returnTo,
+  children = 'Sign in with GitHub',
+  variant = 'primary',
+  size = 'default',
   className,
-  children,
+  buttonClassName,
 }: {
   /** The path to come back to. Without it, the page that is open at the moment of the press. */
   returnTo?: string;
+  children?: ReactNode;
+  variant?: 'primary' | 'outline';
+  size?: 'default' | 'sm' | 'field';
+  /** Of the form. */
   className?: string;
-  /** The button. `pending` from the press on, until the browser has left. */
-  children: (pending: boolean) => ReactNode;
+  buttonClassName?: string;
 }) {
+  /** Set from the press on, until the browser has left. */
   const [target, setTarget] = useState<string | null>(null);
   const pending = target !== null;
 
@@ -45,34 +52,9 @@ export function SignInForm({
       }}
     >
       <input type="hidden" name={RETURN_TO_FIELD} value={target ?? returnTo ?? '/'} readOnly />
-      {children(pending)}
+      <Button type="submit" variant={variant} size={size} loading={pending} className={buttonClassName}>
+        {pending ? 'Opening GitHub' : children}
+      </Button>
     </form>
-  );
-}
-
-/** The button of that form in the look of every other button. */
-export default function SignInButton({
-  returnTo,
-  children = 'Sign in with GitHub',
-  variant = 'primary',
-  size = 'default',
-  className,
-  buttonClassName,
-}: {
-  returnTo?: string;
-  children?: ReactNode;
-  variant?: 'primary' | 'outline';
-  size?: 'default' | 'sm' | 'field';
-  className?: string;
-  buttonClassName?: string;
-}) {
-  return (
-    <SignInForm returnTo={returnTo} className={className}>
-      {(pending) => (
-        <Button type="submit" variant={variant} size={size} loading={pending} className={buttonClassName}>
-          {pending ? 'Opening GitHub' : children}
-        </Button>
-      )}
-    </SignInForm>
   );
 }

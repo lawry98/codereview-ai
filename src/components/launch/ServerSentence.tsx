@@ -2,7 +2,7 @@
 
 import { useCallback, useState, type CSSProperties } from 'react';
 
-import { SIMULATED_SERVER_TEXT, useServerInfo, type ServerInfo } from '@/components/launch/use-server-info';
+import { useServerInfo, type ServerInfo } from '@/components/launch/use-server-info';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
 /** What follows the name of the model, and the room to keep beside the name: a little more than the words take. */
@@ -20,7 +20,7 @@ export default function ServerSentence({ byokActive }: { byokActive: boolean }) 
   if (info === null) return null;
   const { simulated, model, sandbox } = info;
   // The visitor's own key gets real reviews, also from a server that has none.
-  if (simulated) return byokActive ? null : SIMULATED_SERVER_TEXT;
+  if (simulated) return byokActive ? null : 'Without your own key, results here are simulated.';
   const { text, room } = SANDBOX_TEXTS[sandbox];
   return (
     <>

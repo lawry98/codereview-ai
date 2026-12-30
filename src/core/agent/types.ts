@@ -118,6 +118,8 @@ export interface AgentLoopResult {
   overallScore: number | null;
   /** Token usage summed over every provider call of this loop. */
   usage: TokenUsage;
+  /** Calls to the model that began and gave no answer, at most the last one. The provider may bill them all the same. */
+  unansweredCalls: number;
   /** Model turns taken. */
   steps: number;
   /** Tool calls received from the model, including any refused after `maxToolCalls`. */

@@ -22,6 +22,7 @@ import {
   type RunEvent,
 } from "../events";
 import type { ProviderId } from "../llm/types";
+import { UNSAFE_IN_LINE } from "../patterns";
 import { type FindingWithId, FindingWithIdSchema, SEVERITIES, type Severity } from "../review/schema";
 import { findingHeadline } from "../review/title";
 
@@ -255,11 +256,7 @@ function formatLocation(finding: FindingWithId): string {
   return `${file}:${finding.line}${range}`;
 }
 
-// C0 and C1 control characters (including ESC, so no ANSI sequence survives), DEL, and the bidirectional
-// embedding/override/isolate characters that can reorder what a terminal shows.
-const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
-
-/** One line of safe display text: unsafe characters become spaces, whitespace runs collapse, ends are trimmed. */
+/** One line of safe display text (no ANSI sequence survives): unsafe characters become spaces, whitespace runs collapse, ends are trimmed. */
 function oneLine(text: string): string {
-  return text.replace(UNSAFE_TEXT, " ").replace(/\s+/g, " ").trim();
+  return text.replace(UNSAFE_IN_LINE, " ").replace(/\s+/g, " ").trim();
 }

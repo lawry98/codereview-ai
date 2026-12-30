@@ -1,7 +1,6 @@
 'use client';
 
 import Link from 'next/link';
-import type { ReactNode } from 'react';
 
 import ChoiceRows, { ChoiceRowsSkeleton } from '@/components/account/ChoiceRows';
 import { periodText } from '@/components/account/reviews/chart-text';
@@ -10,8 +9,10 @@ import SimulatedNote from '@/components/review/SimulatedNote';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { tabClasses } from '@/components/ui/tab-classes';
+import { HISTORY_DAYS } from '@/core/account/limits';
 import { type Dashboard, type Period, PERIODS, totalFindings } from '@/lib/dashboard';
-import { formatCost, formatNumber } from '@/lib/format';
+import { formatCost, formatNumber, pluralise } from '@/lib/format';
+import { daysAsMonths } from '@/lib/relative-time';
 import { cn } from '@/lib/utils';
 
 const EDGES = 'px-5 max-md:px-4';
@@ -43,13 +44,22 @@ export function PeriodSwitch({ period, onChange }: { period: Period; onChange: (
   );
 }
 
-function FigureList({ values }: { values: Record<'reviews' | 'findings' | 'handled', ReactNode> }) {
+/** Without values only the names, for as long as those load. */
+function FigureList({ values }: { values: { reviews: number; findings: number; handled: number } | null }) {
+  const named = (count: number | undefined, word: string) => (count === 1 ? word : `${word}s`);
+  const figures = [
+    { label: named(values?.reviews, 'review'), value: values?.reviews },
+    { label: named(values?.findings, 'finding'), value: values?.findings },
+    { label: 'handled', value: values?.handled },
+  ];
   return (
     <dl aria-label="In this period" className={cn(EDGES, 'mt-4 flex flex-wrap gap-x-7 gap-y-2')}>
-      {Object.entries(values).map(([label, value]) => (
+      {figures.map(({ label, value }) => (
         <div key={label} className="flex flex-col-reverse">
           <dt className="text-xs text-muted-foreground">{label}</dt>
-          <dd className="text-xl font-semibold">{value}</dd>
+          <dd className="text-xl font-semibold">
+            {value === undefined ? <Skeleton className="h-7 w-10" /> : formatNumber(value)}
+          </dd>
         </div>
       ))}
     </dl>
@@ -60,10 +70,13 @@ function FigureList({ values }: { values: Record<'reviews' | 'findings' | 'handl
 export function PeriodFigures({
   dashboard,
   repository,
+  shareLinkDays,
   onRepositoryChange,
 }: {
   dashboard: Dashboard;
   repository: string | null;
+  /** How long a review can be opened. */
+  shareLinkDays: number;
   onRepositoryChange: (repository: string | null) => void;
 }) {
   const { repositories, reviews, simulated } = dashboard;
@@ -75,12 +88,15 @@ export function PeriodFigures({
       {simulated && <SimulatedNote kind="recorded" className={cn(EDGES, 'mt-4')} />}
       <FigureList
         values={{
-          reviews: formatNumber(reviews),
-          findings: formatNumber(totalFindings(dashboard)),
-          handled: formatNumber(dashboard.resolved + dashboard.dismissed),
+          reviews,
+          findings: totalFindings(dashboard),
+          handled: dashboard.resolved + dashboard.dismissed,
         }}
       />
-      <p className={cn(EDGES, 'mt-2.5 pb-5 text-sm text-muted-foreground')}>{notes.join(' ')}</p>
+      <p className={cn(EDGES, 'mt-2.5 pb-5 text-sm text-muted-foreground')}>
+        {notes.join(' ')}
+        {dashboard.unavailable > 0 && <span className="max-lg:hidden"> {howLongTheyLast(shareLinkDays)}</span>}
+      </p>
       {(repositories.length > 1 || repository !== null) && (
         <div className="max-lg:pb-5">
           <h2 className={cn(EDGES, 'pb-2 text-sm font-semibold max-lg:hidden')}>Repositories</h2>
@@ -104,13 +120,18 @@ export function PeriodFigures({
   );
 }
 
+/** Why some rows lead nowhere. In one column it stands below the list, near those rows, and the list starts higher. */
+export const howLongTheyLast = (shareLinkDays: number): string =>
+  `Reviews stay in this list for ${daysAsMonths(HISTORY_DAYS)} and can be opened for ${pluralise(shareLinkDays, 'day')}.`;
+
 /** The sentences that apply, each one about something that the figures alone would get wrong. */
-function notesOf({ reviews, cost, failed, simulatedLeftOut }: Dashboard): string[] {
+function notesOf({ reviews, cost, failed, stoppedEarly, simulatedLeftOut }: Dashboard): string[] {
   if (reviews === 0) return [];
   return [
     cost !== null &&
       `${formatCost(cost.usd)} at list price${cost.known < cost.of ? ` for ${cost.known} of ${reviewsText(cost.of)}` : ''}.`,
     failed > 0 && `${reviewsText(failed)} failed.`,
+    stoppedEarly > 0 && `${reviewsText(stoppedEarly)} stopped early and may be incomplete.`,
     simulatedLeftOut > 0 &&
       `${simulatedLeftOut} simulated ${simulatedLeftOut === 1 ? 'review is' : 'reviews are'} listed but not counted.`,
     'Handled means you resolved or dismissed it.',
@@ -119,13 +140,16 @@ function notesOf({ reviews, cost, failed, simulatedLeftOut }: Dashboard): string
 
 /** The same while the reviews load. Put it in `Loading`. */
 export function PeriodFiguresSkeleton() {
-  const value = <Skeleton className="h-7 w-10" />;
   return (
     <>
-      <FigureList values={{ reviews: value, findings: value, handled: value }} />
-      <div className={cn(EDGES, 'mt-2.5 space-y-1 pb-5')}>
-        <Skeleton className="h-3.5 w-full" />
-        <Skeleton className="h-3.5 w-40" />
+      <FigureList values={null} />
+      {/* As many lines of text as a longer history has, so the list below them in one column stays where it is. */}
+      <div className={cn(EDGES, 'mt-2.5 pb-5 text-sm')}>
+        {['', 'md:max-lg:hidden', 'pr-[50%]'].map((line) => (
+          <div key={line} className={cn('flex h-[1lh] items-center', line)}>
+            <Skeleton className="h-3.5 w-full" />
+          </div>
+        ))}
       </div>
       <div className="max-lg:pb-5">
         <Skeleton className="mx-5 mt-0.5 mb-2.5 h-3.5 w-24 max-lg:hidden" />

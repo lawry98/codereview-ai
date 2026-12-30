@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { markReturn } from '@/components/account/review/after-sign-in';
 import {
   installOwnRun,
   noted,
@@ -19,9 +20,12 @@ import { MAX_COMMENT_CHARS } from '@/core/account/limits';
 import { buildReviewModel } from '@/lib/review-model';
 import { SIGNED_IN_COOKIE } from '@/lib/account-protocol';
 import { setClientSession } from '@/lib/session-client';
-import { richRun, singleRun } from '@/test/run-fixtures';
+import { failure, richRun, singleRun, stampRun } from '@/test/run-fixtures';
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+const { requestStart, router } = vi.hoisted(() => ({ requestStart: vi.fn(), router: { push: vi.fn() } }));
+// One router for all renders, as in Next.js.
+vi.mock('next/navigation', () => ({ useRouter: () => router }));
+vi.mock('@/components/launch/pending-start', () => ({ requestStart }));
 
 const list = () => screen.getByRole('list', { name: 'Findings' });
 const rows = () => [...list().children].map((row) => (row as HTMLElement).dataset.findingId);
@@ -32,7 +36,14 @@ const notes = (id: string) => within(note(id));
 const button = (id: string, name: string | RegExp) => notes(id).getByRole('button', { name });
 const announced = () => document.querySelector('[role="status"].sr-only')?.textContent;
 /** The owner's parts are there. */
-const ready = () => screen.findByRole('button', { name: 'Handled' });
+const ready = () => screen.findByRole('button', { name: 'Progress' });
+/** With the code in the pane, a note that is not selected is closed. */
+const FILES = {
+  kind: 'files',
+  files: ['src/middleware/auth.js', 'src/config.js', 'src/routes/projects.js'].map((path) => ({
+    path, previousPath: null, status: 'added' as const, additions: 1, deletions: 0, patch: null, head: 'x\n'.repeat(90),
+  })),
+} as const;
 /** Lets everything that is under way arrive. */
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 50))));
 
@@ -42,6 +53,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   document.cookie = `${SIGNED_IN_COOKIE}=; max-age=0`;
   setClientSession({ state: 'unknown' });
+  requestStart.mockClear();
   vi.spyOn(toast, 'success').mockReturnValue('');
   vi.spyOn(toast, 'error').mockReturnValue('');
 });
@@ -52,8 +64,9 @@ afterEach(() => {
 
 describe('for anybody but the owner', () => {
   const html = async ({ container }: { container: HTMLElement }) => {
-    // The ids React makes up count with every component.
-    const read = () => container.innerHTML.replaceAll(/_r_\w+_/g, 'id');
+    // The ids React makes up count with every component, and Radix takes its first style away again a frame later.
+    const read = () =>
+      container.innerHTML.replaceAll(/_r_\w+_/g, 'id').replaceAll(/ style="(animation-duration: 0s;)?"/g, '');
     // Until nothing more comes: other parts load on demand too, once for all pages here.
     for (let before = ''; before !== read(); ) {
       before = read();
@@ -85,7 +98,12 @@ describe('for anybody but the owner', () => {
     before.unmount();
     signIn();
     const page = showReview();
-    await waitFor(() => expect(calls).toHaveLength(1));
+    // The run details say what it takes to have notes. That is the same for everybody, whether there are some or not.
+    const fact = await within(page.container).findByText('Your reviews', { selector: 'dt' });
+    expect(fact.nextElementSibling).toHaveTextContent(
+      'Not in your reviews. Only a review started while signed in can have notes or be posted.',
+    );
+    fact.parentElement!.remove();
     expect(await html(page)).toBe(plain);
     expect(calls).toEqual([{ method: 'GET', path: `/api/account/runs/${RUN_ID}`, body: undefined }]);
   });
@@ -99,7 +117,7 @@ describe('for anybody but the owner', () => {
     showReview({ model: buildReviewModel({ events: richRun('review'), status: 'running', error: null }) });
     await settle();
     expect(calls).toEqual([]);
-    expect(screen.queryByRole('button', { name: 'Handled' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Progress' })).not.toBeInTheDocument();
   });
 
   it('does nothing for r and d, and does not list them', async () => {
@@ -120,7 +138,7 @@ describe('marks', () => {
     await ready();
     expect(row('f1')).toHaveTextContent('Proven');
     expect(note('f1')).toHaveTextContent('Your notes');
-    expect(note('f1')).toHaveTextContent('Only you can see this.');
+    expect(note('f1')).toHaveTextContent('Only you can see your notes.');
 
     const resolve = button('f1', 'Resolve');
     await userEvent.click(resolve);
@@ -170,7 +188,7 @@ describe('marks', () => {
     await ready();
     own.answer('/f1/status', 'unavailable');
     await userEvent.click(button('f1', 'Dismiss'));
-    expect(await notes('f1').findByRole('alert')).toHaveTextContent('Not saved. Try again.');
+    expect(await notes('f1').findByRole('alert')).toHaveTextContent('Status not saved. Try again.');
     expect(row('f1')).toHaveTextContent('Proven');
     expect(button('f1', 'Dismiss')).toBeInTheDocument();
     expect(screen.getByText('0 of 6 handled')).toBeInTheDocument();
@@ -182,7 +200,7 @@ describe('marks', () => {
 
     own.answer('/f1/status', 'not_found');
     await userEvent.click(button('f1', 'Reopen'));
-    expect(await notes('f1').findByRole('alert')).toHaveTextContent('Not saved. This review is no longer in your reviews.');
+    expect(await notes('f1').findByRole('alert')).toHaveTextContent('Status not saved. This review is no longer in your reviews.');
     expect(row('f1')).toHaveTextContent('Dismissed');
   });
 
@@ -222,7 +240,7 @@ describe('marks', () => {
 
 describe('the filter', () => {
   const choose = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-    await user.click(screen.getByRole('button', { name: /^Handled/ }));
+    await user.click(screen.getByRole('button', { name: /^Progress/ }));
     await user.click(screen.getByRole('menuitemcheckbox', { name: new RegExp(`^${name}`) }));
     await user.keyboard('{Escape}');
   };
@@ -285,18 +303,20 @@ describe('the keys r and d', () => {
     await user.keyboard('j');
     await user.keyboard('r');
     expect(row('f8')).toHaveTextContent('Resolved');
-    await waitFor(() => expect(toast.success).toHaveBeenLastCalledWith('f8 resolved'));
+    await waitFor(() => expect(toast.success).toHaveBeenLastCalledWith('Resolved: JWT_SECRET has no startup check'));
     await user.keyboard('d');
     expect(row('f8')).toHaveTextContent('Dismissed');
     await user.keyboard('d');
     expect(row('f8')).not.toHaveTextContent('Dismissed');
-    await waitFor(() => expect(toast.success).toHaveBeenLastCalledWith('f8 open again'));
+    await waitFor(() => expect(toast.success).toHaveBeenLastCalledWith('Open again: JWT_SECRET has no startup check'));
     await settle();
     expect(own.notes.f8.status).toBe('open');
 
-    own.answer('/f8/status', 'network');
+    own.answer('/f8/status', 'unavailable');
     await user.keyboard('d');
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('f8 was not saved. Try again.'));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('JWT_SECRET has no startup check: Status not saved. Try again.'),
+    );
   });
 
   it('hand the focus on when they take away the button that has it', async () => {
@@ -307,6 +327,29 @@ describe('the keys r and d', () => {
     button('f1', 'Dismiss').focus();
     await userEvent.keyboard('r');
     expect(button('f1', 'Reopen')).toHaveFocus();
+  });
+
+  it('mark the finding that has the focus, not the one that is selected', async () => {
+    const own = installOwnRun();
+    signIn();
+    showReview();
+    await ready();
+    within(row('f4')).getByRole('link').focus();
+    await userEvent.keyboard('d');
+    expect(row('f4')).toHaveTextContent('Dismissed');
+    expect(row('f1')).not.toHaveTextContent('Dismissed');
+    await waitFor(() => expect(toast.success).toHaveBeenLastCalledWith(expect.stringMatching(/^Dismissed: parseId accepts/)));
+
+    button('f2', 'Add a comment').focus();
+    await userEvent.keyboard('r');
+    expect(row('f2')).toHaveTextContent('Resolved');
+    await settle();
+    expect(own.calls.filter(({ method }) => method === 'PUT').map(({ path }) => path.split('/').at(-2))).toEqual(['f4', 'f2']);
+
+    // With the focus anywhere else it is the selected one.
+    act(() => (document.activeElement as HTMLElement).blur());
+    await userEvent.keyboard('d');
+    expect(row('f1')).toHaveTextContent('Dismissed');
   });
 
   it('are in the list of shortcuts, and off with the others', async () => {
@@ -344,17 +387,63 @@ describe('comments', () => {
     expect(button('f1', 'Add a comment')).toHaveFocus();
     expect(announced()).toBe('Comment saved');
     expect(row('f1')).toHaveTextContent('has your comments');
-    expect(own.bodiesOf('/f1/comments')).toEqual([{ text: 'Use $1 here, like the list route.' }]);
+    const [sent] = own.bodiesOf('/f1/comments') as { id: string; text: string }[];
+    expect(sent).toEqual({ id: expect.stringMatching(/^[\w-]{22}$/), text: 'Use $1 here, like the list route.' });
 
-    own.answer('DELETE /api/account/runs/' + RUN_ID + '/findings/f1/comments/c1', 'unavailable');
-    const name = 'Delete the comment from 29 Dec 2026, 14:20 UTC';
+    own.answer(`/comments/${sent.id}`, 'unavailable');
+    const name = 'Delete the comment “Use $1 here, like the list route.” from 29 Dec 2026, 14:20 UTC';
     await user.click(button('f1', name));
     expect(await notes('f1').findByRole('alert')).toHaveTextContent('Not deleted. Try again.');
     await user.click(button('f1', name));
-    await waitFor(() => expect(notes('f1').queryByRole('list', { name: 'Your comments' })).not.toBeInTheDocument());
-    expect(button('f1', 'Add a comment')).toHaveFocus();
-    expect(announced()).toBe('Comment deleted');
+    await waitFor(() => expect(announced()).toBe('Comment deleted'));
+    expect(own.notes.f1.comments).toEqual([]);
     expect(row('f1')).not.toHaveTextContent('has your comments');
+  });
+
+  it('puts a deleted comment back, for as long as its note is open', async () => {
+    const old = { id: 'c1', text: 'Ask Mira first.', at: '2026-12-28T09:00:00.000Z' };
+    const own = installOwnRun({ triage: { f1: noted({ comments: [old, { id: 'c2', text: 'Done.', at: NOW }] }) } });
+    signIn();
+    showReview({ source: FILES });
+    await ready();
+    const user = userEvent.setup();
+    await user.click(button('f1', /^Delete the comment “Ask Mira/));
+    const undo = await notes('f1').findByRole('button', { name: /^Undo deleting the comment “Ask Mira first\.” from 28 Dec/ });
+    // It is the same button, in the same place, so the focus is where it was.
+    expect(undo).toHaveFocus();
+    expect(notes('f1').getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Comment deleted. Undo ',
+      expect.stringContaining('Done.'),
+    ]);
+
+    own.answer('/f1/comments', 'unavailable');
+    await user.keyboard('{Enter}');
+    expect(await notes('f1').findByRole('alert')).toHaveTextContent('Not put back. Try again.');
+    await user.keyboard('{Enter}');
+    expect(await notes('f1').findByText('Ask Mira first.')).toBeInTheDocument();
+    expect(announced()).toBe('Comment is back');
+    expect(own.notes.f1.comments).toHaveLength(2);
+
+    await user.click(button('f1', /^Delete the comment “Done/));
+    await notes('f1').findByText('Comment deleted.');
+    await user.click(within(row('f4')).getByRole('link'));
+    await user.click(within(row('f1')).getByRole('link'));
+    expect(notes('f1').queryByText('Comment deleted.')).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('Done.');
+  });
+
+  it('names the buttons of two comments from the same minute apart', async () => {
+    const text = 'The table name comes from our own constant, but the search term does not.';
+    installOwnRun({
+      triage: { f1: noted({ comments: [{ id: 'c1', text, at: NOW }, { id: 'c2', text: 'Fixed.', at: NOW }] }) },
+    });
+    signIn();
+    showReview();
+    await ready();
+    expect(notes('f1').getAllByRole('button', { name: /^Delete/ }).map((element) => element.getAttribute('aria-label'))).toEqual([
+      'Delete the comment “The table name comes from our own …” from 29 Dec 2026, 14:20 UTC',
+      'Delete the comment “Fixed.” from 29 Dec 2026, 14:20 UTC',
+    ]);
   });
 
   it('counts a comment that is already gone as deleted', async () => {
@@ -409,6 +498,26 @@ describe('comments', () => {
     expect(within(row('f1')).getByRole('link')).toHaveFocus();
   });
 
+  it('does not cut a text that is too long, and does not send it', async () => {
+    const own = installOwnRun();
+    signIn();
+    showReview();
+    await ready();
+    await userEvent.click(button('f1', 'Add a comment'));
+    await userEvent.paste('x'.repeat(MAX_COMMENT_CHARS + 608));
+    expect(field('f1')).toHaveValue('x'.repeat(MAX_COMMENT_CHARS + 608));
+    expect(field('f1')).toBeInvalid();
+    expect(announced()).toBe('608 characters too many');
+    await userEvent.click(button('f1', 'Save comment'));
+    expect(notes('f1').getByRole('alert')).toHaveTextContent('This comment is too long. Shorten it, then save it.');
+    expect(field('f1')).toHaveFocus();
+    expect(own.bodiesOf('/comments')).toEqual([]);
+    fireEvent.change(field('f1'), { target: { value: 'x'.repeat(MAX_COMMENT_CHARS) } });
+    expect(field('f1')).toBeValid();
+    await userEvent.click(button('f1', 'Save comment'));
+    await waitFor(() => expect(own.notes.f1.comments).toHaveLength(1));
+  });
+
   it('says once that there is little room left', async () => {
     installOwnRun();
     signIn();
@@ -425,11 +534,7 @@ describe('comments', () => {
   it('keeps unsent text while another finding is selected, and drops it with the sign-in', async () => {
     installOwnRun();
     signIn();
-    // With the code in the pane, a note that is not selected is closed.
-    const files = { kind: 'files', files: ['src/middleware/auth.js', 'src/config.js', 'src/routes/projects.js'].map((path) => ({
-      path, previousPath: null, status: 'added' as const, additions: 1, deletions: 0, patch: null, head: 'x\n'.repeat(90),
-    })) } as const;
-    showReview({ source: files });
+    showReview({ source: FILES });
     await ready();
     const user = userEvent.setup();
     await user.click(button('f1', 'Add a comment'));
@@ -446,6 +551,115 @@ describe('comments', () => {
     act(() => signIn());
     await ready();
     expect(notes('f1').queryByRole('textbox')).not.toBeInTheDocument();
+  });
+});
+
+describe('a request without an answer', () => {
+  /** The server did what it was asked to, and the answer was lost. */
+  async function lose(own: ReturnType<typeof installOwnRun>, to: string, work: () => void, press: () => Promise<void>) {
+    own.answer(to, 'network');
+    work();
+    await press();
+    await settle();
+  }
+
+  it('is not told as "not saved" when a look at the notes shows that it was', async () => {
+    const own = installOwnRun();
+    signIn();
+    showReview();
+    await ready();
+    const user = userEvent.setup();
+    await lose(
+      own,
+      '/f1/status',
+      () => (own.notes.f1 = noted({ status: 'resolved', statusAt: NOW })),
+      () => user.click(button('f1', 'Resolve')),
+    );
+    expect(row('f1')).toHaveTextContent('Resolved');
+    expect(notes('f1').queryByRole('alert')).not.toBeInTheDocument();
+
+    // The comment is known by the id that was sent with it.
+    const release = own.hold('/f1/comments');
+    await user.click(button('f1', 'Add a comment'));
+    await user.keyboard('Once.');
+    await user.click(button('f1', 'Save comment'));
+    const [{ id, text }] = own.bodiesOf('/f1/comments') as { id: string; text: string }[];
+    own.notes.f1.comments.push({ id, text, at: NOW });
+    release(Promise.reject(new TypeError('Failed to fetch')));
+    await settle();
+    expect(notes('f1').getAllByText('Once.')).toHaveLength(1);
+    expect(notes('f1').queryByRole('textbox')).not.toBeInTheDocument();
+    expect(announced()).toBe('Comment saved');
+  });
+
+  it('is not repeated as something new, and says only what is known', async () => {
+    const own = installOwnRun();
+    signIn();
+    showReview();
+    await ready();
+    const user = userEvent.setup();
+    const status = () => user.click(button('f1', 'Resolve'));
+    // Nothing was stored, as the look shows.
+    await lose(own, '/f1/status', () => undefined, status);
+    expect(notes('f1').getByRole('alert')).toHaveTextContent('Status not saved. Try again.');
+    // And now not even that is known.
+    own.answer(`GET /api/account/runs/${RUN_ID}`, 'network');
+    await lose(own, '/f1/status', () => undefined, status);
+    expect(notes('f1').getByRole('alert')).toHaveTextContent(/^The connection was lost\. Try again\.$/);
+
+    await user.click(button('f1', 'Add a comment'));
+    await user.keyboard('Once.');
+    const save = () => user.click(button('f1', 'Save comment'));
+    await lose(own, '/f1/comments', () => undefined, save);
+    await save();
+    await settle();
+    const [first, second] = own.bodiesOf('/f1/comments') as { id: string }[];
+    expect(second.id).toBe(first.id);
+    expect(own.notes.f1.comments).toHaveLength(1);
+    // What failed before is over with the next success.
+    expect(notes('f1').queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('gives a changed text an id of its own', async () => {
+    const own = installOwnRun();
+    signIn();
+    showReview();
+    await ready();
+    const user = userEvent.setup();
+    await user.click(button('f1', 'Add a comment'));
+    await user.keyboard('One');
+    own.answer('/f1/comments', 'unavailable');
+    await user.click(button('f1', 'Save comment'));
+    await user.type(field(), ' two');
+    await user.click(button('f1', 'Save comment'));
+    await settle();
+    const [first, second] = own.bodiesOf('/f1/comments') as { id: string }[];
+    expect(second.id).not.toBe(first.id);
+  });
+  const field = () => notes('f1').getByRole('textbox', { name: 'Comment' });
+});
+
+describe('an old failure', () => {
+  it('goes with its note, and is no news when it is still there', async () => {
+    const own = installOwnRun();
+    signIn();
+    showReview({ source: FILES });
+    await ready();
+    own.answer('/f1/status', 'unavailable');
+    await userEvent.click(button('f1', 'Resolve'));
+    await notes('f1').findByRole('alert');
+    await userEvent.click(within(row('f4')).getByRole('link'));
+    await userEvent.click(within(row('f1')).getByRole('link'));
+    expect(note('f1')).not.toHaveTextContent('Status not saved');
+
+    // A key on the row of another finding, whose note was closed at that time.
+    own.answer('/f4/status', 'unavailable');
+    within(row('f4')).getByRole('link').focus();
+    await userEvent.keyboard('r');
+    await settle();
+    await userEvent.click(within(row('f4')).getByRole('link'));
+    expect(note('f4')).toHaveTextContent('Status not saved. Try again.');
+    expect(notes('f4').queryByRole('alert')).not.toBeInTheDocument();
   });
 });
 
@@ -477,6 +691,44 @@ describe('the end of the sign-in', () => {
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus());
   });
 
+  it('lets unsent text be copied when the server ended it, until the dialog is closed', async () => {
+    const own = installOwnRun();
+    signIn();
+    showReview();
+    await ready();
+    const user = userEvent.setup();
+    await user.click(button('f1', 'Add a comment'));
+    await user.keyboard('Half an hour of work');
+    own.answer('/f1/comments', 'signed_out');
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    const dialog = await screen.findByRole('dialog', { name: 'Your sign-in has ended' });
+    expect(dialog).toHaveAccessibleDescription(/^Your comment was not saved\./);
+    expect(within(dialog).getByRole('textbox', { name: 'Your comment, not saved' })).toHaveValue('Half an hour of work');
+    await user.click(within(dialog).getByRole('button', { name: 'Copy your comment' }));
+    expect(await navigator.clipboard.readText()).toBe('Half an hour of work');
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(document.body.innerHTML).not.toContain('Half an hour');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('drops unsent text when the person signed out, here or in another tab', async () => {
+    const own = installOwnRun();
+    for (const session of [{ state: 'signed_out', leaving: true }, { state: 'unknown' }] as const) {
+      signIn();
+      const { unmount } = showReview();
+      await ready();
+      await userEvent.click(button('f1', 'Add a comment'));
+      await userEvent.keyboard('Half an hour of work');
+      const release = own.hold('/f1/status');
+      await userEvent.click(button('f1', 'Resolve'));
+      act(() => setClientSession(session));
+      release(refusal('signed_out'));
+      await settle();
+      expect(document.body.innerHTML).not.toContain('Half an hour');
+      unmount();
+    }
+  });
+
   it('shows nothing of one person to the next', async () => {
     const own = installOwnRun({ triage: { f1: noted({ comments: [{ id: 'c1', text: 'Private words', at: NOW }] }) } });
     signIn();
@@ -486,7 +738,7 @@ describe('the end of the sign-in', () => {
     act(() => signIn({ ...OCTOCAT, login: 'mira-k' }));
     await settle();
     expect(document.body).not.toHaveTextContent('Private words');
-    expect(screen.queryByRole('button', { name: 'Handled' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Progress' })).not.toBeInTheDocument();
   });
 });
 
@@ -498,9 +750,9 @@ describe('loading', () => {
     signIn();
     showReview();
     await waitFor(() => expect(own.calls).toHaveLength(1));
-    expect(screen.queryByRole('button', { name: 'Handled' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Progress' })).not.toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(2_000));
-    expect(await screen.findByRole('button', { name: 'Handled' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Progress' })).toBeInTheDocument();
     vi.useRealTimers();
   });
 
@@ -548,20 +800,105 @@ describe('run details', () => {
     own.unmount();
 
     installOwnRun({ owned: false });
-    showReview({ playback: 'live', saved: undefined, inHistory: false });
+    const notAdded = showReview({ playback: 'live', saved: undefined, inHistory: false });
     await settle();
     expect(detail()).toHaveTextContent('Could not be added to your reviews.');
+    expect(screen.getByRole('button', { name: 'Copy link' })).toBeInTheDocument();
+    notAdded.unmount();
+
+    // It was there when it ended, and has been deleted in another tab since. So its link is dead.
+    installOwnRun({ owned: false });
+    showReview({ playback: 'live', saved: undefined, inHistory: true });
+    await waitFor(() => expect(detail()).toHaveTextContent('No longer in your reviews.'));
+    expect(screen.queryByRole('button', { name: 'Copy link' })).not.toBeInTheDocument();
+    expect(screen.getByText('Not saved. This review is only in this tab.')).toBeInTheDocument();
   });
 
-  it('says nothing about it without a sign-in, or about somebody else’s review', async () => {
+  it('says nothing about it without a sign-in', async () => {
     installOwnRun({ owned: false });
     const live = showReview({ playback: 'live', saved: undefined, inHistory: false });
     expect(detail()).toBeUndefined();
     live.unmount();
+  });
+});
+
+describe('whose review it is', () => {
+  const failed = buildReviewModel({ events: stampRun([failure()]), status: 'error', error: null });
+  const summary = () => screen.getByRole('complementary', { name: 'Review summary' });
+
+  it('calls their own review their own', async () => {
+    installOwnRun();
+    showReview().unmount();
     signIn();
-    showReview();
+    const actions = { newReview: { label: 'Review your own code', href: '/' } };
+    showReview({ actions });
+    expect(summary()).toHaveTextContent('Shared run, 29 Dec 2026, link expires 5 Jan 2027');
+    await ready();
+    expect(summary()).toHaveTextContent('Your review, 29 Dec 2026, link expires 5 Jan 2027');
+    expect(screen.getByRole('link', { name: 'New review' })).toHaveAttribute('href', '/');
+    expect(screen.queryByText('Review your own code')).not.toBeInTheDocument();
+    // This one finished, so nothing needs another try.
+    expect(screen.queryByRole('button', { name: 'Run again' })).not.toBeInTheDocument();
+  });
+
+  it('leaves the words of a shared one to everybody else', async () => {
+    const { calls } = installOwnRun({ owned: false });
+    signIn();
+    showReview({ model: failed });
+    await waitFor(() => expect(calls).toHaveLength(1));
     await settle();
-    expect(detail()).toBeUndefined();
+    expect(summary()).toHaveTextContent('Shared run, 29 Dec 2026');
+    expect(screen.queryByRole('button', { name: 'Run again' })).not.toBeInTheDocument();
+  });
+
+  it('offers another try for their own that failed', async () => {
+    installOwnRun({ posting: 'not_a_pull_request' });
+    signIn();
+    showReview({ model: failed });
+    await userEvent.click(await screen.findByRole('button', { name: 'Run again' }));
+    expect(requestStart).toHaveBeenCalledExactlyOnceWith(
+      { url: 'https://github.com/acme/projects-api/pull/418', mode: 'single-agent' },
+      expect.any(Function),
+    );
+  });
+
+  it('says why nothing can be noted to somebody who comes back from signing in, and to nobody else', async () => {
+    const text = /^This review was not started while you were signed in/;
+    const show = async (address: string, owned = false) => {
+      window.history.replaceState(null, '', address);
+      const { calls } = installOwnRun({ owned });
+      const { unmount } = showReview();
+      await waitFor(() => expect(calls).toHaveLength(1));
+      await settle();
+      return unmount;
+    };
+    signIn();
+    const shared = await show(`/r/${RUN_ID}`);
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+    shared();
+    const own = await show(markReturn(`/r/${RUN_ID}`), true);
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+    own();
+
+    await show(markReturn(`/r/${RUN_ID}?speed=2#f4`));
+    expect(screen.getByText(text)).toBeInTheDocument();
+    // The address is that of the review again.
+    expect(window.location.href).toMatch(new RegExp(`/r/${RUN_ID}\\?speed=2#f4$`));
+    await userEvent.click(screen.getByRole('button', { name: 'Review it again' }));
+    expect(requestStart).toHaveBeenCalledExactlyOnceWith(
+      { url: 'https://github.com/acme/projects-api/pull/418', mode: 'multi-agent' },
+      expect.any(Function),
+    );
+    expect(screen.getByRole('button', { name: 'Starting' })).toHaveAttribute('aria-busy', 'true');
+  });
+
+  it('marks the way back to a review only', () => {
+    expect(markReturn(`/r/${RUN_ID}#f2`)).toBe(`/r/${RUN_ID}?signed-in=1#f2`);
+    expect(markReturn(`/r/${RUN_ID}?speed=2`)).toBe(`/r/${RUN_ID}?speed=2&signed-in=1`);
+    const others = ['/', '/reviews?x=1', '/r/', '/r/demo-ts-sql-injection?from=here#f1', `//r/${RUN_ID}`, `/r/${RUN_ID}/x`];
+    for (const other of others) {
+      expect(markReturn(other)).toBe(other);
+    }
   });
 });
 

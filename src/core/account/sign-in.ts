@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { AccountsCredentials } from "../config";
 import { type AccountKeys, openSealed, randomId, sameText, seal } from "./crypto";
 import { authorizeUrl, exchangeCode, fetchGitHubAccount, revokeToken } from "./oauth";
-import { createSession, endSession, type LiveSession, readTokens } from "./sessions";
+import { createSession, type LiveSession, readTokens, replaceSession } from "./sessions";
 import { holdGitHubAccess, type UserTokenDeps } from "./user-token";
 
 /** How long somebody can take on GitHub's page. A code lives as long. */
@@ -106,16 +106,21 @@ export async function finishSignIn(
     // A token that no session holds would live on at GitHub, out of everybody's reach.
     if (created === null) await revokeToken(credentials, tokens.accessToken);
   }
-  if (previous !== null) await endReplacedSession(deps, previous, tokens.accessToken);
+  if (previous !== null) await endReplacedSession(deps, previous, created.session, tokens.accessToken);
   return { ok: true, ...created };
 }
 
 /** The new session is there already, so a failure only leaves an old one behind that no browser has a cookie for. */
-async function endReplacedSession(deps: UserTokenDeps, previous: LiveSession, newToken: string): Promise<void> {
+async function endReplacedSession(
+  deps: UserTokenDeps,
+  previous: LiveSession,
+  successor: LiveSession,
+  newToken: string,
+): Promise<void> {
   try {
     const access = await holdGitHubAccess(deps, previous);
     const oldToken = (await readTokens(deps.store, deps.keys, previous))?.accessToken;
-    await endSession(deps.store, previous);
+    await replaceSession(deps.store, previous, successor);
     // GitHub does not promise that a second sign-in brings another token, and the new session needs this one.
     if (oldToken !== newToken) await access.revokeToken();
   } catch (error) {

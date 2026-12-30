@@ -44,7 +44,7 @@ describe('DELETE /api/account/data', () => {
     await setStatus(id);
     await comment(id, 'My private words.');
     await changeSettings();
-    await routeStore().set(accountPreviewKey(ACCOUNT), { v: 1 }, { ttlSeconds: 900 });
+    await routeStore().set(accountPreviewKey(ACCOUNT, id), { v: 1 }, { ttlSeconds: 900 });
     expect(privateKeys(app).length).toBeGreaterThan(8);
 
     const { status, body, headers } = await deleteData();

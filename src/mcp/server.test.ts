@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createMemoryStore,
   createMockProvider,
+  getBundledRecording,
   getConfig,
   getRun,
   GITHUB_URL_ERROR_MESSAGE,
@@ -545,21 +546,24 @@ describe("input validation and beforeReview", () => {
 });
 
 describe("get_run", () => {
-  it("returns a bundled demo-<slug> recording without a store", async () => {
+  it("returns a bundled demo-<slug> recording without a store, simulated or not", async () => {
+    const recording = getBundledRecording(DEMO_ID);
+    const done = recording?.events.at(-1);
+    if (!recording || done?.type !== "done") throw new Error("the bundled recording has no result");
     const { client, fetch } = await connect({ store: null, shareBaseUrl: BASE_URL });
     const result = await call(client, "get_run", { id: DEMO_ID });
     expect(result.isError).toBeFalsy();
     const report = reportOf(result);
     expect(report).toMatchObject({
       status: "done",
-      simulated: true,
+      simulated: recording.simulated,
       label: "demo/ts-sql-injection",
       shareId: DEMO_ID,
       shareUrl: `${BASE_URL}/r/${DEMO_ID}`,
     });
-    expect(report.findings.length).toBeGreaterThan(0);
+    expect(report.findings).toHaveLength(done.findingCount);
     const text = textOf(result);
-    expect(text).toContain(SIMULATED_REPORT_LINE);
+    expect(text.includes(SIMULATED_REPORT_LINE)).toBe(recording.simulated);
     expect(text).toContain(`Share link: ${BASE_URL}/r/${DEMO_ID}`);
     expect(text.endsWith(UNTRUSTED_FINDINGS_NOTE)).toBe(true);
     expect(fetch).not.toHaveBeenCalled();

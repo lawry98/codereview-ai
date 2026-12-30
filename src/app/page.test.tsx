@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import Home from '@/app/page';
 import { peekPendingStart, requestStart, takePendingStart } from '@/components/launch/pending-start';
-import { forgetReviewMemory } from '@/components/launch/review-memory';
+import { forgetReviewMemory, forgetSavedRun } from '@/components/launch/review-memory';
 import { forgetServerInfo, HEALTH_ENDPOINT } from '@/components/launch/use-server-info';
 import { SNIPPET_SAMPLE } from '@/components/launch/snippet-sample';
 import Header from '@/components/shell/Header';
@@ -15,6 +15,7 @@ import type { DemoExampleSummary } from '@/core/demo/schema';
 import { createRunEmitter, type RunEvent, type RunEventInput } from '@/core/events';
 import type { FindingWithId } from '@/core/review/schema';
 import { RUN_RECORDING_VERSION, RunRecordingSchema, type RunRecording } from '@/core/runs/recording';
+import { PHONE_QUERY } from '@/hooks/use-media-query';
 import type { DemoSourceBody } from '@/lib/demo-source';
 import { SIGNED_IN_COOKIE, type Viewer } from '@/lib/account-protocol';
 import { openAddressOfEntry } from '@/lib/history-place';
@@ -521,7 +522,7 @@ describe('Launch screen', () => {
 describe('Launch screen on a phone', () => {
   beforeEach(() => {
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query.includes('max-width: 767px'),
+      matches: query === PHONE_QUERY,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     }));
@@ -2005,6 +2006,29 @@ describe('Multi-agent review', () => {
   });
 });
 
+describe('A saved review that was deleted', () => {
+  it.each([
+    ['this one', SHARE_ID, false],
+    ['all of them', 'all', false],
+    ['another one', 'AnotherIdOfAReview_-0', true],
+  ])('after %s, the one in memory says that it is not saved: %s', async (_case, runId, stillSaved) => {
+    const user = userEvent.setup();
+    apiMock.mockResolvedValueOnce(liveRunResponse({}, [savedFrame(SHARE_ID)]));
+    const { unmount } = render(<Home />);
+    await submitUrl(user, PR_URL);
+    await waitFor(() => expect(window.location.pathname).toBe(`/r/${SHARE_ID}`));
+    unmount();
+    window.history.pushState(null, '', '/');
+
+    forgetSavedRun(runId);
+    render(<Home />);
+    await user.click(await screen.findByRole('button', { name: /^Back to lawry98\/codereview-ai#1/ }));
+    await openReview();
+    expect(window.location.pathname).toBe(stillSaved ? `/r/${SHARE_ID}` : '/');
+    expect(screen.queryAllByRole('button', { name: 'Copy link' })).toHaveLength(stillSaved ? 1 : 0);
+  });
+});
+
 describe('A review that another page asks for', () => {
   const ASKED = { url: 'https://github.com/acme/api/pull/418', mode: 'multi-agent' } as const;
   const push = vi.fn<(href: string) => void>();
@@ -2024,6 +2048,9 @@ describe('A review that another page asks for', () => {
     expect(multiAgentSwitch()).toBeChecked();
 
     expect(await screen.findByRole('button', { name: 'Starting' })).toHaveFocus();
+    // The field is too narrow for the address, and the pane shows something else.
+    expect(screen.getByText('Starting the review of acme/api#418.')).toBeInTheDocument();
+    expect(screen.getAllByRole('status').map((region) => region.textContent)).toContain('Starting the review of acme/api#418');
     expect(sentBody(apiMock.mock.calls[0])).toMatchObject({ url: ASKED.url, mode: 'multi-agent' });
     held.send(STEPS.slice(0, 1));
     expect(await openReview()).toHaveTextContent('acme/api#418');

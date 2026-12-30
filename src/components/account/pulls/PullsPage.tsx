@@ -20,12 +20,13 @@ import { pullUrl } from '@/components/account/pulls/repository';
 import { usePullList } from '@/components/account/pulls/use-pull-list';
 import SheetEnd from '@/components/account/SheetEnd';
 import SignInPanel from '@/components/account/SignInPanel';
+import type { SiteFacts } from '@/components/account/site-facts';
 import { EmptyPane, Loading, LoadFailed, SignInNotice, useRetryFocus } from '@/components/account/states';
 import { nameFailure } from '@/components/account/use-account-data';
 import { useAccountPage } from '@/components/account/use-account-page';
-import { useCredits } from '@/components/CreditsNotice';
+import { useHeadingAtEnd } from '@/components/account/use-heading-at-end';
+import { creditsTone, useCredits } from '@/components/CreditsNotice';
 import { requestStart, takePendingStart } from '@/components/launch/pending-start';
-import type { ReviewMode } from '@/core/events';
 import type { PullItem, RepositoriesBody } from '@/lib/account-protocol';
 import { cn } from '@/lib/utils';
 
@@ -40,20 +41,20 @@ export default function PullsPage({
   signedIn,
   returnTo,
   simulated,
+  facts,
 }: {
   signedIn: boolean;
   /** Where to go after signing in: this page, with the repository of its address. */
   returnTo: string;
   /** The server has no AI provider. */
   simulated: boolean;
+  facts: SiteFacts;
 }) {
   const page = useAccountPage(signedIn);
   const list = usePullList(page);
-  const { repositories, selected, gone } = list;
+  const { repositories, selected, gone, filters } = list;
   const { credits } = useCredits();
-  // As the account says, until it is changed here. That holds for this page.
-  const [chosenMode, setChosenMode] = useState<ReviewMode | null>(null);
-  const mode = chosenMode ?? (page.view === 'signed_in' ? page.viewer.reviewMode : 'single-agent');
+  const mode = filters.mode ?? (page.view === 'signed_in' ? page.viewer.reviewMode : 'single-agent');
 
   const router = useRouter();
   const [starting, setStarting] = useState<number | null>(null);
@@ -71,6 +72,7 @@ export default function PullsPage({
   );
 
   const heading = useRef<HTMLHeadingElement>(null);
+  useHeadingAtEnd(page.view === 'ended' || list.reauth, list.pulls.is === 'loaded', heading);
   const onRetried = useRetryFocus(
     repositories.is === 'loaded',
     useCallback(() => chosenRepository() ?? heading.current, []),
@@ -80,8 +82,9 @@ export default function PullsPage({
     return (
       <SignInPanel
         title={TITLE}
-        lead="Sign in to choose a pull request from your repositories."
+        lead="Sign in to choose a pull request from your public repositories."
         returnTo={returnTo}
+        facts={facts}
       />
     );
   }
@@ -94,7 +97,8 @@ export default function PullsPage({
   );
   if (page.view === 'ended') return frame(<SheetEnd />, <SignInNotice />);
 
-  const lead = <Lead>Pick one, and its review starts at once.</Lead>;
+  const freeRunsLeft = creditsTone({ credits, byokActive: false, exhausted: false }) !== 'exhausted';
+  const lead = <Lead>{freeRunsLeft ? 'Pick one, and its review starts at once.' : 'Pick one to review.'}</Lead>;
   if (list.reauth) {
     return frame(
       <>
@@ -110,8 +114,11 @@ export default function PullsPage({
     return body.installations.length === 0
       ? frame(
           <>
-            <Lead>Install the GitHub App on your repositories to choose a pull request here.</Lead>
-            <InstallApp installUrl={body.installUrl} />
+            <Lead>
+              Install the GitHub App on your public repositories to choose a pull request here. Private repositories
+              cannot be reviewed.
+            </Lead>
+            <InstallApp body={body} />
           </>,
           <EmptyPane title="No repositories yet">
             <StartByAddress />
@@ -132,7 +139,7 @@ export default function PullsPage({
   return frame(
     <>
       {lead}
-      <PullRunOptions mode={mode} onModeChange={setChosenMode} credits={credits} simulated={simulated} />
+      <PullRunOptions mode={mode} onModeChange={(next) => list.changeFilters({ mode: next })} credits={credits} simulated={simulated} />
       {repositories.is === 'failed' && <SheetEnd />}
       {repositories.is === 'loading' && (
         <Loading label="your repositories">

@@ -4,6 +4,7 @@ import { ChevronDown, ChevronUp, Menu } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { FINDINGS_LIST_ID } from '@/components/workspace/FindingsList';
+import { cn } from '@/lib/utils';
 
 /** Below 1024px, where the list is far from the source: a bar at the bottom edge that walks the findings. */
 export default function FindingBar({
@@ -24,9 +25,15 @@ export default function FindingBar({
     <nav
       aria-label="Findings"
       // The page keeps clear of this bar when it scrolls to what gets focus; its own buttons are always in view.
-      className="sticky bottom-0 z-(--z-header) short:static border-t border-border bg-background pb-[env(safe-area-inset-bottom)] **:-scroll-mb-15 lg:hidden"
+      className="@container/bar sticky bottom-0 z-(--z-header) short:static border-t border-border bg-background pb-[env(safe-area-inset-bottom)] **:-scroll-mb-15 lg:hidden"
     >
-      <div className="flex h-[calc(var(--control-h)+12px)] items-center gap-1 px-3 text-sm max-[330px]:px-1.5">
+      <div
+        className={cn(
+          'flex h-[calc(var(--control-h)+12px)] items-center gap-1 px-3 text-sm max-[330px]:px-1.5',
+          // With larger text on a phone the arrows have to do: the bar covers what is read, so it stays one line.
+          '@max-[19rem]/bar:gap-0 @max-[19rem]/bar:**:data-[slot=button]:px-1 @max-[19rem]/bar:[&_a_svg]:hidden @max-[19rem]/bar:[&_button_span]:sr-only',
+        )}
+      >
         {/*
           aria-disabled, not disabled: the button under the thumb keeps its focus at either end. What it says fades, not
           the button, or its focus ring would fade too.

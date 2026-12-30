@@ -15,7 +15,8 @@
  * (`@/core/review/schema`, `@/core/review/title`, `@/core/events`, `@/core/source/types`, `@/core/source/reviewed`,
  * `@/core/agent/types`, `@/core/agent/specialists`, `@/core/agent/report`, `@/core/sandbox/types`,
  * `@/core/runs/recording`, `@/core/byok`, `@/core/runs/replay`, `@/core/evals/{published,schema,rules}`,
- * `@/core/llm/pricing`, `@/core/account/limits`), and use `import type` for types.
+ * `@/core/llm/pricing`, `@/core/account/limits`, `@/core/patterns`, `@/core/runs/share-id`,
+ * `@/core/review/category-labels`), and use `import type` for types.
  */
 
 // Review engine
@@ -402,6 +403,7 @@ export {
   getSandboxConfig,
   GITHUB_APP_REQUIRED_VARS,
   githubAppStatus,
+  reviewsAutomatically,
   MAX_SHARE_TTL_DAYS,
   MIN_DEMO_SIGNING_SECRET_LENGTH,
   MIN_MCP_AUTH_TOKEN_LENGTH,

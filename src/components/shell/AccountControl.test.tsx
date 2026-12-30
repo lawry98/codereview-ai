@@ -43,14 +43,6 @@ class Channel {
   }
 }
 
-function setWidth(phone: boolean) {
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: !phone && query === '(min-width: 48rem)',
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-  }));
-}
-
 /** Loads the header and lets everything arrive that comes after the page. */
 async function show(body: SessionBody | 'missing') {
   session = body;
@@ -96,7 +88,6 @@ beforeEach(() => {
   vi.stubGlobal('BroadcastChannel', Channel);
   vi.stubGlobal('requestIdleCallback', (task: () => void) => idle.push(task));
   vi.stubGlobal('cancelIdleCallback', () => undefined);
-  setWidth(false);
 });
 
 afterEach(() => {
@@ -142,20 +133,42 @@ describe('the header without an account', () => {
     await show(at(null));
     expect(namesIn(main())).toEqual(['Sign in', 'Evals', 'GitHub', 'Theme']);
     expect(screen.queryByRole('navigation', { name: 'Your account' })).not.toBeInTheDocument();
-    const button = screen.getByRole('button', { name: 'Sign in' });
-    const form = button.closest('form') as HTMLFormElement;
-    expect(form).toHaveAttribute('method', 'post');
-    expect(form).toHaveAttribute('action', '/api/auth/github/start');
+  });
 
+  it('leads to what signing in is for, and back to the finding that is open at the press', async () => {
+    await show(at(null));
+    const link = screen.getByRole('link', { name: 'Sign in' });
+    expect(link).toHaveAttribute('href', '/sign-in?returnTo=%2F');
     window.location.pathname = '/r/AbCdEfGhIjKlMnOpQrStU_';
+    window.location.search = '?x=1';
     window.location.hash = '#f2';
-    const sent = vi.fn((event: Event) => event.preventDefault());
-    form.addEventListener('submit', sent);
-    fireEvent.click(button);
-    expect(new FormData(form).get('returnTo')).toBe('/r/AbCdEfGhIjKlMnOpQrStU_#f2');
-    fireEvent.click(button);
-    expect(sent).toHaveBeenCalledOnce();
-    expect(button).toHaveAttribute('aria-busy', 'true');
+    fireEvent.pointerEnter(link);
+    expect(new URL(link.getAttribute('href') ?? '', HERE).searchParams.get('returnTo')).toBe(
+      '/r/AbCdEfGhIjKlMnOpQrStU_?x=1#f2',
+    );
+    window.location.hash = '#f3';
+    act(() => link.focus());
+    expect(link).toHaveAttribute('href', expect.stringMatching(/%23f3$/));
+  });
+
+  it('keeps the way back on the sign-in page itself', async () => {
+    pathname.current = '/sign-in';
+    window.location.pathname = '/sign-in';
+    window.location.search = '?returnTo=%2Fpulls';
+    await show(at(null));
+    const link = screen.getByRole('link', { name: 'Sign in' });
+    expect(link).toHaveAttribute('href', '/sign-in?returnTo=%2Fpulls');
+    expect(link).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('asks again on the next page when the first answer was no use', async () => {
+    const answer = fetchMock.getMockImplementation();
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    const { rerender } = await show(at(null));
+    fetchMock.mockImplementation(answer!);
+    pathname.current = '/evals';
+    rerender(<Header />);
+    expect(await screen.findByRole('link', { name: 'Sign in' })).toBeInTheDocument();
   });
 });
 
@@ -190,10 +203,10 @@ describe('the header of a signed-in person', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Account, octocat' })).toHaveFocus());
   });
 
-  it('has everything in the menu on a phone, and says whose it is', async () => {
-    setWidth(true);
+  it('has everything in the menu when the bar has no room for it, and says whose it is', async () => {
     await show(at(OCTOCAT));
-    expect(screen.getByRole('button', { name: 'Account, octocat' })).toHaveTextContent('');
+    // What the class does in a narrow bar.
+    screen.getByRole('navigation', { name: 'Your account' }).style.display = 'none';
     const menu = await openMenu(userEvent.setup());
     expect(within(menu).getByText('Signed in as octocat')).toBeInTheDocument();
     expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
@@ -250,7 +263,7 @@ describe('several tabs', () => {
     expect(getClientSession()).toEqual({ state: 'unknown' });
     expect(namesIn(screen.getByRole('banner'))).toEqual(['CodeReview AI', 'Evals', 'GitHub', 'Theme']);
     await act(async () => answer(Response.json(at(null))));
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Sign in' })).toBeInTheDocument();
     expect(reload).not.toHaveBeenCalled();
     // Nobody is left to listen, so nothing goes back and forth.
     expect(Channel.open.size).toBe(0);

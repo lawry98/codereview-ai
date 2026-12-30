@@ -2,7 +2,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import SignInPage, { metadata } from '@/app/sign-in/page';
+import SignInPage, { generateMetadata } from '@/app/sign-in/page';
 import { setClientSession } from '@/lib/session-client';
 import { installAccounts, type TestAccounts } from '@/test/account-fixtures';
 
@@ -23,6 +23,8 @@ afterEach(() => {
 
 const show = async (query: Record<string, string | string[]> = {}) =>
   render(await SignInPage({ searchParams: Promise.resolve(query) }));
+const titleOf = async (query: Record<string, string | string[]> = {}) =>
+  (await generateMetadata({ searchParams: Promise.resolve(query) })).title;
 const returnTo = () => {
   const form = screen.getByRole('button', { name: 'Sign in with GitHub' }).closest('form') as HTMLFormElement;
   return new FormData(form).get('returnTo');
@@ -33,10 +35,15 @@ describe('/sign-in', () => {
     vi.stubEnv('SESSION_SECRET', '');
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     await expect(show()).rejects.toThrow('NEXT_HTTP_ERROR_FALLBACK;404');
+    expect(await titleOf()).toBe('Page not found');
+    expect(await titleOf({ reason: 'denied' })).toBe('Page not found');
   });
 
-  it('is not for search engines', () => {
-    expect(metadata).toMatchObject({ title: 'Sign in', robots: { index: false } });
+  it('is not for search engines', async () => {
+    expect(await generateMetadata({ searchParams: Promise.resolve({}) })).toMatchObject({
+      title: 'Sign in',
+      robots: { index: false },
+    });
   });
 
   it('has the way in and leads to the start page', async () => {
@@ -55,10 +62,18 @@ describe('/sign-in', () => {
     await show({ reason, returnTo: '/pulls?repo=acme/web' });
     expect(screen.getByRole('alert')).toHaveTextContent(text);
     expect(returnTo()).toBe('/pulls?repo=acme/web');
+    expect(await titleOf({ reason })).toBe('Not signed in');
+  });
+
+  it('marks the way back to a review, so that its page can say what the sign-in does not change', async () => {
+    await show({ returnTo: '/r/AbCdEfGhIjKlMnOpQrStU_#f2' });
+    expect(returnTo()).toBe('/r/AbCdEfGhIjKlMnOpQrStU_?signed-in=1#f2');
   });
 
   it('prints nothing of the address, and follows it to no other site', async () => {
-    await show({ reason: '<b>Call 555-0100</b>', returnTo: '//evil.example' });
+    const reason = '<b>Call 555-0100</b>';
+    expect(await titleOf({ reason })).toBe('Sign in');
+    await show({ reason, returnTo: '//evil.example' });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('555-0100');
     expect(returnTo()).toBe('/');
@@ -68,6 +83,26 @@ describe('/sign-in', () => {
     await show({ reason: ['denied', 'failed'], returnTo: ['/pulls', '/reviews'] });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(returnTo()).toBe('/');
+  });
+
+  it('says what the App does by itself only where it does', async () => {
+    const { unmount } = await show();
+    expect(document.body).toHaveTextContent('Nothing is posted until you have seen the exact text and pressed Post.');
+    expect(document.body).not.toHaveTextContent('by itself');
+    unmount();
+    vi.stubEnv('GITHUB_APP_ID', '12345');
+    vi.stubEnv('GITHUB_APP_PRIVATE_KEY', ['-----BEGIN RSA PRIVATE KEY-----', 'AAAA', '-----END RSA PRIVATE KEY-----'].join('\n'));
+    vi.stubEnv('GITHUB_APP_WEBHOOK_SECRET', 'made-up-for-this-test');
+    await show();
+    expect(document.body).toHaveTextContent('From this site, nothing is posted until');
+    expect(document.body).toHaveTextContent('it also reviews new and updated pull requests by itself');
+  });
+
+  it('says how long a review can be opened, and that private repositories cannot be reviewed', async () => {
+    vi.stubEnv('SHARE_TTL_DAYS', '7');
+    await show();
+    expect(document.body).toHaveTextContent('The list keeps up to 300 reviews for 12 months. A review itself, with its findings and your notes, can be opened for 7 days.');
+    expect(document.body).toHaveTextContent('Private repositoriesThey cannot be reviewed here.');
   });
 
   it('has nothing to ask of somebody who is signed in', async () => {

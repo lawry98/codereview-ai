@@ -73,12 +73,12 @@ function PullRow({
       {/* Where line numbers stand. */}
       <span className="pt-[11px] text-right font-mono text-[0.75rem] leading-(--lh-code) text-line-number">#{number}</span>
       <div className="min-w-0 pt-2.5 pb-2 pl-[calc(var(--gutter-sign)+2px)]">
-        <p className="text-base leading-5 font-medium">
+        {/* The whole title on hover. On the link, screen readers would read it twice. */}
+        <p className="text-base leading-5 font-medium" title={title}>
           <a
             href={href}
             target="_blank"
             rel="noopener noreferrer"
-            title={title}
             className="line-clamp-2 rounded-sm underline-offset-3 [overflow-wrap:anywhere] hover:underline"
           >
             {title} <span className="sr-only">on GitHub, in a new tab</span>
@@ -117,7 +117,7 @@ function PullRow({
 }
 
 function LastReview({ review, now }: { review: NonNullable<PullItem['lastReview']>; now: number }) {
-  const { runId, at, findings, current, linkAlive } = review;
+  const { runId, at, findings, current, linkAlive, simulated, stoppedEarly } = review;
   const linked = (text: ReactNode) =>
     linkAlive ? (
       <Button asChild variant="link" className="inline-block whitespace-normal">
@@ -128,12 +128,18 @@ function LastReview({ review, now }: { review: NonNullable<PullItem['lastReview'
     ) : (
       text
     );
-  if (!current) return <span>New commits since the {linked('last review')}</span>;
+  if (!current) return <span>New commits since the {linked(simulated ? 'last simulated review' : 'last review')}</span>;
+  // "No findings" is a verdict: not of patterns that did not match, nor of a review that did not read everything.
+  const outcome = [
+    simulated && 'simulated',
+    stoppedEarly && 'stopped early',
+    findings > 0 ? pluralise(findings, 'finding') : !stoppedEarly && (simulated ? 'nothing reported' : 'no findings'),
+  ].filter(Boolean);
   return (
     <span>
       {linked(
         <span>
-          Reviewed <TimeAgo iso={at} now={now} unit="day" />, {findings === 0 ? 'no findings' : pluralise(findings, 'finding')}
+          Reviewed <TimeAgo iso={at} now={now} unit="day" />, {outcome.join(', ')}
         </span>,
       )}
     </span>
@@ -154,7 +160,7 @@ export function LoadOlder({
   page: number;
   /** How many are there already. */
   loaded: number;
-  onLoaded: (body: PullsBody) => void;
+  onLoaded: (body: PullsBody, page: number) => void;
   /** Another try will not help: then the whole list has to go. True when it does. */
   onRefused: (failure: AccountFailure) => boolean;
 }) {
@@ -174,7 +180,7 @@ export function LoadOlder({
     if (controller.signal.aborted || (!result.ok && onRefused(result))) return;
     setLoading(false);
     setFailure(result.ok ? null : result);
-    if (result.ok) onLoaded(result.body);
+    if (result.ok) onLoaded(result.body, page);
   };
 
   return (

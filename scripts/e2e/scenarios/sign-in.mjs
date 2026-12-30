@@ -2,7 +2,10 @@
 import { reviewsOf } from "../lib/people-context.mjs";
 import { allText, goBack, pathOf } from "../lib/ui.mjs";
 
-export const signInButton = (page) => page.getByRole("banner").getByRole("button", { name: "Sign in" });
+/** In the header. It leads to the page that says what signing in is for. */
+export const signInLink = (page) => page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true });
+/** On that page: leads to GitHub. */
+const goToGitHub = (page) => page.locator("main").getByRole("button", { name: "Sign in with GitHub" }).click();
 export const accountButton = (page, login = "octocat") => page.getByRole("banner").getByRole("button", { name: `Account, ${login}` });
 const authorize = (page, login) => page.getByRole("link", { name: `Authorize as ${login}` }).click();
 const reason = (page) => page.locator("main").getByRole("alert").filter({ hasText: /\S/ }).first();
@@ -52,7 +55,10 @@ export const SIGN_IN = [
       const { page, context, problems } = await people.visitor();
       const start = "/r/demo-ts-sql-injection?from=here#f1";
       await page.goto(start, { waitUntil: "networkidle" });
-      await signInButton(page).click();
+      await signInLink(page).click();
+      await page.waitForURL("**/sign-in?**");
+      check("before GitHub asks, the page says what is kept", (await page.locator("main").innerText()).includes("What this site keeps when you sign in"));
+      await goToGitHub(page);
       await page.waitForURL("https://github.com/login/oauth/authorize**");
       const asked = new URL(page.url()).searchParams;
       check.equal("GitHub is asked with PKCE, and for no scope", [asked.get("code_challenge_method"), asked.get("scope")], ["S256", null]);
@@ -83,7 +89,9 @@ export const SIGN_IN = [
       const signedOut = async (label) => check.equal(`${label}: nobody is signed in`, (await cookiesOf(context)).cr_session, undefined);
       const begin = async () => {
         await page.goto("/evals", { waitUntil: "networkidle" });
-        await signInButton(page).click();
+        await signInLink(page).click();
+        await page.waitForURL("**/sign-in?**");
+        await goToGitHub(page);
         await page.waitForURL("https://github.com/login/oauth/authorize**");
         return new URL(page.url()).searchParams;
       };
@@ -91,8 +99,9 @@ export const SIGN_IN = [
       await begin();
       await page.getByRole("link", { name: "Cancel" }).click();
       await check.eventually("cancelled: it says so", () => reason(page).innerText(), "You did not allow access on GitHub, so you are not signed in.");
+      check.equal("cancelled: so does the tab", await page.title(), "Not signed in");
       await signedOut("cancelled");
-      await page.locator("main").getByRole("button", { name: "Sign in with GitHub" }).click();
+      await goToGitHub(page);
       await authorize(page, "octocat");
       await check.eventually("cancelled: a second try leads to the page it began on", () => pathOf(page), "/evals");
       await context.clearCookies();
@@ -114,7 +123,7 @@ export const SIGN_IN = [
 
       await page.goto("/sign-in?reason=<b>made up</b>&returnTo=//evil.example");
       check.equal("an unknown reason is not repeated", await page.locator("main").getByText("made up").count(), 0);
-      await page.locator("main").getByRole("button", { name: "Sign in with GitHub" }).click();
+      await goToGitHub(page);
       await authorize(page, "octocat");
       await check.eventually("nobody is sent to another site", () => page.url(), `${people.base}/`);
     },
@@ -182,7 +191,7 @@ export const SIGN_IN = [
         await accountButton(page).click();
         await page.getByRole("menuitem", { name: "Sign out" }).click();
         await page.waitForURL(`${people.base}/`);
-        await signInButton(page).waitFor();
+        await signInLink(page).waitFor();
         check.equal(`${name}: the session is gone`, (await cookiesOf(context)).cr_session, undefined);
         check.equal(`${name}: its access on GitHub has ended`, before - people.liveTokens("octocat").length, 1);
 

@@ -78,8 +78,10 @@ describe('the diff of a pull request', () => {
       'context context context del del add add add add add context context',
     );
     for (const row of rows) {
-      const [word, sign] = { add: ['Added: ', '+'], del: ['Removed: ', '−'], context: ['', ''] }[row.getAttribute('data-row')!]!;
-      expect(row.querySelector('code .sr-only')?.textContent ?? '').toBe(word);
+      const line = `Line ${row.getAttribute('data-line')}`;
+      const [word, sign] = { add: [`${line}, added`, '+'], del: ['Removed', '−'], context: [line, ''] }[row.getAttribute('data-row')!]!;
+      const start = row.hasAttribute('data-finding-start') ? '. Start of finding f1. ' : ': ';
+      expect(row.querySelector('code > .sr-only')!.textContent).toBe(`${word}${start}`);
       expect(row.querySelector('[aria-hidden]')!.textContent!.replace(/\d/g, '')).toBe(sign);
     }
   });
@@ -108,7 +110,7 @@ describe('the diff of a pull request', () => {
       ['2', 'context'],
       ['3', 'context'],
     ]);
-    expect(file('src/new.js')).not.toHaveTextContent('Added:');
+    expect(file('src/new.js')).not.toHaveTextContent('added:');
   });
 
   it('shows the title of a finding above its text, and the title alone while the note is closed', () => {
@@ -154,6 +156,8 @@ describe('links to GitHub', () => {
     expect(link).toHaveAttribute('href', `${BLOB}/${AUTH}`);
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     expect(link).toHaveAttribute('target', '_blank');
+    // A click that just misses it would close the file.
+    expect(link).toHaveClass('min-h-6');
     for (const { path } of REVIEWED.files) {
       expect(within(file(path)).getAllByRole('link', { name: `Open file ${path} on GitHub` })[0]).toBeInTheDocument();
     }
@@ -295,6 +299,9 @@ describe('a diff that is not there', () => {
     const more = screen.getByText('This pull request changes more files than are listed here.');
     expect(file('src/server.js').compareDocumentPosition(more)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(more.compareDocumentPosition(note('f6'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const all = within(more).getByRole('link', { name: 'See all files on GitHub' });
+    expect(all).toHaveAttribute('href', 'https://github.com/acme/projects-api/pull/42/files');
+    expect(all).toHaveAttribute('rel', 'noopener noreferrer');
     expect(screen.getByText(/name files that are not listed above/)).toBeInTheDocument();
     expect(screen.queryByText(/not part of this change/)).not.toBeInTheDocument();
   });
@@ -385,6 +392,18 @@ describe('a review on GitHub without any diff', () => {
     expect(container.querySelector('[data-line]')).toBeNull();
     // Without a finding there is no location, but still no diff.
     rerender(pane(reviewed, NONE));
+    expect(screen.getByText(reason)).toBeInTheDocument();
+  });
+
+  it('misses no diff when the run failed before it found anything', () => {
+    const reason = /was not kept with this review/;
+    const { rerender } = setup(null, { ...NONE, failed: true });
+    expect(screen.queryByText(reason)).not.toBeInTheDocument();
+    expect(screen.getByText('There are no findings to show.')).toBeInTheDocument();
+    // With findings, also with ones that a filter hides, the reader looks for their lines.
+    rerender(pane(null, { failed: true }));
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    rerender(pane(null, { ...NONE, failed: true, filtered: true }));
     expect(screen.getByText(reason)).toBeInTheDocument();
   });
 

@@ -139,6 +139,7 @@ describe("agent outcome types", () => {
       summary: null,
       overallScore: null,
       usage: { inputTokens: 10, outputTokens: 5 },
+      unansweredCalls: 1,
       steps: 2,
       toolCalls: 3,
       stopReason: "step_limit",

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { buildRunReport } from '@/core/agent/report';
+import { NOT_VERIFIED_PREFIX } from '@/core/agent/verifier';
 import type { RunEvent, RunEventInput } from '@/core/events';
 import { FINDING_CATEGORIES, type FindingWithId } from '@/core/review/schema';
 import { RunRecordingSchema, type RunRecording } from '@/core/runs/recording';
@@ -21,6 +22,7 @@ import {
   type ReviewModel,
   type StatusOf,
 } from '@/lib/review-model';
+import { mockRecordings } from '@/test/mock-recordings';
 import {
   call,
   done,
@@ -70,18 +72,29 @@ function expectConsistent(review: ReviewModel) {
 
 /* ---- Recorded demo runs ------------------------------------------------------------------------------------------- */
 
+/** The bundled files. A real model may have made them, so nothing is known about what they found. */
 const RECORDINGS_DIR = join(process.cwd(), 'demo/recordings');
 const RECORDINGS: [string, RunRecording][] = readdirSync(RECORDINGS_DIR)
   .filter((name) => name.endsWith('.json'))
   .sort()
   .map((name) => [name, RunRecordingSchema.parse(JSON.parse(readFileSync(join(RECORDINGS_DIR, name), 'utf8')))]);
 
+/** Runs of the Mock provider on the same examples, made here: what they hold is known. */
+const MOCK_RUNS = await mockRecordings();
+const RUNS: [string, RunRecording][] = [
+  ...RECORDINGS,
+  ...[...MOCK_RUNS].map(([slug, recording]): [string, RunRecording] => [`${slug} by the Mock provider`, recording]),
+];
+const isNotVerified = (reason: string) => reason.startsWith(NOT_VERIFIED_PREFIX);
+
 describe('buildReviewModel on the recorded demo runs', () => {
   it('covers every bundled recording', () => {
     expect(RECORDINGS).toHaveLength(6);
+    expect(MOCK_RUNS.size).toBe(6);
+    for (const recording of MOCK_RUNS.values()) expect(recording).toMatchObject({ simulated: true, provider: 'mock' });
   });
 
-  it.each(RECORDINGS)('%s: agrees with the run report every other surface uses', (_name, recording) => {
+  it.each(RUNS)('%s: agrees with the run report every other surface uses', (_name, recording) => {
     const review = buildReviewModel({ events: recording.events, status: 'done', error: null });
     const summary = buildRunReport(recording.events, {
       label: recording.label,
@@ -96,35 +109,48 @@ describe('buildReviewModel on the recorded demo runs', () => {
     expect(review.score).toBe(summary.overallScore);
     expect(review.summary).toBe(summary.summary);
     expect(review.done?.findingCount).toBe(review.kept.length);
-    expect(review.simulated).toBe(true);
-    expect(review.reviewer).toEqual({ provider: 'mock', model: recording.model });
+    expect(review.simulated).toBe(recording.simulated);
+    expect(review.reviewer).toEqual({ provider: recording.provider, model: recording.model });
     expect(review.failure).toBeNull();
-    // Every finding of these runs names its specialist and has a verdict; the Mock provider never writes a proof.
+    // Every finding of these runs names its specialist and has a verdict; no recording is made with a sandbox.
     for (const view of [...review.kept, ...review.leftOut]) {
       expect(view.agentId).not.toBeNull();
       expect(view.reason).not.toBeNull();
       expect(view.proof).toBeNull();
     }
-    for (const view of review.kept) expect(view.verification).toBe('verified');
+    // The Mock's verifier judges every finding; that of a real model may fail to, and its verdict then says so.
+    const reasons = new Map(recording.events.flatMap((event) => (event.type === 'verdict' ? [[event.findingId, event.reason]] : [])));
+    for (const view of review.kept) {
+      const open = !recording.simulated && isNotVerified(reasons.get(view.finding.id)!);
+      expect(view.verification).toBe(open ? 'not_verified' : 'verified');
+    }
     // Four specialists read the same files: each file is listed once.
     const paths = review.openedFiles.map((file) => file.path);
-    expect(paths.length).toBeGreaterThan(0);
     expect(new Set(paths).size).toBe(paths.length);
     for (const file of review.openedFiles) {
-      expect(file.startLine).toBe(1);
-      expect(file.endLine).toBeGreaterThan(0);
+      expect(file.startLine ?? 1).toBeGreaterThan(0);
+      expect(file.endLine ?? Infinity).toBeGreaterThanOrEqual(file.startLine ?? 1);
+    }
+    // The Mock provider reads whole files; a real model may read a part, or find the diff enough.
+    if (recording.simulated) {
+      expect(paths.length).toBeGreaterThan(0);
+      for (const file of review.openedFiles) {
+        expect(file.startLine).toBe(1);
+        expect(file.endLine).toBeGreaterThan(0);
+      }
     }
   });
 
-  it.each(RECORDINGS)('%s: stays consistent after every single event of a replay', (_name, recording) => {
+  it.each(RUNS)('%s: stays consistent after every single event of a replay', (_name, recording) => {
     const stages: string[] = [];
+    const whileRunning = recording.simulated ? ['unchecked', 'verified'] : ['unchecked', 'verified', 'not_verified'];
     for (let end = 0; end <= recording.events.length; end += 1) {
       const events = recording.events.slice(0, end);
       const review = buildReviewModel({ events, status: end === recording.events.length ? 'done' : 'running', error: null });
       expectConsistent(review);
       if (review.live) {
         if (stages.at(-1) !== review.live.stage) stages.push(review.live.stage);
-        for (const view of review.kept) expect(['unchecked', 'verified']).toContain(view.verification);
+        for (const view of review.kept) expect(whileRunning).toContain(view.verification);
       }
     }
     // Forwards only, whatever the run did.
@@ -133,7 +159,7 @@ describe('buildReviewModel on the recorded demo runs', () => {
   });
 
   it('ts-sql-injection: keeps 3 of 12 findings and says where the other 9 went', () => {
-    const [, recording] = RECORDINGS.find(([name]) => name === 'ts-sql-injection.json')!;
+    const recording = MOCK_RUNS.get('ts-sql-injection')!;
     const review = buildReviewModel({ events: recording.events, status: 'done', error: null });
 
     expect(review.tally).toEqual({ reported: 12, merged: 9, dropped: 0, kept: 3 });

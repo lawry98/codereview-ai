@@ -65,9 +65,9 @@ describe('renderLine', () => {
 
   it('puts changed words in one colour over the tokens they cross', () => {
     const text = 'const a = "b";';
-    const code = html(renderLine(text, highlight(text, 'javascript')![0], [{ start: 8, end: 13 }], 'bg-diff-add-word'));
+    const code = html(renderLine(text, highlight(text, 'javascript')![0], [{ start: 8, end: 13 }], { tag: 'ins', className: 'bg-diff-add-word' }));
     expect(code.textContent).toBe(text);
-    const word = code.querySelector('.bg-diff-add-word')!;
+    const word = code.querySelector('ins.bg-diff-add-word')!;
     expect(word.textContent).toBe('= "b"');
     expect(word).toHaveClass('text-code-foreground');
     expect(word.children).toHaveLength(0);

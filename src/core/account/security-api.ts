@@ -6,6 +6,7 @@ export {
   endSession,
   isEpochCurrent,
   isSessionLive,
+  isSignInAlive,
   type LiveSession,
   type NewSession,
   resolveSession,

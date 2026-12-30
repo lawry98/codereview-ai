@@ -21,15 +21,21 @@ export type ClientSession =
 /** One object, so that asking again changes nothing for React. */
 const UNKNOWN: ClientSession = { state: 'unknown' };
 const TIMEOUT_MS = 15_000;
+/** After an answer that was no use. Then it takes a new page, or somebody who presses "Try again". */
+const RETRY_DELAYS_MS = [2_000, 10_000];
 
 let session: ClientSession = UNKNOWN;
 let request: Promise<ClientSession> | null = null;
 let watching = false;
+/** Answers in a row that were no use, and the next try. */
+let failures = 0;
+let retry: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<() => void>();
 
 /** Sets the state for everything on the page. An answer that is still on its way no longer counts. */
 export function setClientSession(next: ClientSession): void {
   request = null;
+  clearTimeout(retry);
   session = next;
   listeners.forEach((listener) => listener());
 }
@@ -52,11 +58,13 @@ function subscribe(listener: () => void): () => void {
 
 /**
  * Asks once and gives everybody the same answer; `force` asks again. Never rejects. It is up to the caller when: a page
- * that needs the answer asks at once, the header at once with `hasSignInHint()` and else when the browser is idle.
+ * that needs the answer asks at once, the header at once with `hasSignInHint()` and else when the browser is idle. When
+ * there is no usable answer, it asks twice more by itself.
  */
 export function loadSession({ force = false }: { force?: boolean } = {}): Promise<ClientSession> {
   watchReturn();
-  if (!force) {
+  if (force) failures = 0;
+  else {
     if (request !== null) return request;
     if (session.state !== 'unknown') return Promise.resolve(session);
   }
@@ -64,6 +72,8 @@ export function loadSession({ force = false }: { force?: boolean } = {}): Promis
     // Somebody asked again or signed out meanwhile: this answer is old.
     if (request !== current) return request ?? session;
     setClientSession(next);
+    if (next.state !== 'unknown') failures = 0;
+    else if (failures < RETRY_DELAYS_MS.length) retry = setTimeout(() => void loadSession(), RETRY_DELAYS_MS[failures++]);
     return next;
   });
   request = current;

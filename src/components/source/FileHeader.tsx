@@ -59,7 +59,7 @@ export default function FileHeader({
           </button>
         )}
       </h3>
-      {meta !== undefined && <span className="shrink-0 whitespace-nowrap @max-[480px]/pane:sr-only">{meta}</span>}
+      {meta !== undefined && <span className="shrink-0 whitespace-nowrap @max-[30rem]/pane:sr-only">{meta}</span>}
       {link}
       {note !== undefined && <span className="ml-auto shrink-0 whitespace-nowrap">{note}</span>}
     </div>

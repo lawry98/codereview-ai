@@ -41,7 +41,9 @@ const setup = (props: Partial<SourcePaneProps> = {}) => render(pane(props));
 const file = (container: HTMLElement, path: string) => container.querySelector<HTMLElement>(`[data-file="${path}"]`)!;
 const paths = () => screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.querySelector('.sr-only')?.textContent);
 const note = (id: string) => document.querySelector<HTMLElement>(`section#${id}`);
-const code = (row: Element) => row.querySelector('code')!.textContent;
+/** The words before the code are for screen readers only. */
+const words = (row: Element) => row.querySelector('code > .sr-only')!.textContent;
+const code = (row: Element) => row.querySelector('code')!.textContent!.slice(words(row)!.length);
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -144,7 +146,7 @@ describe('SourcePane with the files of a demo', () => {
     rerender(pane({ marks }));
     const first = container.querySelector('[data-finding-start~="b1"]')!;
     expect(first).toHaveAttribute('data-finding-start', 'f1 b1');
-    expect(first).toHaveTextContent('Line 23, start of finding f1. Planted bug: Critical, Lines 23–30.');
+    expect(first).toHaveTextContent('Line 23. Start of finding f1. Planted bug: Critical, Lines 23–30.');
     // In words as well, so it does not hang on the look of a bracket.
     expect(within(first as HTMLElement).getByText('Planted bug')).toBeInTheDocument();
     expect(first.querySelector('[data-severity-mark="critical"]')).toBeInTheDocument();
@@ -191,6 +193,8 @@ describe('SourcePane with the files of a demo', () => {
     const numbers = rows.filter((row) => row.getAttribute('data-row') !== 'del').map(number);
     expect(new Set(numbers).size).toBe(numbers.length);
     expect(numbers).not.toContain('');
+    // In rem: whoever sets a larger text needs the numbers larger too.
+    expect(rows[0].querySelector('.text-line-number')).toHaveClass('text-[0.75rem]', 'whitespace-nowrap');
   });
 
   it('keeps the numbers of a file that is gone: findings can only speak of its old lines', () => {
@@ -199,14 +203,16 @@ describe('SourcePane with the files of a demo', () => {
     ];
     const { container } = setup({ source: { kind: 'files', files }, findings: [], selectedId: null });
     expect([...container.querySelectorAll('.text-line-number')].map((element) => element.textContent)).toEqual(['1', '2']);
+    expect([...container.querySelectorAll('[data-line]')].map(words)).toEqual(['Line 1, removed: ', 'Line 2, removed: ']);
   });
 
   it('says where each finding starts in the text of the page, outside of the code', () => {
     const { container } = setup();
     const start = container.querySelector('[data-finding-start~="f1"]')!;
-    expect(start).toHaveTextContent(/^Line 23, start of finding f1\./);
+    expect(words(start)).toBe('Line 23. Start of finding f1. ');
+    expect(start.querySelector('code > .sr-only')).toHaveClass('select-none');
     expect(code(start)).not.toContain('Line 23');
-    expect(container.querySelector('[data-line="24"]')).not.toHaveTextContent('Line 24');
+    expect(words(container.querySelector('[data-line="24"]')!)).toBe('Line 24: ');
   });
 
   it('lets a note fade in where it was clicked open, and be there at once for the keyboard and the list', async () => {
@@ -272,9 +278,16 @@ describe('SourcePane with the files of a demo', () => {
     await act(() => loadChangedWords());
     const rows = [...file(container, PROJECTS).querySelectorAll('[data-row="del"], [data-row="add"]')];
     expect(rows).toHaveLength(24);
-    expect(code(rows[0])).toBe('Removed:   const ownerId = parseId(req.query.ownerId);');
+    expect(words(rows[0])).toBe('Removed: ');
+    expect(code(rows[0])).toBe('  const ownerId = parseId(req.query.ownerId);');
+    const added = rows.find((row) => row.getAttribute('data-row') === 'add')!;
+    expect(words(added)).toBe(`Line ${added.getAttribute('data-line')}, added: `);
     const owner = rows.find((row) => row.textContent?.includes('[owner, name.trim()'))!;
-    expect(owner.querySelector('.bg-diff-del-word')).toHaveTextContent('owner');
+    // The element says what the background shows, and forced colours take that away.
+    expect(owner.querySelector('del.bg-diff-del-word')).toHaveTextContent('owner');
+    expect(owner.querySelector('del')).toHaveClass('no-underline', 'forced-colors:underline');
+    expect(file(container, PROJECTS).querySelector('[data-row="add"] ins.bg-diff-add-word')).toBeInTheDocument();
+    expect(file(container, PROJECTS).querySelector('[data-row="add"] del, [data-row="del"] ins')).toBeNull();
     // A new file has no signs: a tint on every line would say nothing.
     expect(file(container, AUTH).querySelector('[data-row="add"]')).toBeNull();
   });
@@ -304,7 +317,8 @@ describe('SourcePane with the files of a demo', () => {
     ];
     const { container } = setup({ source: { kind: 'files', files }, findings: [], selectedId: null });
     await act(async () => void (await loadHighlight()));
-    expect([...container.querySelectorAll('[data-line] code')].map((element) => element.innerHTML)).toEqual(['def name', 'end']);
+    expect([...container.querySelectorAll('[data-line]')].map(code)).toEqual(['def name', 'end']);
+    expect(container.querySelector('[data-line] code span:not(.sr-only)')).toBeNull();
   });
 
   it('never loses a finding: about everything, about a file outside the change, or on a line that is not there', () => {
@@ -407,7 +421,7 @@ describe('SourcePane without code', () => {
     expect(screen.getByText('Source code is not shown for repository reviews. Each location opens the file on GitHub.')).toBeInTheDocument();
     expect(screen.getAllByRole('region').map((section) => section.id)).toEqual(['f1', 'f2', 'f8', 'f4', 'f5', 'f7']);
     expect(container.querySelector('[data-line], [data-row], [class*="bg-diff"]')).toBeNull();
-    expect(container).not.toHaveTextContent(/unchanged line|New file|Added:|Removed:/);
+    expect(container).not.toHaveTextContent(/unchanged line|New file|added:|removed:/i);
     // The suggested code is a block of its own, called what it is.
     expect(within(note('f1')!).getByRole('group', { name: 'Suggested code, not applied' })).toHaveTextContent('jwt.verify');
     expect(note('f1')).toHaveAttribute('data-current', 'true');
@@ -553,7 +567,7 @@ describe('ImprovedCode', () => {
       </>,
     );
     expect([...container.querySelectorAll('[data-row]')].map((row) => [row.getAttribute('data-row'), code(row)])).toEqual([
-      ['context', 'const a = 1;'], ['del', 'Removed: var b = 2;'], ['add', 'Added: let b = 2;'],
+      ['context', 'const a = 1;'], ['del', 'var b = 2;'], ['add', 'let b = 2;'],
     ]);
     expect(container.querySelector('.bg-diff-add-word')).toHaveTextContent('let');
     await user.click(screen.getByRole('button', { name: 'Copy improved code' }));

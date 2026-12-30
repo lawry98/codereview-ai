@@ -1,9 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useState } from 'react';
 
 import type { AccountPage } from '@/components/account/use-account-page';
-import { type AccountFailure, accountRequest } from '@/lib/account-client';
+import { type AccountFailure, accountRequest, type AccountResult } from '@/lib/account-client';
 import { ACCOUNT_ERRORS } from '@/lib/account-protocol';
 
 export interface AccountData<T> {
@@ -31,9 +31,14 @@ interface Answer<T> {
 /**
  * The data of an account page; a null path asks for nothing. The first request goes out together with the one that asks who
  * is signed in, but its answer is not shown before that is known. When the sign-in ends, or has to be asked for again, the
- * data is forgotten.
+ * data is forgotten. `load`: for more than one request.
  */
-export function useAccountData<T>(page: AccountPage, path: string | null): AccountData<T> {
+export function useAccountData<T>(
+  page: AccountPage,
+  path: string | null,
+  load: (path: string, signal: AbortSignal) => Promise<AccountResult<T>> = (asked, signal) =>
+    accountRequest<T>(asked, { signal }),
+): AccountData<T> {
   const [round, setRound] = useState(0);
   const [tries, setTries] = useState(0);
   const [answer, setAnswer] = useState<Answer<T> | null>(null);
@@ -48,12 +53,13 @@ export function useAccountData<T>(page: AccountPage, path: string | null): Accou
     }
   }
 
+  const ask = useEffectEvent(load);
   const wanted = signedIn || page.view === 'loading' ? path : null;
   const key = wanted === null ? null : `${round} ${wanted}`;
   useEffect(() => {
     if (wanted === null || key === null) return;
     const controller = new AbortController();
-    void accountRequest<T>(wanted, { signal: controller.signal }).then((result) => {
+    void ask(wanted, controller.signal).then((result) => {
       if (controller.signal.aborted) return;
       setAnswer({ key, tries, result: result.ok ? { ...result, at: Date.now() } : result });
     });

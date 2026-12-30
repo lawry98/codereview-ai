@@ -18,6 +18,7 @@ import {
   getSandboxConfig,
   GITHUB_APP_REQUIRED_VARS,
   githubAppStatus,
+  reviewsAutomatically,
   MAX_SHARE_TTL_DAYS,
   MIN_DEMO_SIGNING_SECRET_LENGTH,
   MIN_MCP_AUTH_TOKEN_LENGTH,
@@ -528,6 +529,21 @@ describe("GitHub App, MCP and public URL configuration (P5)", () => {
       }
       expect(() => getConfig(Object.fromEntries(names.map((name) => [name, value])))).not.toThrow();
     }
+  });
+});
+
+describe("reviewsAutomatically", () => {
+  const pem = ["BEGIN", "END"].map((word) => `-----${word} RSA PRIVATE KEY-----`).join("\nbm90IGEga2V5\n");
+  const app = { GITHUB_APP_ID: "4711", GITHUB_APP_PRIVATE_KEY: pem, GITHUB_APP_WEBHOOK_SECRET: "for tests" };
+
+  it.each([undefined, "single-agent", "multi-agent", "off"])("is true with a webhook, in the mode %j too", (mode) => {
+    expect(reviewsAutomatically(getConfig({ ...app, GITHUB_APP_REVIEW_MODE: mode }))).toBe(true);
+  });
+
+  it("is false when a part of it is missing, or with sign-in alone", () => {
+    expect(reviewsAutomatically(getConfig({}))).toBe(false);
+    for (const name of Object.keys(app)) expect(reviewsAutomatically(getConfig({ ...app, [name]: "" }))).toBe(false);
+    expect(reviewsAutomatically(getConfig({ GITHUB_APP_CLIENT_ID: "Iv23.x", GITHUB_APP_SLUG: "x" }))).toBe(false);
   });
 });
 

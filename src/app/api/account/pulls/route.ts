@@ -40,22 +40,33 @@ export const { GET } = accountRoute('GET', { bucket: 'github' }, async ({ ctx, q
   });
 });
 
-/** By pull request. A review that failed says nothing about the pull request, so it does not count. */
+/**
+ * By pull request. A review that failed says nothing about the pull request, so it does not count. No AI looked at the code
+ * for a simulated one, so it never hides a real one.
+ */
 function newestReviews(history: HistoryListItem[], owner: string, repo: string): Map<number, HistoryListItem> {
   const newest = new Map<number, HistoryListItem>();
   for (const review of history) {
-    const { status, target } = review;
-    if (status !== 'done' || target.kind !== 'github_pr' || newest.has(target.number)) continue;
+    const { simulated, status, target } = review;
+    if (status !== 'done' || target.kind !== 'github_pr') continue;
     // GitHub's names are the same in any letter case.
-    if (`${target.owner}/${target.repo}`.toLowerCase() === `${owner}/${repo}`.toLowerCase()) {
-      newest.set(target.number, review);
-    }
+    if (`${target.owner}/${target.repo}`.toLowerCase() !== `${owner}/${repo}`.toLowerCase()) continue;
+    const newer = newest.get(target.number);
+    if (newer === undefined || (newer.simulated && !simulated)) newest.set(target.number, review);
   }
   return newest;
 }
 
 function lastReviewOf(review: HistoryListItem | undefined, headSha: string): PullItem['lastReview'] {
   if (review === undefined) return null;
-  const { runId, createdAt, critical, warning, info, linkAlive } = review;
-  return { runId, at: createdAt, findings: critical + warning + info, current: review.headSha === headSha, linkAlive };
+  const { runId, createdAt, critical, warning, info, linkAlive, simulated, stoppedEarly } = review;
+  return {
+    runId,
+    at: createdAt,
+    findings: critical + warning + info,
+    current: review.headSha === headSha,
+    linkAlive,
+    simulated,
+    stoppedEarly,
+  };
 }

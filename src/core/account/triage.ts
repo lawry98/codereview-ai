@@ -8,6 +8,7 @@
  * Server-only. Run, finding and comment ids may be any text from a request; whatever is not in the account's own
  * history gives the same answer. The account id comes from the session.
  */
+import { UNSAFE_IN_TEXT } from "../patterns";
 import { fitCap, redactText, type SecretList } from "../runs/redact";
 import { isShareId } from "../runs/share";
 import type { AccountStore } from "../store/types";
@@ -112,6 +113,8 @@ export async function setFindingStatus(
 }
 
 export interface NewComment extends FindingRef {
+  /** Made by the caller (`RECORD_ID_PATTERN`), so that a repeated request is known as one. Default: a new one. */
+  commentId?: string;
   /** As the person typed it. */
   text: string;
   /** `secretValues(config)`: matched whole only, so nobody can find out a part of one by commenting. */
@@ -126,11 +129,11 @@ export type AddCommentResult =
 /**
  * Adds a comment to a finding: cleaned, redacted, at most `MAX_COMMENT_CHARS` long and `MAX_COMMENTS_PER_RUN` in one
  * run. Throws when the store fails; the comment is then taken back if that is possible, so sending it again adds it
- * once.
+ * once. With a `commentId` that the finding already has, nothing is stored, and the result is the comment that is there.
  */
 export async function addComment(
   store: AccountStore,
-  { accountId, runId, findingId, text, secrets, now = new Date() }: NewComment,
+  { accountId, runId, findingId, commentId = randomId(), text, secrets, now = new Date() }: NewComment,
 ): Promise<AddCommentResult> {
   const cleaned = cleanText(text);
   if (cleaned === "") return { ok: false, reason: "empty" };
@@ -139,14 +142,17 @@ export async function addComment(
   const entry = await findOpenRun(store, accountId, runId, now);
   if (entry === null || !entry.findingIds.includes(findingId)) return { ok: false, reason: "not_found" };
 
+  const key = accountTriageKey(accountId, runId);
+  const field = commentField(findingId, commentId);
+  const stored = parseRecord(CommentFieldSchema, await store.hashGet(key, field));
+  if (stored !== null) return { ok: true, comment: { id: stored.id, text: stored.text, at: stored.at } };
+
   const comment: FindingComment = {
-    id: randomId(),
+    id: commentId,
     text: fitCap(redactText(cleaned, secrets), MAX_COMMENT_CHARS),
     at: now.toISOString(),
   };
   const record: CommentField = { v: 1, ...comment };
-  const key = accountTriageKey(accountId, runId);
-  const field = commentField(findingId, comment.id);
   let full = false;
   try {
     const kept = await commitNotes(store, accountId, runId, async () => {
@@ -323,9 +329,6 @@ function noNotes(): FindingNotes {
   return { status: "open", statusAt: null, comments: [], posted: null };
 }
 
-// Control characters except tab and line feed, and the bidirectional controls that can reorder what a line shows.
-const UNSAFE_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
-
 function cleanText(text: string): string {
-  return text.replace(/\r\n?/g, "\n").replace(UNSAFE_TEXT, "").trim();
+  return text.replace(/\r\n?/g, "\n").replace(UNSAFE_IN_TEXT, "").trim();
 }

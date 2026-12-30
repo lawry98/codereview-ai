@@ -1,19 +1,29 @@
 'use client';
 
-import { useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent, type RefObject } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type RefObject,
+} from 'react';
 import { ExternalLink } from 'lucide-react';
 
-import type { Draft, ReviewNotes } from '@/components/account/review/review-notes';
+import type { Deletion, Draft, ReviewNotes } from '@/components/account/review/review-notes';
 import FieldError from '@/components/launch/FieldError';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import type { Handled } from '@/components/workspace/handled';
 import { MAX_COMMENT_CHARS } from '@/core/account/limits';
 import type { ReviewTarget } from '@/core/source/types';
-import type { FindingStatus, FindingTriage } from '@/lib/account-protocol';
+import type { CommentView, FindingStatus, FindingTriage } from '@/lib/account-protocol';
 import { formatDate, formatDateTime, pluralise } from '@/lib/format';
 import { HANDLED_LABELS } from '@/lib/review-model';
 import { targetUrl } from '@/lib/source-links';
+import { cn } from '@/lib/utils';
 
 const SAID: Readonly<Record<FindingStatus, string>> = {
   open: 'open again',
@@ -36,7 +46,7 @@ export default function YourNotes({ target, ...props }: NotesProps & { target: R
   const mark = () => notes.markOf(findingId);
   const form = () => notes.formOf(findingId);
   const { status, statusAt, comments, posted } = useSyncExternalStore(notes.subscribe, mark, mark);
-  const { error, draft, deleting } = useSyncExternalStore(notes.subscribe, form, form);
+  const { error, draft, deletions } = useSyncExternalStore(notes.subscribe, form, form);
   const writing = draft !== null;
 
   const root = useRef<HTMLDivElement>(null);
@@ -64,6 +74,10 @@ export default function YourNotes({ target, ...props }: NotesProps & { target: R
     root.current?.querySelector<HTMLElement>('[data-status-button]')?.focus({ preventScroll: true });
   }, [status]);
 
+  // What failed before this note was opened is not news. It goes when the note closes.
+  const [errorBefore] = useState(error);
+  useEffect(() => () => notes.close(findingId), [notes, findingId]);
+
   const press = (pressed: Handled) => {
     const to = status === 'open' ? pressed : 'open';
     onSay(`Finding ${findingId} ${SAID[to]}`);
@@ -77,10 +91,17 @@ export default function YourNotes({ target, ...props }: NotesProps & { target: R
       </Button>
     );
 
-  const deleteComment = async (commentId: string) => {
-    if (!(await notes.deleteComment(findingId, commentId))) return;
-    onSay('Comment deleted');
-    if (document.activeElement === document.body) (add.current ?? field.current)?.focus();
+  // A deleted comment keeps its place, with the way back.
+  const shown = [
+    ...comments.map((comment) => ({ comment, state: deletions.get(comment.id)?.state ?? null })),
+    ...[...deletions.values()].filter(({ comment }) => !comments.some(({ id }) => id === comment.id)),
+  ].sort((a, b) => Date.parse(a.comment.at) - Date.parse(b.comment.at));
+
+  const deleteComment = async (comment: CommentView) => {
+    if (await notes.deleteComment(findingId, comment)) onSay('Comment deleted');
+  };
+  const restoreComment = async (comment: CommentView) => {
+    if (await notes.restoreComment(findingId, comment)) onSay('Comment is back');
   };
 
   return (
@@ -120,44 +141,85 @@ export default function YourNotes({ target, ...props }: NotesProps & { target: R
               Add a comment
             </Button>
           )}
-          <p className="ml-auto text-sm text-muted-foreground">Only you can see this.</p>
+          {/* In a narrow pane it stands beside the title of this row, where there is room for it. */}
+          <p className="ml-auto text-sm text-muted-foreground @max-[600px]/pane:absolute @max-[600px]/pane:top-3 @max-[600px]/pane:right-0 @max-[600px]/pane:leading-(--lh-base)">
+            Only you can see your notes.
+          </p>
         </div>
-        {error !== null && <FieldError className="mt-1.5">{error}</FieldError>}
+        {error !== null &&
+          (error === errorBefore ? (
+            <p className="mt-1.5 text-sm text-destructive">{error}</p>
+          ) : (
+            <FieldError className="mt-1.5">{error}</FieldError>
+          ))}
       </div>
       {posted !== null && <Posted posted={posted} target={target} />}
-      {comments.length > 0 && (
+      {shown.length > 0 && (
         <ul role="list" aria-label="Your comments" className="space-y-2.5">
-          {comments.map(({ id, text, at }) => {
-            const state = deleting.get(id);
-            const time = formatDateTime(at);
-            return (
-              <li key={id}>
-                <p className="max-w-[74ch] [overflow-wrap:anywhere] whitespace-pre-line">{text}</p>
-                <p className="mt-0.5 flex flex-wrap gap-x-3 text-sm text-muted-foreground">
-                  <time dateTime={at}>{time}</time>{' '}
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="sm"
-                    loading={state === 'busy'}
-                    aria-label={`${state === 'busy' ? 'Deleting' : 'Delete'} the comment from ${time}`}
-                    onClick={() => void deleteComment(id)}
-                  >
-                    {state === 'busy' ? 'Deleting' : 'Delete'}
-                  </Button>{' '}
-                  {state === 'failed' && (
-                    <span role="alert" className="text-destructive">
-                      Not deleted. Try again.
-                    </span>
-                  )}
-                </p>
-              </li>
-            );
-          })}
+          {shown.map(({ comment, state }) => (
+            <Comment
+              key={comment.id}
+              comment={comment}
+              state={state}
+              onDelete={() => void deleteComment(comment)}
+              onRestore={() => void restoreComment(comment)}
+            />
+          ))}
         </ul>
       )}
       {draft !== null && <CommentForm {...props} draft={draft} fieldRef={field} />}
     </div>
+  );
+}
+
+/** The start of a text, for the name of a button. */
+function firstWords(text: string): string {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length <= 40 ? line : `${line.slice(0, 40).replace(/\s\S*$/, '')} …`;
+}
+
+/**
+ * One comment, or the line in its place once it is deleted. The button stays the same one through all of it, so it keeps
+ * the focus.
+ */
+function Comment({
+  comment: { text, at },
+  state,
+  onDelete,
+  onRestore,
+}: {
+  comment: CommentView;
+  state: Deletion | null;
+  onDelete: () => void;
+  onRestore: () => void;
+}) {
+  const time = formatDateTime(at);
+  const isGone = state === 'deleted' || state === 'restoring' || state === 'not_restored';
+  const isBusy = state === 'busy' || state === 'restoring';
+  const label = isGone ? (isBusy ? 'Putting back' : 'Undo') : isBusy ? 'Deleting' : 'Delete';
+  const failure = state === 'failed' ? 'Not deleted.' : state === 'not_restored' ? 'Not put back.' : null;
+  return (
+    <li>
+      {!isGone && <p className="max-w-[74ch] [overflow-wrap:anywhere] whitespace-pre-line">{text}</p>}
+      <p className={cn('flex flex-wrap gap-x-3 text-sm text-muted-foreground', !isGone && 'mt-0.5')}>
+        {isGone ? <span>Comment deleted.</span> : <time dateTime={at}>{time}</time>}{' '}
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          loading={isBusy}
+          aria-label={`${label}${isGone && !isBusy ? ' deleting' : ''} the comment “${firstWords(text)}” from ${time}`}
+          onClick={isGone ? onRestore : onDelete}
+        >
+          {label}
+        </Button>{' '}
+        {failure !== null && (
+          <span role="alert" className="text-destructive">
+            {failure} Try again.
+          </span>
+        )}
+      </p>
+    </li>
   );
 }
 
@@ -187,6 +249,11 @@ function Posted({
   );
 }
 
+/** `1,959 characters left`, or `608 characters too many`: a pasted text is never cut without a word. */
+function roomFor(left: number): string {
+  return left < 0 ? `${pluralise(-left, 'character')} too many` : `${pluralise(left, 'character')} left`;
+}
+
 function CommentForm({
   notes,
   findingId,
@@ -199,8 +266,13 @@ function CommentForm({
   const warned = useRef(left <= FEW_CHARACTERS);
 
   const save = async () => {
-    if (text.trim() === '') fieldRef.current?.focus();
-    if (await notes.saveComment(findingId)) onSay('Comment saved');
+    if (saving) return;
+    if (text.trim() !== '' && left >= 0) {
+      if (await notes.saveComment(findingId)) onSay('Comment saved');
+      return;
+    }
+    notes.refuse(findingId, left < 0 ? 'This comment is too long. Shorten it, then save it.' : 'Write something first.');
+    fieldRef.current?.focus();
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Escape') {
@@ -231,13 +303,13 @@ function CommentForm({
         id={id}
         rows={3}
         value={text}
-        maxLength={MAX_COMMENT_CHARS}
         readOnly={saving}
-        aria-invalid={error !== null || undefined}
+        aria-invalid={error !== null || left < 0 || undefined}
         aria-describedby={error === null ? `${id}-left` : `${id}-error ${id}-left`}
         onChange={({ target: { value } }) => {
           const rest = MAX_COMMENT_CHARS - value.length;
-          if (rest <= FEW_CHARACTERS && !warned.current) onSay(`${pluralise(rest, 'character')} left`);
+          // Once when it gets short, and once when it is too much.
+          if (rest < 0 ? left >= 0 : rest <= FEW_CHARACTERS && !warned.current) onSay(roomFor(rest));
           warned.current = rest <= FEW_CHARACTERS;
           notes.write(findingId, value);
         }}
@@ -254,8 +326,11 @@ function CommentForm({
         <Button type="button" variant="quiet" size="sm" disabled={saving} onClick={() => notes.discard(findingId)}>
           Cancel
         </Button>
-        <p id={`${id}-left`} className="ml-auto text-sm text-muted-foreground">
-          {pluralise(left, 'character')} left
+        <p
+          id={`${id}-left`}
+          className={cn('ml-auto text-sm', left < 0 ? 'font-medium text-destructive' : 'text-muted-foreground')}
+        >
+          {roomFor(left)}
         </p>
       </div>
     </form>

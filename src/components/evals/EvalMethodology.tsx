@@ -84,7 +84,7 @@ export default function EvalMethodology() {
             {COMPATIBLE_CATEGORY_PAIRS.map(([a, b], index) => (
               <span key={`${a}-${b}`}>
                 {index > 0 && ', '}
-                <span className="whitespace-nowrap text-foreground">
+                <span className="inline-block text-foreground">
                   {CATEGORY_CONFIG[a].label} ↔ {CATEGORY_CONFIG[b].label}
                 </span>
               </span>

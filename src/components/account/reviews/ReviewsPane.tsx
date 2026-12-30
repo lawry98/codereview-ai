@@ -2,15 +2,18 @@
 
 import { useId, useMemo, useRef, useState } from 'react';
 
+import Announcement from '@/components/account/Announcement';
 import { LIST_EDGES } from '@/components/account/edges';
 import { periodText, unitOf } from '@/components/account/reviews/chart-text';
 import DeleteReview from '@/components/account/reviews/DeleteReview';
 import LaneChart from '@/components/account/reviews/LaneChart';
+import { type ReviewFilters, ROWS_PER_PAGE } from '@/components/account/reviews/review-filters';
 import { type ExampleNames, reviewsText, rowTitle, targetName } from '@/components/account/reviews/review-text';
 import ReviewRows, { focusReview } from '@/components/account/reviews/ReviewRows';
+import { howLongTheyLast } from '@/components/account/reviews/ReviewsSheet';
 import SearchField, { matchesSearch } from '@/components/account/SearchField';
 import { Loading } from '@/components/account/states';
-import { SEARCH_PAUSE_MS, usePaused } from '@/components/account/use-paused';
+import { SEARCH_PAUSE_MS } from '@/components/account/use-paused';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/disclosure';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -31,9 +34,10 @@ export default function ReviewsPane({
   items,
   now,
   dashboard,
-  period,
-  repository,
+  filters,
+  onFiltersChange,
   examples,
+  shareLinkDays,
   onLongerPeriod,
   onDeleted,
   focusHeading,
@@ -42,16 +46,19 @@ export default function ReviewsPane({
   /** When they were loaded. */
   now: number;
   dashboard: Dashboard;
-  period: Period;
-  repository: string | null;
+  filters: ReviewFilters;
+  onFiltersChange: (change: Partial<ReviewFilters>) => void;
   examples: ExampleNames;
+  /** How long a review can be opened. */
+  shareLinkDays: number;
   /** Changes to 12 months. */
   onLongerPeriod: () => void;
   onDeleted: (runId: string) => void;
   /** To the heading of the page, when nothing of the list is left. */
   focusHeading: () => void;
 }) {
-  const [search, setSearch] = useState('');
+  const { period, repository, search, shown } = filters;
+  const setSearch = (next: string) => onFiltersChange({ search: next, shown: ROWS_PER_PAGE });
   const field = useRef<HTMLInputElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
@@ -80,17 +87,15 @@ export default function ReviewsPane({
   const [deletedIn, setDeletedIn] = useState<string | null>(null);
   if (deletedIn !== null && deletedIn !== filter) setDeletedIn(null);
   const figures = `${reviewsText(dashboard.reviews)}, ${pluralise(totalFindings(dashboard), 'finding')}`;
-  const announcement = usePaused(
-    deletedIn === filter ? 'Review deleted' : search.trim() === '' ? figures : reviewsText(found.length),
-    search === '' ? 0 : SEARCH_PAUSE_MS,
-  );
 
   return (
     <>
-      <p role="status" className="sr-only">
-        {/* New text each time, or a second deletion would not be heard. */}
-        <span key={deletions}>{announcement}</span>
-      </p>
+      <Announcement
+        text={deletedIn === filter ? 'Review deleted' : search.trim() === '' ? figures : reviewsText(found.length)}
+        // Or a second deletion would not be heard.
+        id={deletions}
+        pause={search === '' ? 0 : SEARCH_PAUSE_MS}
+      />
       {listed.length === 0 ? (
         <NoneInPeriod period={period} repository={repositoryName(dashboard, repository)} onLongerPeriod={onLongerPeriod} />
       ) : (
@@ -132,9 +137,19 @@ export default function ReviewsPane({
                 </Button>
               </div>
             ) : (
-              <ReviewRows key={filter} labelledBy={titleId} items={found} examples={examples} onDelete={setDeleting} />
+              <ReviewRows
+                labelledBy={titleId}
+                items={found}
+                shown={shown}
+                onShownChange={(next) => onFiltersChange({ shown: next })}
+                examples={examples}
+                onDelete={setDeleting}
+              />
             )}
           </section>
+          {dashboard.unavailable > 0 && (
+            <p className={cn(LIST_EDGES, 'py-4 text-sm text-muted-foreground lg:hidden')}>{howLongTheyLast(shareLinkDays)}</p>
+          )}
         </>
       )}
       {deleting !== null && (
@@ -196,7 +211,9 @@ export function ReviewsPaneSkeleton({ period }: { period: Period }) {
       <div className="border-b border-border pt-[22px] pb-4 max-md:hidden">
         <h2 className={cn(LIST_EDGES, 'text-lg font-semibold tracking-[-0.005em]')}>{title}</h2>
         <Loading className={cn(LIST_EDGES, 'mt-1')}>
-          <Skeleton className="h-[236px]" />
+          {/* The lanes with their numbers, two lines of text, and the button for the table. */}
+          <Skeleton className="h-[calc(120px+7.25rem)]" />
+          <div className="mt-2 h-[30px] pointer-coarse:h-11" />
         </Loading>
       </div>
       {/* As the chart on a phone: closed. */}
@@ -213,7 +230,7 @@ export function ReviewsPaneSkeleton({ period }: { period: Period }) {
           <Skeleton className="h-7 w-64 max-md:h-11 max-md:w-full" />
         </div>
         {Array.from({ length: 6 }, (_, index) => (
-          <div key={index} className={cn(LIST_EDGES, 'border-b border-border py-2.5')}>
+          <div key={index} data-row-placeholder className={cn(LIST_EDGES, 'border-b border-border py-2.5')}>
             <Skeleton className={cn('my-1 h-3.5', index % 2 === 0 ? 'w-72' : 'w-56')} />
             <Skeleton className="mt-2 h-2.5 w-44" />
           </div>

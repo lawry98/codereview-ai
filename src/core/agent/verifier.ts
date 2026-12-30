@@ -116,6 +116,8 @@ export interface VerifyFindingsResult {
   usage: TokenUsage;
   /** Requests sent to the provider, repair retries included. */
   calls: number;
+  /** Those of them that gave no answer: `usage` does not know what they used. */
+  unansweredCalls: number;
   /** Model that served the last verifier response; null when no response was received. */
   model: string | null;
 }
@@ -170,8 +172,9 @@ export async function verifyFindings(options: VerifyFindingsOptions): Promise<Ve
   const findings = [...options.findings].sort((a, b) => compareFindingIds(a.id, b.id));
   let usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
   let calls = 0;
+  let unansweredCalls = 0;
   let model: string | null = null;
-  if (findings.length === 0) return { verdicts: [], usage, calls, model };
+  if (findings.length === 0) return { verdicts: [], usage, calls, unansweredCalls, model };
 
   // Every request still goes to `provider`; this view only meters it (and charges the pool) as each response returns.
   // A repair retry is a request of its own, so the deadline and the pool are checked again before each one.
@@ -183,7 +186,9 @@ export async function verifyFindings(options: VerifyFindingsOptions): Promise<Ve
       opts?.signal?.throwIfAborted();
       if (tokenPool.remaining() <= 0) throw new TokenPoolSpentError();
       calls += 1;
+      unansweredCalls += 1;
       const response = await provider.chat(req, opts);
+      unansweredCalls -= 1;
       usage = addUsage(usage, response.usage);
       tokenPool.charge(response.usage);
       model = response.model;
@@ -292,7 +297,7 @@ export async function verifyFindings(options: VerifyFindingsOptions): Promise<Ve
   const stop = fatal as Fatal | null;
   if (stop !== null) throw stop.fatal;
 
-  return { verdicts: results as VerifierVerdict[], usage, calls, model };
+  return { verdicts: results as VerifierVerdict[], usage, calls, unansweredCalls, model };
 }
 
 /** The fail-open reason for a failed verification, or null when the error must be rethrown (not a `CoreError`). */

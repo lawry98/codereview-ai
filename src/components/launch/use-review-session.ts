@@ -3,7 +3,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 
-import { recallReview, rememberReview } from '@/components/launch/review-memory';
+import { recallReview, rememberReview, type Unfinished } from '@/components/launch/review-memory';
 import { useSnippetReview } from '@/components/launch/use-snippet-review';
 import { clearHashFinding, hashFinding } from '@/components/workspace/use-selection';
 import { openAddressOfEntry, pushReviewPlace, replaceReviewPlace, reviewPlace } from '@/lib/history-place';
@@ -118,7 +118,7 @@ export function useReviewSession(): UseReviewSession {
   const run = useReviewRun();
   const snippet = useSnippetReview();
   const [session, setSession] = useState<ReviewSession | null>(null);
-  const [kept, setKept] = useState<ShownReview | null>(recallReview);
+  const [kept, setKept] = useState<ShownReview | null>(() => recallReview(stoppedModel));
   const [openId, setOpenId] = useState<number | null>(() =>
     kept !== null && kept.session.place === reviewPlace() ? kept.session.id : null,
   );
@@ -224,6 +224,12 @@ export function useReviewSession(): UseReviewSession {
     atOwnAddress: address !== START,
     passing,
   };
+}
+
+/** A review that ended because its page was left. Pasted code has no events. */
+function stoppedModel({ events, simulated }: Unfinished): ReviewModel {
+  if (events.length === 0) return { ...runningSnippetModel(), phase: 'cancelled', live: null };
+  return buildReviewModel({ events, status: 'idle', error: null, simulated });
 }
 
 /** Where the launch screen is, and every review without a page of its own. */

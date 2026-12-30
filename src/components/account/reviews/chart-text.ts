@@ -35,10 +35,8 @@ export function rowText({ start }: Bucket, unit: ChartUnit): string {
   return unit === 'week' ? shortDayAndYear(start) : shortMonthAndYear(start);
 }
 
-/** "2 critical, 5 warnings, 1 info", or "no findings". */
-export function findingsText(counts: SeverityCounts): string {
-  if (totalFindings(counts) === 0) return 'no findings';
-  const { critical, warning, info } = counts;
+/** "2 critical, 5 warnings, 1 info" */
+function findingsText({ critical, warning, info }: SeverityCounts): string {
   return [
     critical > 0 && `${critical} critical`,
     warning > 0 && pluralise(warning, 'warning'),
@@ -48,11 +46,27 @@ export function findingsText(counts: SeverityCounts): string {
     .join(', ');
 }
 
+type Outcome = Pick<Bucket, 'reviews' | 'failed' | 'stoppedEarly' | keyof SeverityCounts>;
+
+/**
+ * What reviews found, in words. "No findings" is a verdict, so it needs a review that read everything, and an AI that
+ * judged it.
+ */
+export function outcomeText(outcome: Outcome, simulated: boolean): string {
+  if (totalFindings(outcome) > 0) return findingsText(outcome);
+  const { reviews, failed, stoppedEarly } = outcome;
+  const all = reviews === 1 ? '' : 'all ';
+  if (failed === reviews) return `${all}failed`;
+  if (stoppedEarly === reviews) return `${all}stopped early`;
+  if (failed + stoppedEarly === reviews) return 'none finished';
+  return simulated ? 'nothing reported' : 'no findings';
+}
+
 /** For the column under the pointer: "Week of 2 Nov 2026: 2 reviews, 6 critical, 10 warnings, 3 info". */
-export function bucketText(bucket: Bucket, unit: ChartUnit): string {
+export function bucketText(bucket: Bucket, unit: ChartUnit, simulated: boolean): string {
   const name = unit === 'week' ? `Week of ${shortDayAndYear(bucket.start)}` : monthAndYear(bucket.start);
   if (bucket.reviews === 0) return `${name}: no reviews`;
-  return `${name}: ${pluralise(bucket.reviews, 'review')}, ${findingsText(bucket)}`;
+  return `${name}: ${pluralise(bucket.reviews, 'review')}, ${outcomeText(bucket, simulated)}`;
 }
 
 /** The whole chart for whoever cannot see it; the table below it has the rest. */
@@ -77,7 +91,8 @@ export function insteadOfChart(dashboard: Dashboard, unit: ChartUnit): string | 
   if (used.length === 1) {
     const when = unit === 'week' ? `the week of ${dayAndYear(only.start)}` : monthAndYear(only.start);
     const who = only.reviews === 1 ? `The only review is from ${when}` : `All ${only.reviews} reviews are from ${when}`;
-    return `${who}: ${findingsText(only)}. The chart appears once there are reviews in two ${unit}s.`;
+    return `${who}: ${outcomeText(only, dashboard.simulated)}. The chart appears once there are reviews in two ${unit}s.`;
   }
-  return totalFindings(dashboard) === 0 ? `${pluralise(dashboard.reviews, 'review')}, no findings.` : null;
+  if (totalFindings(dashboard) > 0) return null;
+  return `${pluralise(dashboard.reviews, 'review')}, ${outcomeText(dashboard, dashboard.simulated)}.`;
 }

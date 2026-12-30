@@ -39,6 +39,7 @@ import {
 } from "../source/types";
 import { type GitHubClient, notFoundError, toSourceError } from "./client";
 import { formatTargetLabel } from "./url";
+import { isPublicRepository, type RepositoryAccess } from "./visibility";
 
 export { PATCH_TRUNCATED_MARKER };
 
@@ -83,12 +84,6 @@ interface TreeIndex {
   sizes: Map<string, number>;
 }
 
-/** Structural view of the fields that say who can read a repository. */
-interface RepoAccessData {
-  private?: unknown;
-  visibility?: unknown;
-}
-
 /** Structural view of the fields read from `pulls.get`. */
 interface PullData {
   title?: unknown;
@@ -96,7 +91,7 @@ interface PullData {
   html_url?: unknown;
   changed_files?: unknown;
   head?: { sha?: unknown };
-  base?: { sha?: unknown; repo?: RepoAccessData | null };
+  base?: { sha?: unknown; repo?: RepositoryAccess | null };
 }
 
 /** Structural view of the fields read from `pulls.listFiles` items. */
@@ -118,7 +113,7 @@ interface TreeEntryData {
 }
 
 /** Structural view of the fields read from `repos.get`. */
-interface RepoData extends RepoAccessData {
+interface RepoData extends RepositoryAccess {
   description?: unknown;
   default_branch?: unknown;
   html_url?: unknown;
@@ -157,12 +152,6 @@ function safePath(value: unknown): string | null {
 
 function positiveInt(value: number | undefined, fallback: number): number {
   return value !== undefined && Number.isInteger(value) && value > 0 ? value : fallback;
-}
-
-/** `public` only when GitHub says so in every field it sends; an `internal` repository is not. */
-function visibilityOf(repo: RepoAccessData | null | undefined): "public" | "private" {
-  const isPublic = repo?.private === false && (repo.visibility === undefined || repo.visibility === "public");
-  return isPublic ? "public" : "private";
 }
 
 /** Maps GitHub's file status (`added`, `removed`, `modified`, `renamed`, `copied`, `changed`, `unchanged`). */
@@ -302,8 +291,8 @@ export function createGitHubSource(target: GitHubTarget, options: GitHubSourceOp
     }
   };
 
-  async function checkVisibility(repository: RepoAccessData | null | undefined): Promise<"public" | "private"> {
-    const visibility = visibilityOf(repository);
+  async function checkVisibility(repository: RepositoryAccess | null | undefined): Promise<"public" | "private"> {
+    const visibility = isPublicRepository(repository) ? "public" : "private";
     if (publicOnly && visibility !== "public") throw notFoundError({ authenticated: await isAuthenticated() });
     return visibility;
   }

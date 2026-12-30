@@ -5,6 +5,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExtern
 import { LIST_EDGES } from '@/components/account/edges';
 import SignInButton from '@/components/account/SignInButton';
 import { Button } from '@/components/ui/button';
+import { Announce } from '@/components/ui/copied';
 import type { AccountFailure } from '@/lib/account-client';
 import { ACCOUNT_ERRORS } from '@/lib/account-protocol';
 import { useClientSession } from '@/lib/session-client';
@@ -85,7 +86,7 @@ export function LoadFailed({
       )}
       {/* It stays while the content loads again, so it keeps the focus if that fails too. */}
       {worthTrying && (
-        <Button type="button" variant="outline" size="sm" loading={retrying} onClick={onRetry} className="mt-2">
+        <Button type="button" variant="outline" size="sm" loading={retrying} onClick={onRetry} data-retry className="mt-2">
           {retrying ? 'Loading' : 'Try again'}
         </Button>
       )}
@@ -112,18 +113,26 @@ function useIsPast(time: number | null): boolean {
 }
 
 /**
- * "Try again" goes once the content is there. If it had the focus, the first thing of the content takes it. Call what this
- * returns together with the retry; `loaded` says that the content is on the page, `first` finds where the focus goes.
+ * "Try again" goes once the content is there, also when that came without a press. If the button had the focus, the first
+ * thing of the content takes it. Call what this returns together with the retry, because not every browser puts the focus
+ * on a button that is pressed; `loaded` says that the content is on the page, `first` finds where the focus goes.
  */
 export function useRetryFocus(loaded: boolean, first: () => HTMLElement | null | undefined): () => void {
-  const retried = useRef(false);
+  const wasThere = useRef(false);
   useEffect(() => {
-    if (!retried.current || !loaded) return;
-    retried.current = false;
-    if (document.activeElement === document.body) first()?.focus();
+    if (loaded) {
+      if (wasThere.current && document.activeElement === document.body) first()?.focus();
+      wasThere.current = false;
+      return;
+    }
+    const onFocus = (event: FocusEvent) => {
+      wasThere.current = event.target instanceof Element && event.target.closest('[data-retry]') !== null;
+    };
+    document.addEventListener('focusin', onFocus);
+    return () => document.removeEventListener('focusin', onFocus);
   }, [loaded, first]);
   return () => {
-    retried.current = true;
+    wasThere.current = true;
   };
 }
 
@@ -159,6 +168,7 @@ export function EmptyPane({ title, children }: { title: string; children: ReactN
   return (
     <div className={cn(LIST_EDGES, 'pt-[22px] pb-6')}>
       <h2 className="text-lg font-semibold tracking-[-0.005em]">{title}</h2>
+      <Announce>{title}</Announce>
       <div className="mt-1 max-w-[62ch] text-base text-foreground-soft">{children}</div>
     </div>
   );

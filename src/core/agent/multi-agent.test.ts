@@ -960,6 +960,24 @@ describe("runMultiAgentReview: titles and cost", () => {
     expect(doneEvent((await priced(provider)).events)).not.toHaveProperty("costUsd");
   });
 
+  it.each(["the verifier", "the prover"])("leaves the cost out when %s was asked and did not answer", async (who) => {
+    const answers = pricedProvider() as ScriptedProvider;
+    const isAsked = who === "the verifier" ? isVerifierRequest : isProverRequest;
+    let failed = 0;
+    const provider: LLMProvider = {
+      ...answers,
+      chat: async (request, options) => {
+        if (!isAsked(request)) return answers.chat(request, options);
+        failed += 1;
+        throw new ProviderError("overloaded");
+      },
+    };
+    const { events } = await priced(provider, fakeSandbox().provider);
+    expect(failed).toBeGreaterThan(0);
+    expect(doneEvent(events).usage.inputTokens).toBeGreaterThan(0);
+    expect(doneEvent(events)).not.toHaveProperty("costUsd");
+  });
+
   it("counts the prover's model only when the prover was asked", async () => {
     const without = await priced(pricedProvider({}, "unpriced-model"));
     expect(doneEvent(without.events).costUsd).toBeGreaterThan(0);

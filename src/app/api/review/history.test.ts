@@ -325,6 +325,30 @@ describe('a sign-in that ends while the review runs', () => {
     expect(privateKeys(app)).toEqual([]);
   });
 
+  it('keeps the review when the same person signs in again in another tab meanwhile', async () => {
+    let after = '';
+    store.after(writes('run:'), async () => {
+      after = await app.signIn(OCTOCAT, cookie);
+    });
+    const { saved, id } = await review();
+    expect(store.hasActed()).toBe(true);
+    expect(saved).toMatchObject({ id, inHistory: true });
+    expect(isStored(id)).toBe(true);
+    expect((await callRoute(app, getHistory, { cookie })).status).toBe(401);
+    expect((await history(after)).map(({ runId }) => runId)).toEqual([id]);
+  });
+
+  it('takes it back when somebody else signs in there meanwhile', async () => {
+    let after = '';
+    store.after(writes('run:'), async () => {
+      after = await app.signIn(OTHER_USER, cookie);
+    });
+    const { saved, id } = await review();
+    expect(saved).toBeNull();
+    expect(isStored(id)).toBe(false);
+    expect(await history(after)).toEqual([]);
+  });
+
   it('hands out no link either when taking the run back fails', async () => {
     store.after(writes(accountRunsKey(ACCOUNT)), async () => {
       await endSession(routeStore(), session());

@@ -3,15 +3,13 @@
  * for a finding in a list. Titles come from a model that read untrusted code, or from the author of a pull request, so they
  * are plain text everywhere.
  *
- * No imports at runtime (not even zod), so any client component may import it directly (`@/core/review/title`).
+ * No imports at runtime but plain constants (not even zod), so any client component may import it directly (`@/core/review/title`).
  */
+import { UNSAFE_IN_LINE } from "../patterns";
 import type { Finding } from "./schema";
 
 /** Longest title kept, in UTF-16 units (the `…` of a cut title included). */
 export const MAX_FINDING_TITLE_CHARS = 80;
-
-// C0 and C1 control characters, DEL, and the bidirectional controls that can reorder the text around a title.
-const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 
 /** Markdown heading, bullet and rule marks. Only before a space, so `--force`, `*args` and `-1` keep theirs. */
 const LEADING_MARKS = /^(?:[#*-]+ )+/;
@@ -38,7 +36,7 @@ export function findingHeadline(finding: Pick<Finding, "title" | "issue">): stri
 }
 
 function oneLine(text: string): string {
-  return text.replace(UNSAFE_TEXT, " ").replace(/\s+/g, " ").trim();
+  return text.replace(UNSAFE_IN_LINE, " ").replace(/\s+/g, " ").trim();
 }
 
 /** Without one final period. An ellipsis written as periods stays whole. */

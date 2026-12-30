@@ -135,7 +135,7 @@ describe.each(TEST_STORES)("deleting on %s", (_kind, create) => {
       await addComment(test.store, { ...ref, findingId: "f1", text: "A private thought", secrets: [] });
     }
     await saveAccountSettings(test.store, accountId, { reviewMode: "multi-agent" }, { stillAllowed: always });
-    await test.store.set(accountPreviewKey(accountId), { previewId: "x" }, { ttlSeconds: 900 });
+    await test.store.set(accountPreviewKey(accountId, entries[0].runId), { previewId: "x" }, { ttlSeconds: 900 });
     return entries;
   }
 

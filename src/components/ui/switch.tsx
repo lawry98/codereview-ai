@@ -11,7 +11,7 @@ function Switch({ className, ...props }: React.ComponentProps<typeof SwitchPrimi
     <SwitchPrimitive.Root
       data-slot="switch"
       className={cn(
-        "touch-target relative inline-flex h-5 w-[34px] shrink-0 items-center rounded-full border border-border-strong bg-surface-code p-0.5",
+        "touch-target relative inline-flex h-5 w-[2.125rem] shrink-0 items-center rounded-full border border-border-strong bg-surface-code p-0.5",
         "transition-colors duration-(--dur-1) ease-out disabled:cursor-not-allowed disabled:opacity-50",
         "not-disabled:hover:border-foreground not-disabled:active:bg-surface-selected",
         "data-[state=checked]:border-primary data-[state=checked]:bg-primary",

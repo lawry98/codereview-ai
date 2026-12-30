@@ -19,3 +19,16 @@ export interface WorkspaceAccount {
   /** For the keys: sets the status, or opens the finding again when it has it. Nothing for one that was not kept. */
   toggleStatus: (findingId: string, status: Exclude<FindingStatus, 'open'>) => void;
 }
+
+/** Whose review it is, for somebody who is signed in. */
+export interface ReviewOwnership {
+  isOwn: boolean;
+  /** In words, for the run details. */
+  text: ReactNode;
+  /** Why nothing can be noted or posted here, for somebody who has just signed in. In the place of the post bar. */
+  notice: ReactNode;
+  /** It was their own until they deleted it: its link leads nowhere. */
+  isDeleted: boolean;
+  /** Starts the same review again, on the start page. Null where that cannot be done. */
+  onRunAgain: (() => void) | null;
+}

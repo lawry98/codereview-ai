@@ -7,7 +7,6 @@
  */
 import { base64UrlEncode } from "../base64url";
 import { getBundledRecording } from "../demo/catalog";
-import { DEMO_RECORDING_ID_PREFIX } from "../demo/schema";
 import { InputError } from "../errors";
 import { jsonByteLength, omitPatch, type ReviewedFile } from "../source/reviewed";
 import type { KeyValueStore } from "../store/types";
@@ -19,29 +18,18 @@ import {
   type RunRecording,
 } from "./recording";
 import { sanitizeRecording, type RedactOptions, type SecretList } from "./sanitize";
+import { BUNDLED_RECORDING_PREFIX, isShareId } from "./share-id";
 
-/** Share ids: 16 random bytes as unpadded base64url (128 bits, 22 characters). */
-export const SHARE_ID_PATTERN = /^[A-Za-z0-9_-]{22}$/;
+export { BUNDLED_RECORDING_PREFIX, isShareId, SHARE_ID_PATTERN } from "./share-id";
 
 /** Random bytes in a share id. */
 export const SHARE_ID_BYTES = 16;
-
-/** Ids starting with this name a bundled demo recording (`demo-<slug>`), never a stored run. */
-export const BUNDLED_RECORDING_PREFIX = DEMO_RECORDING_ID_PREFIX;
 
 /**
  * Longest TTL on the in-memory store. Its data lives in one process, so a short cap keeps memory bounded on a
  * long-lived instance; Upstash honours the configured `SHARE_TTL_DAYS`.
  */
 export const MEMORY_STORE_MAX_TTL_SECONDS = 24 * 60 * 60;
-
-/**
- * True when `value` is a share id: `SHARE_ID_PATTERN` and not starting with `BUNDLED_RECORDING_PREFIX`, so the two
- * id spaces never overlap (a 22-character `demo-...` id always means a bundled recording).
- */
-export function isShareId(value: unknown): value is string {
-  return typeof value === "string" && SHARE_ID_PATTERN.test(value) && !value.startsWith(BUNDLED_RECORDING_PREFIX);
-}
 
 /** A new share id: 16 bytes from `crypto.getRandomValues`, base64url (22 characters, 128 bits of randomness). */
 export function createShareId(): string {

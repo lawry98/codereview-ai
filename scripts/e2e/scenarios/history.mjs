@@ -2,7 +2,7 @@
 import { EXPECTED } from "../fixtures.mjs";
 import { PHONE } from "../lib/browser.mjs";
 import { reviewsOf } from "../lib/people-context.mjs";
-import { allText, openStart, pathOf, runDetails, submitUrl, waitForPhase, waitForShareId } from "../lib/ui.mjs";
+import { allText, goBack, openStart, pathOf, runDetails, submitUrl, waitForPhase, waitForShareId } from "../lib/ui.mjs";
 
 const { storefront } = EXPECTED;
 const WEEK = 7 * 86_400_000;
@@ -86,9 +86,10 @@ export const HISTORY = [
       check.equal("no title ran as code", await page.evaluate(() => window.__pwned ?? null), null);
       check("a row has the facts of its review", ["e2e-public/storefront#418", "About $0.03", "2 handled"].every((part) => first.includes(part)), first);
       check("a review that failed says so", (await list.filter({ hasText: "projects-api#414" }).innerText()).includes("Failed"));
-      const expired = list.filter({ hasText: "Link expired" });
+      const expired = list.filter({ hasText: "No longer available" });
       check("reviews whose link has ended are there", (await expired.count()) > 0);
       check.equal("but lead nowhere", await expired.getByRole("link").count(), 0);
+      check("and the page says how long a review can be opened", (await mainText(page)).includes("Reviews stay in this list for 12 months and can be opened for 30 days."));
       check("a demo has the name of its example", (await list.filter({ hasText: "Product search endpoint" }).count()) > 0);
 
       const search = main(page).getByRole("textbox", { name: "Search reviews" }).or(main(page).getByRole("searchbox", { name: "Search reviews" }));
@@ -147,6 +148,32 @@ export const HISTORY = [
     },
   },
   {
+    name: "Reviews: Back from a review finds the list as it was",
+    async run({ check, people }) {
+      await people.fresh("full");
+      const { page, problems } = await people.visitor({ as: "octocat" });
+      await openReviews(page);
+      const period = (name) => main(page).getByRole("group", { name: "Period" }).getByRole("button", { name });
+      await period("12 months").click();
+      await main(page).getByRole("button", { name: /^e2e-public\/projects-api/ }).click();
+      await main(page).getByRole("button", { name: "Show 50 more" }).click();
+      await check.eventually("a longer list of one repository", () => rows(page).count(), 100);
+      const last = rows(page).filter({ has: page.getByRole("link") }).last();
+      const title = await last.getByRole("link").innerText();
+      await last.evaluate((row) => row.scrollIntoView({ block: "center" }));
+      const top = await page.evaluate(() => scrollY);
+      await last.getByRole("link").click();
+      await waitForPhase(page, "done");
+      await goBack(page);
+      await check.eventually("the same rows are there", () => rows(page).count(), 100);
+      check.equal("the period is the same", await period("12 months").getAttribute("aria-pressed"), "true");
+      await check.eventually("the page is where it was", async () => Math.abs((await page.evaluate(() => scrollY)) - top) < 4, true);
+      check.equal("the review that was opened has the focus", await page.evaluate(() => document.activeElement?.textContent), title);
+      check.equal("nothing of it is in the address", await page.evaluate(() => location.pathname + location.search + location.hash), "/reviews");
+      check.equal("no problems in the browser", problems, []);
+    },
+  },
+  {
     name: "Reviews: deleting one",
     async run({ check, people }) {
       await people.fresh();
@@ -161,7 +188,7 @@ export const HISTORY = [
       await row.hover();
       await row.getByRole("button", { name: /^Delete the review of e2e-public\/storefront#418/ }).click();
       const dialog = page.getByRole("dialog", { name: "Delete this review?" });
-      check("the dialog says what goes", plain(await dialog.innerText()).includes("This deletes the findings and your notes. The share link stops working for everyone. It cannot be undone."));
+      check("the dialog says what goes", plain(await dialog.innerText()).includes("This deletes the findings and your notes. The share link stops working for everyone. What you posted to GitHub stays there. This cannot be undone."));
       check.equal("Cancel has the focus", await page.evaluate(() => document.activeElement?.textContent), "Cancel");
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });

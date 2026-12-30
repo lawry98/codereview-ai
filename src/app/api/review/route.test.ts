@@ -1013,6 +1013,36 @@ describe('POST /api/review with a repository that is not public', () => {
   });
 });
 
+describe('POST /api/review keeps keys out of the live events', () => {
+  // Assembled at runtime: one key by its form, one that only its value gives away.
+  const QUOTED = ['ghp', 'Ab1'.repeat(12)].join('_');
+  const SERVER_SECRET = ['server', 'configured', 'key', 'Hy6Tg5Rf4Ed3Ws2Qa1'].join('_');
+
+  it.each([
+    ['on the key of the server', undefined],
+    ["on the visitor's own key", { provider: 'anthropic', apiKey: BYOK_KEY }],
+  ])('when the model quotes one from the code (%s)', async (_name, byok) => {
+    vi.stubEnv('GITHUB_TOKEN', SERVER_SECRET);
+    providerOverride.current = () => keyEchoingProvider(`${QUOTED} and ${SERVER_SECRET}`);
+    const response = await post({ demo: DEMO_SLUG, ...(byok === undefined ? {} : { byok }) });
+    const id = shareIdOf(response);
+    const { text, events } = await readStream(response);
+    expectWellFormed(events);
+    for (const secret of [QUOTED, SERVER_SECRET]) expect(text).not.toContain(secret);
+    expect(events.at(-1)).toMatchObject({ summary: expect.stringContaining(`${REDACTED} and ${REDACTED}`) });
+    // The page and the saved run say the same.
+    expect((await storedRun(id))?.events).toEqual(events);
+  });
+
+  it('but says nothing about a part of a secret of the server', async () => {
+    vi.stubEnv('GITHUB_TOKEN', SERVER_SECRET);
+    const start = SERVER_SECRET.slice(0, -1);
+    providerOverride.current = () => keyEchoingProvider(start);
+    const { text } = await readStream(await post({ demo: DEMO_SLUG }));
+    expect(text).toContain(start);
+  });
+});
+
 describe('POST /api/review keeps keys out of the source', () => {
   /** Matches no key-shaped pattern: only the exact value can hide it. */
   const SERVER_SECRET = ['server', 'configured', 'key', 'Hy6Tg5Rf4Ed3Ws2Qa1'].join('_');

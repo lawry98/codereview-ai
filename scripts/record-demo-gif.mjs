@@ -1,48 +1,58 @@
 /**
- * Demo recorder (`npm run demo:gif`; DECISIONS P6-plan-01..07): turns the bundled Mock recording
- * `demo-ts-sql-injection` into `docs/demo.gif`, records silent footage of the start page, the multi-agent replay and
- * `/evals` into `docs/video/*.webm`, and refreshes `docs/screenshot.png`. Every frame is a Mock (simulated) run and
- * carries an injected caption saying so.
+ * Demo recorder (`npm run demo:gif`): turns the bundled recording `demo-ts-sql-injection` into `docs/demo.gif`, records
+ * silent footage of the start page, the multi-agent replay and `/evals` into `docs/video/*.webm`, and takes
+ * `docs/screenshot.png` and the two pictures of a signed-in person in `docs/images/`. No AI model is called for any of
+ * it, and every frame carries an injected caption that says what it shows.
  *
  * Never part of the build, the gate, `npm test` or CI: it needs a browser and ffmpeg, which CI does not install.
  *
  * Steps:
- * 1. Prerequisites: Playwright from its preinstalled global install through `createRequire` (CommonJS resolution
- *    honours `NODE_PATH`; it is not a project dependency, and this script never runs `playwright install` or downloads
- *    anything), its Chromium executable, and `ffmpeg` / `ffprobe` on PATH. `--check` stops here.
- * 2. `next build` (unless `--skip-build`), then `next start` on a free port bound to 127.0.0.1, as a detached child in
- *    its own process group, with every secret-bearing variable blanked (blank values also stop Next.js from filling
- *    them from local `.env` files, and the app reads them as unset), `AI_PROVIDER=mock` and `SANDBOX_PROVIDER=off`.
- *    The whole process group (`next start` runs the server in a child process) is stopped with SIGTERM, then SIGKILL,
- *    in `finally` and on SIGINT / SIGTERM.
- * 3. Headless Chromium visits only `http://localhost:<port>` (any other request is aborted), one context per clip at
- *    1280x800. Each clip is recorded with `page.screencast` once the page and its caption are on screen, so no frame
- *    is blank or unlabelled. Per clip the script logs its duration and the offsets of its marks (for the shot list).
- * 4. ffmpeg cuts the GIF from the replay clip (two-pass palette, budget < 8,000,000 bytes with a fixed fallback
- *    ladder), written to a temporary file and renamed, so a failed run never leaves a broken GIF.
+ * 1. Prerequisites: Playwright from its preinstalled global install (never downloaded, not a project dependency), its
+ *    Chromium, OpenSSL, and `ffmpeg` / `ffprobe` on PATH. `--check` stops here.
+ * 2. The app, with the parts of the browser harness (`scripts/e2e/lib/`): a copy of the sources is built in `--work`
+ *    (unless `--skip-build`), so `.next` of the repository stays as it is, and started on 127.0.0.1 with the Mock
+ *    provider. Neither the server nor the browser can reach another machine, and nothing starts while the environment
+ *    holds a credential of the app.
+ * 3. One context per clip at 1280x800. Each clip is recorded with `page.screencast` once the page and its caption are
+ *    on screen, so no frame is blank or unlabelled. Per clip the script logs its duration and the offsets of its marks
+ *    (for the shot list).
+ * 4. The same build again, now with sign-in against a fake GitHub and a fake store, for the pictures of
+ *    `record-account-screens.mjs`.
+ * 5. ffmpeg cuts the GIF from the replay clip (two-pass palette, budget < 8,000,000 bytes with a fixed fallback
+ *    ladder). Every file is written to a temporary name and renamed, so a failed run never leaves a broken one.
  *
  * Exit codes: 0 ok; 1 a step failed (including a GIF over budget); 2 missing prerequisite or usage error.
  */
-import { execFile, spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
-import { createRequire } from "node:module";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const NEXT_BIN = path.join(ROOT, "node_modules", "next", "dist", "bin", "next");
-const BUILD_ID = path.join(ROOT, ".next", "BUILD_ID");
+import { startFakeGitHub } from "./e2e/fake-github.mjs";
+import { createSignIn } from "./e2e/fake-sign-in.mjs";
+import { buildApp, killEverything, makeCertificate, ROOT, startApp, workspace } from "./e2e/lib/app.mjs";
+import { launchBrowser, loadPlaywright } from "./e2e/lib/browser.mjs";
+import { refuseRealCredentials, SetupError, StepError } from "./e2e/lib/env.mjs";
+import {
+  ACCOUNT_CAPTION,
+  ACCOUNT_SCREENS,
+  DEMO_REPOSITORIES,
+  madeUpClient,
+  startWithAccounts,
+} from "./record-account-screens.mjs";
 
 const VIEWPORT = { width: 1280, height: 800 };
 const CAPTION = "Simulated: Mock provider, no AI model was called";
 const REPLAY_PATH = "/r/demo-ts-sql-injection";
+/** What `REPLAY_PATH` shows. `npm run record -- --live` replaces it with a run of a real model. */
+const RECORDING = "demo/recordings/ts-sql-injection.json";
 
 const OUT_GIF = "docs/demo.gif";
 const OUT_SCREENSHOT = "docs/screenshot.png";
 const OUT_VIDEO_DIR = "docs/video";
+const OUT_IMAGES_DIR = "docs/images";
 
 /** Decimal bytes (stricter than 8 MiB): one unambiguous number for this script and the docs guard test. */
 const GIF_BUDGET_BYTES = 8_000_000;
@@ -60,36 +70,34 @@ const GIF_TARGET_SECONDS = 20;
 /** The three clips are committed only when they total at most this many bytes; otherwise `/docs/video/` is ignored. */
 const FOOTAGE_BUDGET_BYTES = 20_000_000;
 
-const HEALTH_TIMEOUT_MS = 60_000;
-const STOP_GRACE_MS = 10_000;
 const STEP_TIMEOUT_MS = 90_000;
 
 const LOG_PREFIX = "[demo:gif]";
 
 const USAGE = `Usage: npm run demo:gif -- [options]
 
-Records docs/demo.gif (the multi-agent replay of the bundled Mock recording demo-ts-sql-injection), silent footage
-in docs/video/ (01-home.webm, 02-replay-multi-agent.webm, 03-evals.webm) and docs/screenshot.png. Every frame is
-simulated and labelled "${CAPTION}".
+Records docs/demo.gif (the multi-agent replay of the bundled recording demo-ts-sql-injection), silent footage in
+docs/video/ (01-home.webm, 02-replay-multi-agent.webm, 03-evals.webm), docs/screenshot.png, and two pictures of a
+signed-in person in docs/images/ (made-up account, repositories and reviews). No AI model is called, and every frame
+has a caption that says what it shows.
 
-Builds the app (next build), starts it on a free localhost port with secrets removed and AI_PROVIDER=mock, records
-with the preinstalled Playwright Chromium and converts with ffmpeg. Never run by CI, the gate or tests.
+Builds a copy of the app, starts it on this machine with the Mock provider and without any way to the network, records
+with the preinstalled Playwright Chromium and converts with ffmpeg. Never run by CI, the gate or tests. Refuses to
+start while the environment holds a credential of the app (GITHUB_TOKEN, ANTHROPIC_API_KEY, ...).
 
 Options:
-  --skip-build   reuse the existing .next build (error if .next/BUILD_ID is missing)
-  --port <n>     port for next start (default: a free port)
-  --no-footage   write only the GIF and the screenshot (docs/video/ is left as it is)
-  --check        check the prerequisites (Playwright, its Chromium, ffmpeg, ffprobe) and exit
-  --help         print this help
+  --out <dir>      write below this directory instead of the repository (for a look before you replace anything)
+  --work <dir>     where the copy of the app is built and kept (default: a directory in the system's temporary one)
+  --skip-build     use the last build in the --work directory again
+  --port <n>       port of the app (default: a free port)
+  --no-footage     leave docs/video/ as it is
+  --screens-only   only docs/screenshot.png and docs/images/
+  --check          check the prerequisites (Playwright, its Chromium, OpenSSL, ffmpeg, ffprobe) and exit
+  --help           print this help
 
 Exit codes: 0 ok; 1 a step failed (including a GIF over budget); 2 missing prerequisite or usage error.`;
 
-// --- Errors, logging ---------------------------------------------------------------------------------------------
-
-/** A missing prerequisite or a usage error: exit 2. */
-class SetupError extends Error {}
-/** A step that failed: exit 1. */
-class StepError extends Error {}
+// --- Logging -----------------------------------------------------------------------------------------------------
 
 function log(message) {
   console.log(`${LOG_PREFIX} ${message}`);
@@ -107,22 +115,36 @@ const bytes = (value) => `${value.toLocaleString("en-US")} bytes`;
 // --- Arguments ---------------------------------------------------------------------------------------------------
 
 function parseArgs(argv) {
-  const options = { help: false, check: false, skipBuild: false, footage: true, port: null };
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === "--help" || arg === "-h") options.help = true;
-    else if (arg === "--check") options.check = true;
-    else if (arg === "--skip-build") options.skipBuild = true;
-    else if (arg === "--no-footage") options.footage = false;
-    else if (arg === "--port" || arg.startsWith("--port=")) {
-      const value = arg === "--port" ? argv[(index += 1)] : arg.slice("--port=".length);
+  const options = { help: false, check: false, skipBuild: false, footage: true, screensOnly: false, port: null, out: ROOT, work: null };
+  const flags = {
+    "--help": () => (options.help = true),
+    "-h": () => (options.help = true),
+    "--check": () => (options.check = true),
+    "--skip-build": () => (options.skipBuild = true),
+    "--no-footage": () => (options.footage = false),
+    "--screens-only": () => (options.screensOnly = true),
+  };
+  const values = {
+    "--out": (value) => (options.out = path.resolve(value)),
+    "--work": (value) => (options.work = path.resolve(value)),
+    "--port": (value) => {
       const port = Number(value);
-      if (value === undefined || !/^\d+$/.test(value) || port < 1 || port > 65_535) {
-        throw new SetupError(`--port needs a port number between 1 and 65535 (got ${value ?? "nothing"})`);
+      if (!/^\d+$/.test(value) || port < 1 || port > 65_535) {
+        throw new SetupError(`--port needs a port number between 1 and 65535 (got ${value})`);
       }
       options.port = port;
+    },
+  };
+  for (let index = 0; index < argv.length; index += 1) {
+    const [name, inline] = argv[index].split(/=(.*)/s);
+    if (Object.hasOwn(flags, name) && inline === undefined) {
+      flags[name]();
+    } else if (Object.hasOwn(values, name)) {
+      const value = inline ?? argv[(index += 1)];
+      if (!value) throw new SetupError(`${name} needs a value`);
+      values[name](value);
     } else {
-      throw new SetupError(`unknown option ${arg} (see --help)`);
+      throw new SetupError(`unknown option ${argv[index]} (see --help)`);
     }
   }
   return options;
@@ -131,9 +153,9 @@ function parseArgs(argv) {
 // --- Prerequisites -----------------------------------------------------------------------------------------------
 
 /** Runs a command and resolves with its stdout; rejects with the stderr tail on failure. */
-function run(command, args, { cwd = ROOT, env = process.env } = {}) {
+function run(command, args) {
   return new Promise((resolve, reject) => {
-    execFile(command, args, { cwd, env, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile(command, args, { cwd: ROOT, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) {
         const detail = String(stderr || error.message).trim().split("\n").slice(-15).join("\n");
         reject(new StepError(`${path.basename(command)} ${args.slice(0, 3).join(" ")}... failed:\n${detail}`));
@@ -144,197 +166,21 @@ function run(command, args, { cwd = ROOT, env = process.env } = {}) {
   });
 }
 
-async function toolVersion(command) {
-  try {
-    const out = await run(command, ["-hide_banner", "-version"]);
-    return out.split("\n")[0].trim();
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Loads Playwright the only way that finds the global install here: CommonJS resolution (it honours `NODE_PATH`);
- * an ESM `import("playwright")` does not. Never installs anything.
- */
-function loadPlaywright() {
-  const require = createRequire(import.meta.url);
-  let entry;
-  try {
-    entry = require.resolve("playwright");
-  } catch {
-    throw new SetupError(
-      "Playwright is not installed where Node can find it (looked up through NODE_PATH). It is not a project " +
-        "dependency: use a machine with a global Playwright install (and NODE_PATH pointing at it).",
-    );
-  }
-  const playwright = require(entry);
-  let version = "unknown";
-  try {
-    version = JSON.parse(readFileSync(path.join(path.dirname(entry), "package.json"), "utf8")).version;
-  } catch {
-    // The version is informational only.
-  }
-  return { playwright, entry, version };
-}
-
 async function checkPrerequisites() {
-  const { playwright, entry, version } = loadPlaywright();
-  const chromiumPath = playwright.chromium.executablePath();
-  const [ffmpeg, ffprobe] = await Promise.all([toolVersion("ffmpeg"), toolVersion("ffprobe")]);
-
+  const chromium = loadPlaywright();
   log(`node ${process.version}`);
-  log(`playwright ${version} (${entry})`);
-  log(`chromium ${chromiumPath} ${existsSync(chromiumPath) ? "(found)" : "(MISSING)"}`);
-  log(`ffmpeg ${ffmpeg ?? "(MISSING)"}`);
-  log(`ffprobe ${ffprobe ?? "(MISSING)"}`);
-
+  log(`chromium ${chromium.executablePath()}`);
   const missing = [];
-  if (!existsSync(chromiumPath)) {
-    missing.push(`Playwright's Chromium (${chromiumPath}); this script never runs \`playwright install\``);
+  for (const [command, ...args] of [["ffmpeg", "-hide_banner", "-version"], ["ffprobe", "-hide_banner", "-version"], ["openssl", "version"]]) {
+    const version = await run(command, args).then(
+      (out) => out.split("\n")[0].trim(),
+      () => null,
+    );
+    log(`${command} ${version ?? "(MISSING)"}`);
+    if (version === null) missing.push(`${command} on PATH`);
   }
-  if (!ffmpeg) missing.push("ffmpeg on PATH");
-  if (!ffprobe) missing.push("ffprobe on PATH");
   if (missing.length > 0) throw new SetupError(`missing prerequisite: ${missing.join("; ")}`);
-  return { playwright };
-}
-
-// --- Child processes (build, server) -----------------------------------------------------------------------------
-
-/** Process groups started by this script (detached children lead their own group). */
-const liveGroups = new Set();
-
-/**
- * Names whose values are blanked for the server and the build: the app's secrets (AI keys, GitHub token and App,
- * Upstash, Vercel, MCP token, demo signing secret) and anything else that looks like a credential.
- */
-const SECRET_PREFIXES = /^(ANTHROPIC_|OPENAI_|GITHUB_|UPSTASH_|VERCEL_|AWS_)/;
-const SECRET_NAMES = new Set(["MCP_AUTH_TOKEN", "DEMO_SIGNING_SECRET"]);
-const SECRET_WORDS = /(^|_)(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_KEY(_ID)?|PRIVATE_KEY|CREDENTIALS?|AUTH)(_|$)/i;
-/** Every secret the app reads (`.env.example`), blanked even when unset so a local `.env` file cannot supply it. */
-const APP_SECRETS = [
-  "ANTHROPIC_API_KEY",
-  "OPENAI_API_KEY",
-  "GITHUB_TOKEN",
-  "GITHUB_APP_ID",
-  "GITHUB_APP_PRIVATE_KEY",
-  "GITHUB_APP_WEBHOOK_SECRET",
-  "UPSTASH_REDIS_REST_URL",
-  "UPSTASH_REDIS_REST_TOKEN",
-  "DEMO_SIGNING_SECRET",
-  "MCP_AUTH_TOKEN",
-  "VERCEL_TOKEN",
-  "VERCEL_ORG_ID",
-  "VERCEL_PROJECT_ID",
-  "VERCEL_OIDC_TOKEN",
-];
-const LOCAL_ENV_FILES = [".env", ".env.local", ".env.production", ".env.production.local"];
-
-function isSecretName(name) {
-  return SECRET_PREFIXES.test(name) || SECRET_NAMES.has(name) || SECRET_WORDS.test(name);
-}
-
-function hasUrlCredentials(value) {
-  try {
-    const url = new URL(value);
-    return url.username !== "" || url.password !== "";
-  } catch {
-    return false;
-  }
-}
-
-/** Secret-looking names declared in local `.env` files, which Next.js would otherwise load for unset variables. */
-function localEnvSecretNames() {
-  const names = [];
-  for (const file of LOCAL_ENV_FILES) {
-    const full = path.join(ROOT, file);
-    if (!existsSync(full)) continue;
-    for (const line of readFileSync(full, "utf8").split("\n")) {
-      const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
-      if (match && isSecretName(match[1])) names.push(match[1]);
-    }
-  }
-  return names;
-}
-
-/**
- * The environment for `next build` and `next start`: `process.env` with every secret-bearing value blanked. Blank, not
- * deleted: Next.js only fills variables from `.env` files when they are undefined, and the app treats blank as unset.
- */
-function serverEnv() {
-  const env = { ...process.env };
-  const blank = new Set([...APP_SECRETS, ...localEnvSecretNames()]);
-  for (const [name, value] of Object.entries(env)) {
-    if (isSecretName(name) || hasUrlCredentials(value ?? "")) blank.add(name);
-  }
-  for (const name of blank) env[name] = "";
-  delete env.NODE_ENV; // next build / next start set it themselves.
-  env.AI_PROVIDER = "mock";
-  env.SANDBOX_PROVIDER = "off";
-  env.NEXT_TELEMETRY_DISABLED = "1";
-  return env;
-}
-
-/** Spawns `node <next> ...args` detached (its own process group), tracked for cleanup. */
-function spawnNext(args, env, stdio) {
-  const child = spawn(process.execPath, [NEXT_BIN, ...args], { cwd: ROOT, env, stdio, detached: true });
-  if (child.pid !== undefined) liveGroups.add(child.pid);
-  child.on("exit", () => {
-    if (child.pid !== undefined && !groupAlive(child.pid)) liveGroups.delete(child.pid);
-  });
-  return child;
-}
-
-function groupAlive(pgid) {
-  try {
-    process.kill(-pgid, 0);
-    return true;
-  } catch (error) {
-    return error.code === "EPERM";
-  }
-}
-
-function signalGroup(pgid, signal) {
-  try {
-    process.kill(-pgid, signal);
-  } catch {
-    // Already gone.
-  }
-}
-
-async function waitGroupGone(pgid, timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
-  while (groupAlive(pgid)) {
-    if (Date.now() > deadline) return false;
-    await sleep(100);
-  }
-  return true;
-}
-
-/** SIGTERM to the whole process group, SIGKILL after the grace period; resolves once no member is left. */
-async function stopGroup(pgid, label) {
-  if (!groupAlive(pgid)) {
-    liveGroups.delete(pgid);
-    return;
-  }
-  signalGroup(pgid, "SIGTERM");
-  if (!(await waitGroupGone(pgid, STOP_GRACE_MS))) {
-    warn(`${label} (process group ${pgid}) ignored SIGTERM for ${STOP_GRACE_MS / 1000} s: sending SIGKILL`);
-    signalGroup(pgid, "SIGKILL");
-    await waitGroupGone(pgid, 5_000);
-  }
-  liveGroups.delete(pgid);
-}
-
-async function runBuild(env) {
-  log("next build ...");
-  const child = spawnNext(["build"], env, "inherit");
-  const code = await new Promise((resolve) => {
-    child.on("error", () => resolve(-1));
-    child.on("exit", (exitCode, signal) => resolve(signal ? -1 : exitCode));
-  });
-  if (child.pid !== undefined) await stopGroup(child.pid, "next build"); // stray build workers, if any
-  if (code !== 0) throw new StepError(`next build failed (exit ${code})`);
+  return chromium;
 }
 
 function getFreePort() {
@@ -349,71 +195,27 @@ function getFreePort() {
   });
 }
 
-function isPortFree(port) {
-  return new Promise((resolve) => {
-    const server = net.createServer();
-    server.unref();
-    server.once("error", () => resolve(false));
-    server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
-  });
-}
-
-/** Starts `next start` and waits for `GET /api/health` 200. Returns the server handle. */
-async function startServer(port, env) {
-  const child = spawnNext(["start", "-p", String(port), "-H", "127.0.0.1"], env, ["ignore", "pipe", "pipe"]);
-  const output = [];
-  const keep = (chunk) => {
-    output.push(...String(chunk).split("\n").filter(Boolean));
-    if (output.length > 40) output.splice(0, output.length - 40);
+/**
+ * What the replay has to show, from the recording itself. Made by the Mock provider, it is simulated and always has
+ * duplicates; made by a real model, it may have none, and the caption names that model.
+ */
+function readRecording() {
+  const { simulated, model, events } = JSON.parse(readFileSync(path.join(ROOT, RECORDING), "utf8"));
+  const verdicts = events.filter(({ type }) => type === "verdict");
+  return {
+    simulated,
+    caption: simulated ? CAPTION : `Replay of a recorded run with ${model}`,
+    found: events.some(({ type }) => type === "finding"),
+    merged: verdicts.some(({ stage }) => stage === "merge"),
+    verified: verdicts.some(({ stage }) => stage === "verify"),
+    leftOut: verdicts.some(({ decision }) => decision === "dropped"),
+    kept: verdicts.filter(({ decision }) => decision === "kept").length,
   };
-  child.stdout.on("data", keep);
-  child.stderr.on("data", keep);
-  let exited = null;
-  child.on("exit", (code, signal) => {
-    exited = signal ?? code;
-  });
-  const server = { pgid: child.pid, port, output };
-
-  const base = `http://localhost:${port}`;
-  const deadline = Date.now() + HEALTH_TIMEOUT_MS;
-  for (;;) {
-    if (exited !== null) {
-      throw new StepError(`next start exited early (${exited}):\n${output.slice(-15).join("\n")}`);
-    }
-    try {
-      const response = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(2_000) });
-      if (response.status === 200) break;
-    } catch {
-      // Not listening yet.
-    }
-    if (Date.now() > deadline) {
-      throw new StepError(
-        `GET /api/health did not answer 200 within ${HEALTH_TIMEOUT_MS / 1000} s:\n${output.slice(-15).join("\n")}`,
-      );
-    }
-    await sleep(250);
-  }
-  log(`server ready on ${base} (process group ${server.pgid})`);
-  return server;
-}
-
-async function stopServer(server) {
-  if (!server || server.pgid === undefined || server.stopped) return;
-  server.stopped = true;
-  await stopGroup(server.pgid, "next start");
-  const free = await isPortFree(server.port);
-  if (groupAlive(server.pgid) || !free) {
-    throw new StepError(`the server did not stop: process group ${server.pgid}, port ${server.port} free: ${free}`);
-  }
-  log(`server stopped (process group ${server.pgid} gone, port ${server.port} free)`);
 }
 
 // --- Browser helpers (run in the page) ---------------------------------------------------------------------------
 
-/**
- * Init script: a small fixed caption on every page, re-added if a re-render removes it. Truthful in every frame:
- * the server runs with `AI_PROVIDER=mock` and no keys.
- */
+/** Init script: a small fixed caption on every page, re-added if a re-render removes it. */
 function addCaption(text) {
   const id = "__demo-simulated-caption";
   const add = () => {
@@ -505,11 +307,13 @@ const SHEET = 'aside[aria-label="Review summary"]';
 /** A dispatched click: no mouse pointer, so no hover styles anywhere in the footage. */
 const click = (locator) => locator.dispatchEvent("click");
 
+/** `caption` and `play` get what `readRecording` found out. */
 const CLIPS = [
   {
     file: "01-home.webm",
     title: "home: the start page and its examples",
     footageOnly: true,
+    caption: startPageCaption,
     async open(page, base) {
       await openPage(page, base, "/", '[data-file] [data-line]');
     },
@@ -536,11 +340,12 @@ const CLIPS = [
     file: "02-replay-multi-agent.webm",
     title: "replay: demo-ts-sql-injection (multi-agent)",
     footageOnly: false,
+    caption: ({ caption }) => caption,
     async open(page, base) {
       // The page opens on the finished review; the replay starts on camera.
       await openPage(page, base, REPLAY_PATH, `${REVIEW}[data-phase="done"]`);
     },
-    async play(page, mark) {
+    async play(page, mark, recording) {
       const waitFor = (selector, name) =>
         page
           .locator(selector)
@@ -552,15 +357,15 @@ const CLIPS = [
       await page.locator(`${REVIEW}[data-phase="running"]`).waitFor({ timeout: STEP_TIMEOUT_MS });
 
       const verdicts = Promise.all([
-        waitFor('[data-verdict="merged"]', "first verdict (merge)"),
-        waitFor('[data-verdict="verified"]', "first verifier verdict"),
+        recording.merged && waitFor('[data-verdict="merged"]', "first verdict (merge)"),
+        recording.verified && waitFor('[data-verdict]:not([data-verdict="merged"])', "first verifier verdict"),
       ]);
       const finished = waitFor(`${REVIEW}[data-phase="done"]`, "done");
       for (const pending of [verdicts, finished]) pending.catch(() => {}); // awaited below: no unhandled rejection
 
       // Four reviewers at work on the left; the first finding opens under its lines on the right.
       await waitFor("[data-reviewer]:nth-child(4)", "four specialists started");
-      await waitFor(`${SHEET} li[data-finding-id]`, "first finding");
+      if (recording.found) await waitFor(`${SHEET} li[data-finding-id]`, "first finding");
       await sleep(4_000);
 
       // What they are doing: their steps, tool calls and results.
@@ -575,14 +380,14 @@ const CLIPS = [
       await sleep(2_500);
 
       // The result, one finding after the other: the list and the source move together.
-      await page.keyboard.press("j");
-      mark("second finding");
-      await sleep(2_200);
-      await page.keyboard.press("j");
-      mark("third finding");
-      await sleep(2_200);
+      for (const name of ["second finding", "third finding"].slice(0, Math.max(0, recording.kept - 1))) {
+        await page.keyboard.press("j");
+        mark(name);
+        await sleep(2_200);
+      }
 
-      // The duplicates that were merged away, each with its reason.
+      // The duplicates that were merged away and the findings that were dropped, each with its reason.
+      if (!recording.leftOut) return;
       const leftOut = page.locator(`${SHEET} details`, { hasText: "Left out" });
       await leftOut.evaluate((element) => {
         element.open = true;
@@ -595,8 +400,10 @@ const CLIPS = [
   },
   {
     file: "03-evals.webm",
+    // With published results this stops here: then the clip, its caption and the video script need another look.
     title: "evals: no results published yet, suite, methodology",
     footageOnly: true,
+    caption: () => CAPTION,
     async open(page, base) {
       await openPage(page, base, "/evals", '[data-testid="eval-no-results"]');
     },
@@ -613,27 +420,29 @@ const CLIPS = [
   },
 ];
 
-function contextOptions() {
-  return {
+/** The start page calls no model either way, but its examples say "Simulated" only as long as the recordings are. */
+function startPageCaption({ simulated }) {
+  return simulated ? CAPTION : "Demo pull requests with planted bugs";
+}
+
+/** A context that only reaches the local server; any other request is aborted and reported. */
+async function newContext(browser, base, blocked, caption) {
+  const context = await browser.newContext({
+    baseURL: base,
     viewport: VIEWPORT,
     deviceScaleFactor: 1,
     colorScheme: "light",
     locale: "en-US",
     timezoneId: "UTC",
     serviceWorkers: "block",
-  };
-}
-
-/** A context that only reaches the local server; any other request is aborted and reported. */
-async function newContext(browser, base, blocked) {
-  const context = await browser.newContext(contextOptions());
+  });
   await context.route("**/*", (route) => {
     const url = route.request().url();
     if (url === base || url.startsWith(`${base}/`)) return route.continue();
     blocked.add(url);
     return route.abort();
   });
-  await context.addInitScript(addCaption, CAPTION);
+  await context.addInitScript(addCaption, caption);
   return context;
 }
 
@@ -644,8 +453,8 @@ async function probeDuration(file) {
   return value;
 }
 
-async function recordClip(browser, base, clip, tmp, blocked) {
-  const context = await newContext(browser, base, blocked);
+async function recordClip(browser, base, clip, recording, tmp, blocked) {
+  const context = await newContext(browser, base, blocked, clip.caption(recording));
   const page = await context.newPage();
   const pageErrors = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -655,7 +464,7 @@ async function recordClip(browser, base, clip, tmp, blocked) {
     await page.screencast.start({ path: file, size: VIEWPORT });
     const t0 = performance.now();
     const marks = [];
-    await clip.play(page, (name) => marks.push({ name, at: (performance.now() - t0) / 1000 }));
+    await clip.play(page, (name) => marks.push({ name, at: (performance.now() - t0) / 1000 }), recording);
     await page.screencast.stop();
     const duration = await probeDuration(file);
     if (pageErrors.length > 0) warn(`${clip.file}: page errors: ${pageErrors.join(" | ")}`);
@@ -669,16 +478,21 @@ async function recordClip(browser, base, clip, tmp, blocked) {
   }
 }
 
-/** `docs/screenshot.png`: the start page with an example and its diff (caption included). */
-async function takeScreenshot(browser, base, tmp, blocked) {
-  const context = await newContext(browser, base, blocked);
+/** A picture of a page that `open` has brought into the right state. `before` prepares the context (signing in). */
+async function takePicture(browser, base, { file, caption, open, before }, tmp, blocked) {
+  const context = await newContext(browser, base, blocked, caption);
   try {
+    await before?.(context);
     const page = await context.newPage();
-    await openPage(page, base, "/", "[data-file] [data-line]");
+    await open(page);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    await page.locator("#__demo-simulated-caption").waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
     await sleep(400);
-    const file = path.join(tmp, "screenshot.png");
-    await page.screenshot({ path: file });
-    return file;
+    const target = path.join(tmp, file);
+    await page.screenshot({ path: target });
+    return target;
   } finally {
     await context.close();
   }
@@ -689,8 +503,8 @@ async function takeScreenshot(browser, base, tmp, blocked) {
 const partialFiles = new Set();
 
 /** Copies into place through a temporary file in the destination directory and a rename (never a half-written file). */
-async function publish(source, destination) {
-  const target = path.join(ROOT, destination);
+async function publish(source, out, destination) {
+  const target = path.join(out, destination);
   await mkdir(path.dirname(target), { recursive: true });
   const partial = path.join(path.dirname(target), `.${path.basename(target)}.partial-${process.pid}`);
   partialFiles.add(partial);
@@ -761,95 +575,106 @@ async function probeGif(file) {
 
 // --- Main --------------------------------------------------------------------------------------------------------
 
-const state = { browser: null, server: null, tmp: null };
-let cleanupPromise = null;
+/** Undone in reverse order, however the run ends. */
+const started = [];
 
-/** Idempotent: closes the browser, stops the server's process group, removes temporary files. */
-function cleanup() {
-  cleanupPromise ??= (async () => {
-    if (state.browser) {
-      await Promise.race([state.browser.close().catch(() => {}), sleep(10_000)]);
-      state.browser = null;
-    }
-    try {
-      await stopServer(state.server);
-    } catch (error) {
-      console.error(`${LOG_PREFIX} ${error.message}`);
+async function cleanup() {
+  for (const stop of started.splice(0).reverse()) {
+    await stop().catch((error) => {
+      warn(error.message);
       process.exitCode = 1;
-    }
-    for (const pgid of [...liveGroups]) await stopGroup(pgid, "child process");
-    for (const file of partialFiles) await rm(file, { force: true });
-    if (state.tmp) await rm(state.tmp, { recursive: true, force: true });
-  })();
-  return cleanupPromise;
+    });
+  }
+  for (const file of partialFiles) await rm(file, { force: true });
 }
 
-async function record(options, playwright) {
-  if (options.skipBuild && !existsSync(BUILD_ID)) {
-    throw new SetupError("--skip-build needs an existing build, but .next/BUILD_ID is missing (run without it)");
-  }
-  if (options.port !== null && !(await isPortFree(options.port))) {
-    throw new StepError(`port ${options.port} is already in use`);
-  }
-  const env = serverEnv();
-  if (options.skipBuild) log("--skip-build: reusing the existing .next build");
-  else await runBuild(env);
+async function stopNow(stop) {
+  started.splice(started.indexOf(stop), 1);
+  await stop();
+}
 
+async function record(options, chromium) {
+  refuseRealCredentials();
+  const recording = readRecording();
+  if (!recording.simulated) log(`${RECORDING} is a real run: the text around the media in the docs has to say so, too`);
+
+  const space = workspace(ROOT, options.work ?? path.join(os.tmpdir(), "codereview-ai-demo"));
+  if (options.skipBuild) log(`--skip-build: using the last build in ${space.app}`);
+  else {
+    log(`next build in ${space.app} ...`);
+    await buildApp(space);
+  }
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "codereview-demo-"));
+  started.push(() => rm(tmp, { recursive: true, force: true }));
+
+  const client = madeUpClient();
+  const tls = await makeCertificate(space);
+  const fake = await startFakeGitHub({ tls, signIn: createSignIn(client), repositories: DEMO_REPOSITORIES });
+  started.push(fake.close);
+  const browser = await launchBrowser(chromium, fake);
+  started.push(() => browser.close());
   const port = options.port ?? (await getFreePort());
-  state.tmp = await mkdtemp(path.join(os.tmpdir(), "codereview-demo-"));
-  state.server = await startServer(port, env);
-  const base = `http://localhost:${port}`;
-
-  state.browser = await playwright.chromium.launch({
-    channel: "chromium",
-    headless: true,
-    handleSIGINT: false,
-    handleSIGTERM: false,
-    handleSIGHUP: false,
-  });
   const blocked = new Set();
+
+  // The app as it is for everybody, without sign-in.
+  const app = await startApp(space, { port, fake, settings: {}, madeUp: [] });
+  started.push(app.stop);
+  log(`app ready on ${app.base}`);
   const clips = [];
   for (const clip of CLIPS) {
-    if (clip.footageOnly && !options.footage) continue;
-    clips.push(await recordClip(state.browser, base, clip, state.tmp, blocked));
+    if (options.screensOnly || (clip.footageOnly && !options.footage)) continue;
+    clips.push(await recordClip(browser, app.base, clip, recording, tmp, blocked));
   }
-  const screenshot = await takeScreenshot(state.browser, base, state.tmp, blocked);
-  await state.browser.close();
-  state.browser = null;
-  await stopServer(state.server);
+  const pictures = [];
+  const screenshot = {
+    file: "screenshot.png",
+    caption: startPageCaption(recording),
+    open: (page) => openPage(page, app.base, "/", "[data-file] [data-line]"),
+  };
+  pictures.push({ to: OUT_SCREENSHOT, from: await takePicture(browser, app.base, screenshot, tmp, blocked) });
+  await stopNow(app.stop);
+
+  // The same build with sign-in, on the same port.
+  const accounts = await startWithAccounts(space, { port, fake, client });
+  started.push(accounts.stop);
+  log(`app with sign-in ready on ${accounts.base}`);
+  for (const { file, open } of ACCOUNT_SCREENS) {
+    const picture = { file, caption: ACCOUNT_CAPTION, open: (page) => open(page, accounts), before: accounts.signIn };
+    pictures.push({ to: `${OUT_IMAGES_DIR}/${file}`, from: await takePicture(browser, accounts.base, picture, tmp, blocked) });
+  }
+  await stopNow(accounts.stop);
   if (blocked.size > 0) warn(`aborted ${blocked.size} request(s) to other hosts: ${[...blocked].join(", ")}`);
 
-  const replay = clips.find((clip) => clip.file === "02-replay-multi-agent.webm");
-  const expected = ["four specialists started", "first verdict (merge)", "done", "left out open"];
-  const missing = expected.filter((name) => !replay.marks.some((entry) => entry.name === name));
-  if (missing.length > 0) throw new StepError(`the replay clip is missing: ${missing.join(", ")}`);
-
-  const gif = await makeGif(replay, state.tmp);
-  const gifInfo = await probeGif(gif.path);
-  const gifBytes = await publish(gif.path, OUT_GIF);
-  log(
-    `${OUT_GIF}: ${gifInfo.width}x${gifInfo.height}, ${gif.fps} fps, ${gifInfo.frames} frames, ` +
-      `${seconds(gifInfo.duration)} (from ${seconds(gif.start)} of the replay clip at ${gif.speed}x), ${bytes(gifBytes)}`,
-  );
-  const screenshotBytes = await publish(screenshot, OUT_SCREENSHOT);
-  log(`${OUT_SCREENSHOT}: ${VIEWPORT.width}x${VIEWPORT.height}, ${bytes(screenshotBytes)}`);
-
-  if (options.footage) {
-    let total = 0;
-    for (const clip of clips) {
-      const size = await publish(clip.path, `${OUT_VIDEO_DIR}/${clip.file}`);
-      total += size;
-      log(`${OUT_VIDEO_DIR}/${clip.file}: ${seconds(clip.duration)}, ${bytes(size)}`);
-    }
-    log(`footage total: ${bytes(total)} (commit budget <= ${bytes(FOOTAGE_BUDGET_BYTES)})`);
-    if (total > FOOTAGE_BUDGET_BYTES) {
-      warn(
-        `the footage is over the commit budget: add /${OUT_VIDEO_DIR}/ to .gitignore and do not commit the clips ` +
-          "(regenerate them with npm run demo:gif)",
-      );
-    }
-  } else {
-    log("--no-footage: docs/video/ left as it is");
+  const { out } = options;
+  if (!options.screensOnly) {
+    const replay = clips.find((clip) => clip.file === "02-replay-multi-agent.webm");
+    const gif = await makeGif(replay, tmp);
+    const gifInfo = await probeGif(gif.path);
+    const gifBytes = await publish(gif.path, out, OUT_GIF);
+    log(
+      `${OUT_GIF}: ${gifInfo.width}x${gifInfo.height}, ${gif.fps} fps, ${gifInfo.frames} frames, ` +
+        `${seconds(gifInfo.duration)} (from ${seconds(gif.start)} of the replay clip at ${gif.speed}x), ${bytes(gifBytes)}`,
+    );
+  }
+  for (const { from, to } of pictures) {
+    log(`${to}: ${VIEWPORT.width}x${VIEWPORT.height}, ${bytes(await publish(from, out, to))}`);
+  }
+  if (options.screensOnly || !options.footage) {
+    log(`${OUT_VIDEO_DIR}/ left as it is`);
+    return;
+  }
+  let total = 0;
+  for (const clip of clips) {
+    const size = await publish(clip.path, out, `${OUT_VIDEO_DIR}/${clip.file}`);
+    total += size;
+    log(`${OUT_VIDEO_DIR}/${clip.file}: ${seconds(clip.duration)}, ${bytes(size)}`);
+  }
+  log(`footage total: ${bytes(total)} (commit budget <= ${bytes(FOOTAGE_BUDGET_BYTES)})`);
+  if (total > FOOTAGE_BUDGET_BYTES) {
+    warn(
+      `the footage is over the commit budget: add /${OUT_VIDEO_DIR}/ to .gitignore and do not commit the clips ` +
+        "(regenerate them with npm run demo:gif)",
+    );
   }
 }
 
@@ -857,47 +682,38 @@ async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
     console.log(USAGE);
-    return 0;
+    return;
   }
-  const { playwright } = await checkPrerequisites();
+  const chromium = await checkPrerequisites();
   if (options.check) {
     log("prerequisites ok");
-    return 0;
+    return;
   }
-  await record(options, playwright);
+  await record(options, chromium);
   log("done");
-  return 0;
 }
 
+// Last resort, also after an uncaught error: never leave a server running.
+process.on("exit", killEverything);
 let interrupted = false;
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
     const code = signal === "SIGINT" ? 130 : 143;
     if (interrupted) process.exit(code);
     interrupted = true;
-    console.error(`${LOG_PREFIX} ${signal}: stopping the browser and the server ...`);
+    console.error(`${LOG_PREFIX} ${signal}: stopping the browser and the servers ...`);
     cleanup().finally(() => process.exit(code));
   });
 }
-// Last resort if the process exits without cleanup (e.g. an uncaught error): never leave a server running.
-process.on("exit", () => {
-  for (const pgid of liveGroups) signalGroup(pgid, "SIGKILL");
-});
 
-let exitCode = 0;
 try {
-  exitCode = await main();
+  await main();
 } catch (error) {
   if (!interrupted) {
-    exitCode = error instanceof SetupError ? 2 : 1;
-    console.error(`${LOG_PREFIX} error: ${error instanceof Error ? error.message : String(error)}`);
-    if (!(error instanceof SetupError || error instanceof StepError) && error instanceof Error && error.stack) {
-      console.error(error.stack);
-    }
+    process.exitCode = error instanceof SetupError ? 2 : 1;
+    const known = error instanceof SetupError || error instanceof StepError;
+    console.error(`${LOG_PREFIX} error:`, known ? error.message : error);
   }
 } finally {
-  if (!interrupted) {
-    await cleanup();
-    process.exit(process.exitCode && exitCode === 0 ? process.exitCode : exitCode);
-  }
+  if (!interrupted) await cleanup();
 }

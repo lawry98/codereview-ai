@@ -23,7 +23,7 @@ export interface TestStore {
    * Starts all of `work` and lets one request to the store through at a time. Which one is next depends on `seed`, so
    * the same seed gives the same order. Each gets a client of its own, as on different server instances: the Upstash
    * SDK sends what one client does at the same moment as one request. Such a request can be one half of an operation
-   * (`HSET`, then `EXPIRE`).
+   * (`INCR`, then `EXPIRE`).
    */
   interleave: <T>(
     seed: number,

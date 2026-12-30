@@ -5,7 +5,7 @@ import userAccess from '@/core/github/__fixtures__/user-access.json';
 import { createFixtureFetch, type GitHubFixture } from '@/core/github/fixtures';
 import { installAccounts, type TestAccounts } from '@/test/account-fixtures';
 
-import { callRoute } from '../testing';
+import { callRoute, WEBHOOK_ENV } from '../testing';
 import { GET } from './route';
 
 let app: TestAccounts;
@@ -39,6 +39,15 @@ describe('GET /api/account/repositories', () => {
       installUrl: 'https://github.com/apps/codereview-ai/installations/new',
     });
     expect(text).not.toMatch(/billing-secrets|handbook|Never show/);
+  });
+
+  it('says whether the App also reviews pull requests by itself', async () => {
+    expect((await list()).body.automaticReviews).toBe(false);
+    app.restore();
+    await start(WEBHOOK_ENV);
+    const { body, text } = await list();
+    expect(body.automaticReviews).toBe(true);
+    for (const secret of Object.values(WEBHOOK_ENV)) expect(text).not.toContain(secret);
   });
 
   it('has no address of the App without its name', async () => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { Severity } from '@/core/review/schema';
 import type { ReviewTarget } from '@/core/source/types';
@@ -25,6 +25,7 @@ import RunDetails from '@/components/workspace/RunDetails';
 import RunStatusBlock from '@/components/workspace/RunStatusBlock';
 import SheetTools from '@/components/workspace/SheetTools';
 import Splitter from '@/components/workspace/Splitter';
+import type { Handled } from '@/components/workspace/handled';
 import { useModule } from '@/components/workspace/use-module';
 import { usePlantedBugs } from '@/components/workspace/use-planted-bugs';
 import {
@@ -35,7 +36,7 @@ import {
 } from '@/components/workspace/use-selection';
 import { useSheetWidth } from '@/components/workspace/use-sheet-width';
 import { useShortcuts, useShortcutsEnabled } from '@/components/workspace/use-shortcuts';
-import type { WorkspaceAccount } from '@/components/workspace/workspace-account';
+import type { ReviewOwnership, WorkspaceAccount } from '@/components/workspace/workspace-account';
 import { DESKTOP_QUERY } from '@/hooks/use-media-query';
 import { SEVERITY_LABELS } from '@/lib/categories';
 import { formatShortLocation, pluralise } from '@/lib/format';
@@ -137,7 +138,7 @@ export default function ReviewWorkspace({
 
   // What the owner of this review sees besides it. Null for everybody else, and until it is there.
   const [account, setAccount] = useState<WorkspaceAccount | null>(null);
-  const [listed, setListed] = useState<ReactNode>(null);
+  const [ownership, setOwnership] = useState<ReviewOwnership | null>(null);
 
   const [filters, setFilters] = useState<FindingFilters>(NO_FILTERS);
   // The statuses as they were when a filter last changed: a finding that is resolved while only open ones are listed
@@ -206,6 +207,7 @@ export default function ReviewWorkspace({
   /* ---- Selection ---- */
 
   const [reveal, setReveal] = useState<Reveal | null>(null);
+  const focusInNote = useRef(false);
   /** The last address this component has dealt with: its own changes, and those of Back and links once handled. */
   const handledHash = useRef<string | null>(null);
 
@@ -307,8 +309,16 @@ export default function ReviewWorkspace({
     }
     const row = findRow(listRef.current, selectedId);
     if (row !== null) scrollSheetTo(sheetRef.current, row);
-    // After the browser has restored the scroll position it kept for this entry.
-    requestAnimationFrame(() => scrollSourceTo(paneRef.current, selectedId));
+    const had = document.activeElement;
+    const wasInNote = focusInNote.current;
+    // After the browser has restored the scroll position it kept for this entry. It also takes the focus away then,
+    // because the finding in the address is nothing that can have it.
+    requestAnimationFrame(() => {
+      scrollSourceTo(paneRef.current, selectedId);
+      // Whoever was in the note of the finding before goes on in this one.
+      if (wasInNote && focusedNote(paneRef.current) !== selectedId) focusNote(paneRef.current, selectedId);
+      else if (document.activeElement === document.body && had instanceof HTMLElement) had.focus({ preventScroll: true });
+    });
   }, [hashId, selectedId, model.leftOut]);
 
   // Findings of a new run get the same ids: a selection from before must not pick one of them as it lands.
@@ -399,17 +409,19 @@ export default function ReviewWorkspace({
     }
   };
 
+  /** The finding that has the focus, in the list or in the source. It need not be the selected one. */
+  const markCurrent = (status: Handled) => {
+    const id = focusedFinding(listRef.current, paneRef.current) ?? selectedId;
+    if (id !== null) account?.toggleStatus(id, status);
+  };
+
   useShortcuts(shortcutsEnabled, {
     j: () => void stepByKey(1),
     k: () => void stepByKey(-1),
     c: () => void copySelected(),
     a: toggleActivity,
     '?': showShortcuts,
-    ...(account !== null &&
-      selectedId !== null && {
-        r: () => account.toggleStatus(selectedId, 'resolved'),
-        d: () => account.toggleStatus(selectedId, 'dismissed'),
-      }),
+    ...(account !== null && { r: () => markCurrent('resolved'), d: () => markCurrent('dismissed') }),
   });
 
   /* ---- Focus ---- */
@@ -440,8 +452,12 @@ export default function ReviewWorkspace({
     });
   const sheetActions: ReviewWorkspaceProps['actions'] = {
     ...actions,
+    // On the page of one's own review, "your own code" would be somebody else's words.
+    newReview: ownership?.isOwn ? { ...actions.newReview, label: 'New review' } : actions.newReview,
     onReplay: startOver(actions.onReplay),
-    onRunAgain: startOver(actions.onRunAgain),
+    onRunAgain: startOver(
+      actions.onRunAgain ?? (ownership?.isOwn && model.phase === 'failed' ? (ownership.onRunAgain ?? undefined) : undefined),
+    ),
   };
 
   const finished = model.phase === 'done' || model.phase === 'stopped_early';
@@ -470,11 +486,11 @@ export default function ReviewWorkspace({
           // Its edge is a shadow inside it, not a border, so the selected row can cover it.
           'lg:shadow-[inset_-1px_0_0_var(--border)]',
           // Focus must not land under the tool row and the filters, which stick inside the sheet.
-          'lg:scroll-pt-[calc(var(--bars)+2*var(--panebar-h))]',
+          'lg:scroll-pt-[calc(var(--bars)+var(--tools-h,var(--panebar-h))+var(--panebar-h))]',
           account?.sheet != null && 'lg:scroll-pb-11',
         )}
       >
-        <SheetTools running={running} offerRunAgain={finished} shareId={shareId} actions={sheetActions} />
+        <SheetTools running={running} offerRunAgain={finished} shareId={ownership?.isDeleted ? null : shareId} actions={sheetActions} />
         {replayError !== null && (
           <p role="alert" className="shrink-0 px-4 pt-3 text-sm text-destructive md:px-5">
             {replayError}
@@ -487,6 +503,7 @@ export default function ReviewWorkspace({
           source={source}
           playback={playback}
           saved={saved}
+          isOwn={ownership?.isOwn}
         />
         {model.live !== null && (
           <RunStatusBlock
@@ -549,6 +566,7 @@ export default function ReviewWorkspace({
           <EmptyList model={model} filtered={filtered} spaced={!anyFinding} onClear={clearFilters} />
         )}
         {account?.sheet}
+        {!running && ownership?.notice}
         <div className="shrink-0 pt-2 pr-2.5 pb-5 pl-2 empty:hidden md:pr-3.5 md:pl-3">
           <LeftOutList
             leftOut={model.leftOut}
@@ -558,7 +576,12 @@ export default function ReviewWorkspace({
             onOpenChange={setLeftOutOpen}
             onOpenFinding={openFinding}
           />
-          <RunDetails model={model} saved={saved} notSaved={notSaved} listed={listed} />
+          <RunDetails
+            model={model}
+            saved={saved}
+            notSaved={notSaved || ownership?.isDeleted}
+            listed={ownership?.text}
+          />
         </div>
         <div className="mt-auto shrink-0 px-4 pt-4 pb-3.5 md:px-5 pointer-coarse:max-lg:hidden">
           {/* Nobody presses a key on a screen without a keyboard. */}
@@ -576,6 +599,12 @@ export default function ReviewWorkspace({
       <section
         ref={paneRef}
         aria-label="Source"
+        onFocus={() => {
+          focusInNote.current = focusedNote(paneRef.current) !== null;
+        }}
+        onBlur={() => {
+          focusInNote.current = false;
+        }}
         onKeyDown={(event) => {
           if (event.key !== 'Escape' || event.defaultPrevented) return;
           const id = (event.target as Element).closest('[data-finding-id]')?.getAttribute('data-finding-id');
@@ -617,6 +646,7 @@ export default function ReviewWorkspace({
               selectedId={selectedId}
               onSelect={selectInSource}
               running={running}
+              failed={model.phase === 'failed'}
               wrap={wrap}
               order={ranHere ? 'path' : 'severity'}
               account={account}
@@ -698,7 +728,7 @@ export default function ReviewWorkspace({
           mode={model.multiAgent ? 'multi-agent' : 'single-agent'}
           inHistory={inHistory}
           onChange={setAccount}
-          onListed={setListed}
+          onOwnership={setOwnership}
           onSay={say}
         />
       )}
@@ -790,6 +820,17 @@ const findLeftOutRow = (sheet: HTMLElement | null, id: string) => byFindingId(sh
 /** The finding of the row that holds `element`. */
 function rowId(list: HTMLElement | null, element: Element | null): string | null {
   if (element === null || !list?.contains(element)) return null;
+  return element.closest('[data-finding-id]')?.getAttribute('data-finding-id') ?? null;
+}
+
+/** The finding whose row, line or note has the focus. */
+function focusedFinding(list: HTMLElement | null, pane: HTMLElement | null): string | null {
+  return rowId(list, document.activeElement) ?? focusedNote(pane);
+}
+
+function focusedNote(pane: HTMLElement | null): string | null {
+  const element = document.activeElement;
+  if (element === null || !pane?.contains(element)) return null;
   return element.closest('[data-finding-id]')?.getAttribute('data-finding-id') ?? null;
 }
 

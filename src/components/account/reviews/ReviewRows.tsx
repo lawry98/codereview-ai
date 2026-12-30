@@ -2,9 +2,10 @@
 
 import { Trash2 } from 'lucide-react';
 import Link from 'next/link';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 
 import { LIST_EDGES } from '@/components/account/edges';
+import { ROWS_PER_PAGE } from '@/components/account/reviews/review-filters';
 import { type ExampleNames, handledOf, rowTitle, targetName } from '@/components/account/reviews/review-text';
 import SeverityMark from '@/components/review/SeverityMark';
 import { Button } from '@/components/ui/button';
@@ -14,7 +15,6 @@ import { formatCost, formatDate, formatDateTime } from '@/lib/format';
 import { sharePath } from '@/lib/run-protocol';
 import { cn } from '@/lib/utils';
 
-const PAGE = 50;
 const SEVERITIES = ['critical', 'warning', 'info'] as const;
 
 /** The focus goes to a review: to its link, or to Delete when the link has expired. False when it is not on the page. */
@@ -27,20 +27,24 @@ export function focusReview(runId: string, control: 'first' | 'delete' = 'first'
 
 /**
  * The reviews, newest first, 50 at a time. A list and not a table: a row has the same structure at every width and reads
- * as a sentence. Give it a `key` per filter, so another filter starts from the top.
+ * as a sentence.
  */
 export default function ReviewRows({
   labelledBy,
   items,
+  shown,
+  onShownChange,
   examples,
   onDelete,
 }: {
   labelledBy: string;
   items: readonly HistoryItem[];
+  /** How many rows there may be. */
+  shown: number;
+  onShownChange: (shown: number) => void;
   examples: ExampleNames;
   onDelete: (item: HistoryItem) => void;
 }) {
-  const [shown, setShown] = useState(PAGE);
   const rest = items.length - shown;
 
   // The button that was pressed moves away or goes; the first of the new rows is what comes next.
@@ -65,10 +69,10 @@ export default function ReviewRows({
             size="sm"
             onClick={() => {
               firstNew.current = items[shown].runId;
-              setShown(shown + PAGE);
+              onShownChange(shown + ROWS_PER_PAGE);
             }}
           >
-            Show {Math.min(PAGE, rest)} more
+            Show {Math.min(ROWS_PER_PAGE, rest)} more
           </Button>
         </div>
       )}
@@ -85,7 +89,7 @@ function ReviewRow({
   examples: ExampleNames;
   onDelete: (item: HistoryItem) => void;
 }) {
-  const { runId, createdAt, title, linkAlive, mode, costUsd, simulated, target } = item;
+  const { runId, createdAt, title, linkAlive, mode, costUsd, simulated, stoppedEarly, target } = item;
   const name = rowTitle(item, examples);
   const day = formatDate(createdAt);
 
@@ -125,13 +129,15 @@ function ReviewRow({
           {mode === 'multi-agent' && <span className="@max-[600px]/pane:hidden">Multi-agent</span>}
           {costUsd !== null && <span className="@max-[600px]/pane:hidden">{formatCost(costUsd)}</span>}
           {simulated && <span>Simulated</span>}
-          {!linkAlive && <span>Link expired</span>}
+          {/* Without findings it stands where they would. */}
+          {stoppedEarly && totalFindings(findingsOf(item)) > 0 && <span>Stopped early</span>}
+          {!linkAlive && <span>No longer available</span>}
         </p>
         <p className="mt-1 hidden flex-wrap gap-x-4 text-sm @max-[51em]/pane:flex">
           <Figures item={item} />
         </p>
       </div>
-      <p className="grid grid-cols-[2.75rem_2.75rem_2.75rem_4.75rem_2.75rem] items-center gap-x-1 pl-6 text-sm @max-[51em]/pane:hidden">
+      <p className="grid grid-cols-[2.75rem_2.75rem_2.75rem_4.75rem_2.75rem] items-center gap-x-1 pl-6 text-sm @max-[51em]/pane:hidden @min-[64em]/pane:grid-cols-[2.75rem_2.75rem_2.75rem_4.75rem_5.25rem]">
         <Figures item={item} inColumns />
       </p>
       <Button
@@ -152,11 +158,16 @@ function ReviewRow({
 function Figures({ item, inColumns = false }: { item: HistoryItem; inColumns?: boolean }) {
   if (item.status === 'error') return <span className={cn('text-fail', inColumns && 'col-span-5 text-right')}>Failed</span>;
   const findings = findingsOf(item);
+  const nothing = totalFindings(findings) === 0;
   const handled = handledOf(item);
+  // Patterns that did not match judge no code, and neither does a review that did not read all of it.
+  const score = nothing && (item.simulated || item.stoppedEarly) ? null : item.score;
   return (
     <>
-      {totalFindings(findings) === 0 ? (
-        <span className={cn('text-muted-foreground', inColumns && 'col-span-3')}>No findings</span>
+      {nothing ? (
+        <span className={cn('text-muted-foreground', inColumns && 'col-span-3')}>
+          {item.stoppedEarly ? 'Stopped early' : item.simulated ? 'Nothing reported' : 'No findings'}
+        </span>
       ) : (
         SEVERITIES.map((severity) =>
           findings[severity] > 0 ? (
@@ -177,13 +188,14 @@ function Figures({ item, inColumns = false }: { item: HistoryItem; inColumns?: b
       ) : (
         inColumns && <span />
       )}
-      {inColumns && item.score !== null && (
-        <span className="text-right">
+      {inColumns && score !== null && (
+        <span className="text-right" title={`Score ${score} of 10`}>
           <span aria-hidden>
-            {item.score}
+            <span className="text-muted-foreground @max-[64em]/pane:hidden">Score </span>
+            {score}
             <span className="text-muted-foreground">/10</span>
           </span>
-          <span className="sr-only">score {item.score} of 10</span>
+          <span className="sr-only">score {score} of 10</span>
         </span>
       )}
     </>

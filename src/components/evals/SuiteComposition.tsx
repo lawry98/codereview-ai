@@ -48,7 +48,7 @@ export default function SuiteComposition({ suite }: { suite: SuiteSummary }) {
           .
         </p>
       </div>
-      <div className="grid gap-x-12 gap-y-7 md:grid-cols-2">
+      <div className="grid gap-x-12 gap-y-7 md:@min-[34rem]:grid-cols-2">
         <CountList title="Cases by language" note="A case can list more than one language." items={languages} />
         <CountList title="Planted bugs by category" items={categories} />
       </div>
@@ -74,9 +74,9 @@ function CountList({
         {ranked.map((item) => (
           <li
             key={item.key}
-            className="grid grid-cols-[7rem_1.5rem_minmax(0,1fr)] items-center gap-x-3 border-t border-border py-1.5"
+            className="grid grid-cols-[minmax(0,7rem)_1.5rem_minmax(0,1fr)] items-center gap-x-3 border-t border-border py-1.5"
           >
-            <span>{item.label}</span>
+            <span className="[overflow-wrap:anywhere]">{item.label}</span>
             <span className="text-right font-semibold">{item.count}</span>
             {/* Against the longest one, not a whole: these are amounts, not shares. */}
             <span aria-hidden className="flex h-1.5">

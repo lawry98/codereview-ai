@@ -36,7 +36,7 @@ export default function ReviewModeRow({ viewer }: { viewer: Viewer | null }) {
       control={
         viewer === null ? (
           <Loading>
-            <Skeleton className="mt-0.5 h-5 w-[34px] rounded-full" />
+            <Skeleton className="mt-0.5 h-5 w-[2.125rem] rounded-full" />
           </Loading>
         ) : (
           <Switch

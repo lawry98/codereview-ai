@@ -108,9 +108,9 @@ export function createUpstashStore(options: UpstashStoreOptions): AccountStore {
     async hashSet(key, field, value, { ttlSeconds }) {
       const json = toJson(value);
       assertValidTtl(ttlSeconds);
-      // Two commands: should the second one never arrive, the hash keeps its old lifetime until the next write.
-      await getClient().hset(key, { [field]: json });
-      await getClient().expire(key, ttlSeconds);
+      // Both at once: the SDK sends what is asked at the same moment as one request, so a lost connection cannot leave a new
+      // hash without an end.
+      await Promise.all([getClient().hset(key, { [field]: json }), getClient().expire(key, ttlSeconds)]);
     },
 
     async hashDelete(key, fields) {

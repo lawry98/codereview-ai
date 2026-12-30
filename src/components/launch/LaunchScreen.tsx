@@ -21,6 +21,7 @@ import Splitter from '@/components/workspace/Splitter';
 import { useSheetWidth } from '@/components/workspace/use-sheet-width';
 import type { Byok } from '@/core/byok';
 import type { DemoExampleSummary } from '@/core/demo/schema';
+import { formatTargetLabel } from '@/core/github/url';
 import type { ReviewMode } from '@/core/events';
 import type { ReviewTarget } from '@/core/source/types';
 import { COARSE_POINTER_QUERY, DESKTOP_QUERY, matchesQuery, PHONE_QUERY, useMediaQuery } from '@/hooks/use-media-query';
@@ -123,6 +124,7 @@ export default function LaunchScreen({
 
   const snippetMode = inputMode === 'snippet';
   const startingOrigin = starting?.subject.origin ?? null;
+  const startingTarget = starting?.subject.origin === 'url' ? formatTargetLabel(starting.subject.target) : null;
   const multiAgent = reviewMode === 'multi-agent';
 
   const stateOf = (origin: ReviewOrigin): StartState =>
@@ -203,7 +205,7 @@ export default function LaunchScreen({
         <p className="mt-1 px-5 text-base text-foreground-soft max-md:px-4">{WHAT_YOU_GET}</p>
         {/* Always mounted, so what happens between the press and the first event is announced. */}
         <p role="status" className="sr-only">
-          {starting !== null && 'Starting the review'}
+          {starting !== null && `Starting the review${startingTarget === null ? '' : ` of ${startingTarget}`}`}
         </p>
         <div
           role="group"
@@ -247,6 +249,7 @@ export default function LaunchScreen({
               onSubmit={onReviewTarget}
               onStop={onStop}
               state={formState}
+              starting={startingTarget}
               hint={urlHint}
               refusal={
                 refusedSubject?.origin === 'url' && refusedSubject.url === url.trim() ? (refused?.message ?? null) : null

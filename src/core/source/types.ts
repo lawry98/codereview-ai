@@ -13,6 +13,9 @@ import { z } from "zod";
 /** GitHub user/organisation name: alphanumerics and single-character hyphens, 1..39 chars, no leading hyphen. */
 export const GITHUB_OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 
+/** Links to GitHub are shown to people, so nothing else may stand in their place. */
+export const GitHubUrlSchema = z.url().startsWith("https://github.com/").max(2_000);
+
 /** GitHub repository name, 1..100 chars. `.` and `..` match the charset but are rejected separately. */
 export const GITHUB_REPO_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
 

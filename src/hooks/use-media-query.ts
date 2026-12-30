@@ -33,9 +33,14 @@ function mediaQueryList(query: string): MediaQueryList | null {
   return typeof window.matchMedia === 'function' ? window.matchMedia(query) : null;
 }
 
+/*
+ * The same limits as `lg` and `md` in the classes. They are in rem, so they follow the text size that somebody set in the
+ * browser: what a class hides and a component shows elsewhere must change at the same width.
+ */
+
 /** From this width up, the sheet and the source sit side by side. */
-export const DESKTOP_QUERY = '(min-width: 1024px)';
+export const DESKTOP_QUERY = '(min-width: 64rem)';
 /** Below this width: larger text, 44px targets, and the launch screen without a source pane. */
-export const PHONE_QUERY = '(max-width: 767px)';
+export const PHONE_QUERY = 'not all and (min-width: 48rem)';
 /** The main pointer is a finger. */
 export const COARSE_POINTER_QUERY = '(pointer: coarse)';

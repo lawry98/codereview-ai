@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import PullsPage from '@/components/account/pulls/PullsPage';
+import { AUTOMATIC_REVIEWS_NOTE } from '@/components/account/site-facts';
 import { peekPendingStart, takePendingStart } from '@/components/launch/pending-start';
 import {
   ACCOUNT_ERRORS,
@@ -40,6 +41,7 @@ const acme: Installation = {
   selectedOnly: true,
   manageUrl: 'https://github.com/organizations/acme/settings/installations/1',
 };
+const FACTS = { shareLinkDays: 30, automaticReviews: false };
 const INSTALL_URL = 'https://github.com/apps/review/installations/new';
 const repository = (name: string, hours: number | null = 2) => ({
   owner: 'acme',
@@ -53,6 +55,7 @@ const CONNECTED: RepositoriesBody = {
   truncated: false,
   installations: [acme],
   installUrl: INSTALL_URL,
+  automaticReviews: false,
 };
 const pull = (number: number, change: Partial<PullItem> = {}): PullItem => ({
   number,
@@ -71,6 +74,8 @@ const reviewed = (change: Partial<NonNullable<PullItem['lastReview']>> = {}) => 
   findings: 6,
   current: true,
   linkAlive: true,
+  simulated: false,
+  stoppedEarly: false,
   ...change,
 });
 const PULLS: PullItem[] = [
@@ -124,10 +129,10 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-async function open({ at = '/pulls', signedIn = true, simulated = false } = {}) {
+async function open({ at = '/pulls', signedIn = true, simulated = false, facts = FACTS } = {}) {
   window.history.replaceState(null, '', at);
   const user = userEvent.setup();
-  const view = render(<PullsPage signedIn={signedIn} returnTo={at} simulated={simulated} />);
+  const view = render(<PullsPage signedIn={signedIn} returnTo={at} simulated={simulated} facts={facts} />);
   await waitFor(() => expect(getClientSession().state).not.toBe('unknown'));
   return { user, ...view };
 }
@@ -163,6 +168,44 @@ describe('the list', () => {
     expect(within(second).getByRole('button')).toHaveAccessibleName('Review #417, Validate webhooks');
     expect(third).toHaveTextContent('New commits since the last review');
     expect(within(third).getByRole('button')).toHaveAccessibleName('Review #415, Change 415');
+    await waitFor(() => expect(announced()).toBe('3 pull requests in acme/api'));
+  });
+
+  it.each([
+    [{ simulated: true, findings: 0 }, 'Reviewed today, simulated, nothing reported'],
+    [{ simulated: true }, 'Reviewed today, simulated, 6 findings'],
+    [{ stoppedEarly: true, findings: 0 }, 'Reviewed today, stopped early'],
+    [{ stoppedEarly: true, findings: 1 }, 'Reviewed today, stopped early, 1 finding'],
+    [{ findings: 0 }, 'Reviewed today, no findings'],
+  ])('says what kind of review the last one was: %o', async (change, name) => {
+    pulls = () => ({ pulls: [pull(1, { lastReview: reviewed(change) })], nextPage: null });
+    await open();
+    await list();
+    expect(screen.getByRole('link', { name })).toBeInTheDocument();
+  });
+
+  it('says it also of a simulated review of older commits', async () => {
+    pulls = () => ({ pulls: [pull(1, { lastReview: reviewed({ simulated: true, current: false }) })], nextPage: null });
+    await open();
+    expect((await list()).textContent).toContain('New commits since the last simulated review');
+  });
+
+  it('reads each title once', async () => {
+    await open();
+    const link = within(await list()).getByRole('link', { name: /^Rotate refresh tokens/ });
+    expect(link).not.toHaveAccessibleDescription();
+    expect(link.closest('p')).toHaveAttribute('title', 'Rotate refresh tokens');
+  });
+
+  it('says how many there are when a list with older ones comes up again', async () => {
+    pulls = ({ repo, page }) =>
+      repo === 'web' ? { pulls: [pull(1)], nextPage: null } : page === '1' ? { pulls: PULLS, nextPage: 2 } : { pulls: [pull(9)], nextPage: null };
+    const { user } = await open();
+    await user.click(await screen.findByRole('button', { name: 'Load older pull requests' }));
+    await waitFor(() => expect(announced()).toBe('1 more pull request'));
+    await user.click(screen.getByRole('button', { name: /^acme\/web/ }));
+    await waitFor(() => expect(announced()).toBe('1 pull request in acme/web'));
+    await user.click(screen.getByRole('button', { name: /^acme\/api/ }));
     await waitFor(() => expect(announced()).toBe('3 pull requests in acme/api'));
   });
 
@@ -346,6 +389,29 @@ describe('nothing to choose from', () => {
     expect(screen.queryByRole('region', { name: 'Run options' })).not.toBeInTheDocument();
   });
 
+  it('says before the installation that private ones cannot be used, and what the app does by itself', async () => {
+    const none = { ...CONNECTED, repositories: [], installations: [] };
+    connected = () => Response.json(none);
+    const { unmount } = await open();
+    const text = await screen.findByText(/^Install the GitHub App on your public repositories/);
+    expect(text).toHaveTextContent('Private repositories cannot be reviewed.');
+    expect(screen.queryByText(AUTOMATIC_REVIEWS_NOTE)).not.toBeInTheDocument();
+    unmount();
+
+    connected = () => Response.json({ ...none, automaticReviews: true });
+    await open();
+    const note = await screen.findByText(AUTOMATIC_REVIEWS_NOTE);
+    const button = screen.getByRole('link', { name: 'Install the GitHub App' });
+    expect(note.compareDocumentPosition(button)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('says it also where more repositories can be added', async () => {
+    connected = () => Response.json({ ...CONNECTED, automaticReviews: true });
+    await open();
+    await list();
+    expect(screen.getAllByText(AUTOMATIC_REVIEWS_NOTE)).not.toHaveLength(0);
+  });
+
   it('says whom to ask when the server does not know its app', async () => {
     connected = () => Response.json({ ...CONNECTED, repositories: [], installations: [], installUrl: null });
     await open();
@@ -399,7 +465,7 @@ describe('when it fails', () => {
   it('offers to sign in when nobody is, with the way back', async () => {
     viewer = null;
     await open({ at: '/pulls?repo=acme/web', signedIn: false });
-    expect(screen.getByText('Sign in to choose a pull request from your repositories.')).toBeInTheDocument();
+    expect(screen.getByText('Sign in to choose a pull request from your public repositories.')).toBeInTheDocument();
     expect(document.querySelector('input[name="returnTo"]')).toHaveValue('/pulls?repo=acme/web');
     expect(asked(REPOSITORIES_ENDPOINT)).toEqual([]);
   });
@@ -428,12 +494,19 @@ describe('when it fails', () => {
     await waitFor(() => expect(screen.getByRole('link', { name: /^Rotate refresh tokens/ })).toHaveFocus());
   });
 
-  it.each(['repositories', 'pulls', 'older pulls'])('asks for a new sign-in when GitHub wants one (%s)', async (where) => {
+  it.each(['repositories', 'pulls', 'older pulls', 'closed pulls'])('asks for a new sign-in when GitHub wants one (%s)', async (where) => {
     if (where === 'repositories') connected = () => refusal('github_reauth');
-    pulls = ({ page }) =>
-      where === 'pulls' || page === '2' ? refusal('github_reauth') : { pulls: PULLS, nextPage: 2 };
+    pulls = ({ page, state }) =>
+      where === 'pulls' || page === '2' || state === 'closed' ? refusal('github_reauth') : { pulls: PULLS, nextPage: 2 };
     const { user } = await open();
     if (where === 'older pulls') await user.click(await screen.findByRole('button', { name: 'Load older pull requests' }));
+    if (where === 'closed pulls') {
+      await list();
+      await user.click(screen.getByRole('button', { name: 'Closed' }));
+    }
+    // What was pressed is gone. At the first request nobody has pressed anything.
+    if (where.includes(' ')) await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus());
+    else expect(screen.getByRole('heading', { level: 1 })).not.toHaveFocus();
     expect(await screen.findByRole('button', { name: 'Sign in again' })).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('GitHub needs you to sign in again.');
     expect(screen.getByText('Pick one, and its review starts at once.')).toBeInTheDocument();
@@ -495,7 +568,58 @@ describe('Review', () => {
         'No free live runs left today. They reset at midnight UTC. Review opens the start page, where you can use your own API key.',
       ),
     );
-    expect(options).toHaveTextContent('Without your own key, results here are simulated.');
+    // The key is entered on the start page, so nothing here speaks of one as a way to better results.
+    expect(options).toHaveTextContent('Results here are simulated.');
+    expect(options).not.toHaveTextContent('Without your own key');
+    expect(screen.getByText('Pick one to review.')).toBeInTheDocument();
+    expect(screen.queryByText(/starts at once/)).not.toBeInTheDocument();
     expect(reviewButton(418)).toBeEnabled();
+  });
+});
+
+describe('coming back', () => {
+  it('finds the filters, the mode, as many pages as before, and the row that was opened', async () => {
+    vi.stubGlobal('scrollTo', vi.fn());
+    pulls = ({ state, page }) =>
+      state === 'all'
+        ? { pulls: Array.from({ length: 3 }, (_, n) => pull(Number(page) * 10 + n)), nextPage: page === '3' ? null : Number(page) + 1 }
+        : { pulls: PULLS, nextPage: null };
+    const { user, unmount } = await open({ at: '/pulls?repo=acme/web' });
+    await user.click(await screen.findByRole('switch', { name: 'Multi-agent review' }));
+    await user.click(await screen.findByRole('button', { name: 'All' }));
+    await user.click(await screen.findByRole('button', { name: 'Load older pull requests' }));
+    await screen.findByText(/^Search covers the 6/);
+    await user.click(screen.getByRole('checkbox', { name: 'Drafts' }));
+    await user.type(screen.getByRole('textbox', { name: 'Search pull requests' }), 'change');
+    vi.stubGlobal('scrollY', 700);
+    await user.click(reviewButton(21));
+    const entry = window.history.state;
+    unmount();
+    takePendingStart();
+
+    fetchMock.mockClear();
+    window.history.pushState(null, '', '/');
+    window.history.replaceState(entry, '', '/pulls?repo=acme/web');
+    vi.mocked(window.scrollTo).mockClear();
+    act(() => setClientSession({ state: 'unknown' }));
+    render(<PullsPage signedIn returnTo="/pulls" simulated={false} facts={FACTS} />);
+    expect(await titles('acme/web')).toHaveLength(6);
+    expect(asked('/api/account/pulls').map((url) => new URL(url, 'http://x').searchParams.get('page'))).toEqual(['1', '2']);
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('checkbox', { name: 'Drafts' })).not.toBeChecked();
+    expect(screen.getByRole('textbox', { name: 'Search pull requests' })).toHaveValue('change');
+    expect(screen.getByRole('switch', { name: 'Multi-agent review' })).toBeChecked();
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 700);
+    expect(screen.getByRole('link', { name: /^Change 21/ })).toHaveFocus();
+  });
+
+  it('starts another list at its top', async () => {
+    vi.stubGlobal('scrollTo', vi.fn());
+    const { user } = await open();
+    await list();
+    vi.stubGlobal('scrollY', 700);
+    await user.click(screen.getByRole('button', { name: 'Closed' }));
+    await list();
+    expect(window.scrollTo).not.toHaveBeenCalledWith(0, 700);
   });
 });

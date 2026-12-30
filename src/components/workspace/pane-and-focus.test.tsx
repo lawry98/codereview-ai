@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ReviewWorkspace, { type ReviewWorkspaceProps } from '@/components/workspace/ReviewWorkspace';
 import type { RunEvent, RunEventInput } from '@/core/events';
+import { DESKTOP_QUERY } from '@/hooks/use-media-query';
 import { buildReviewModel } from '@/lib/review-model';
 import { done, makeFinding, report, richRun, RICH_STAGES, stampRun, step } from '@/test/run-fixtures';
 
@@ -43,7 +44,7 @@ const pane = () => screen.getByRole('region', { name: 'Source' });
 /** Beside each other from 1024px on. jsdom has no layout, so the answer is given here. */
 function wide(matches: boolean) {
   vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: matches && query.includes('min-width: 1024px'),
+    matches: matches && query === DESKTOP_QUERY,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }));
@@ -168,6 +169,26 @@ describe('a tab that is opened far down the page', () => {
     rerender(workspace(richRun('review'), 'running'));
     expect(activeTab()).toBe('Findings by file');
     expect(window_.get()).toBe(300);
+  });
+});
+
+describe('the bars of the sheet', () => {
+  it('tell it how tall the first one is, so the filters stick below it also when larger text gives it two lines', () => {
+    let resized: () => void = () => undefined;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resized = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(73);
+    render(workspace(richRun(), 'done'));
+    resized();
+    expect(screen.getByRole('complementary').style.getPropertyValue('--tools-h')).toBe('73px');
   });
 });
 
