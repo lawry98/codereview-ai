@@ -13,11 +13,14 @@
 import http from "node:http";
 import https from "node:https";
 
-import { REPOSITORIES } from "./fixtures.mjs";
+import { createHash } from "node:crypto";
+
+import { ALL_REPOSITORIES } from "./accounts.mjs";
+import { DEFAULT_PULL, DEFAULT_REPOSITORY } from "./fake-sign-in.mjs";
+import { listenOnFreePort, readBody } from "./lib/http.mjs";
 
 const API = "api.github.com";
 const PAGES = "github.com";
-const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
 const json = (status, body, headers = {}) => ({
   status,
@@ -47,15 +50,14 @@ function compile(pattern) {
 }
 
 /** The read-only part of the REST API. */
-function readRoutes({ findRepository }) {
+function readRoutes() {
   const get = (path, answer) => ({
     host: API,
     method: "GET",
     path,
     handle(request) {
-      const { owner, repo } = request.params;
-      const repository = findRepository(owner, repo);
-      // What a token could read is not the question: the harness has none, and the app must stop at `private` anyway.
+      const { repository } = request;
+      // What a token could read is not the question: the app must stop at `private` anyway.
       if (repository === null) return notFound();
       if (repository.visibility === "forbidden") {
         return json(403, { message: "Resource protected by organization SAML enforcement.", status: "403" });
@@ -63,13 +65,19 @@ function readRoutes({ findRepository }) {
       return answer(repository, request);
     },
   });
-  const withPull = (answer) => (repository, request) => {
-    const pull = repository.pulls.find(({ number }) => String(number) === request.params.number);
-    return pull === undefined ? notFound() : answer(repository, pull, request);
-  };
+  const withPull = (answer) => (repository, request) =>
+    request.pull === null ? notFound() : answer(repository, request.pull, request);
 
   return [
     get("/repos/:owner/:repo", (repository) => json(200, repositoryBody(repository))),
+    get("/repos/:owner/:repo/pulls", (repository, { query, viewPull }) => {
+      const wanted = query.get("state") ?? "open";
+      const pulls = repository.pulls
+        .filter(({ state }) => wanted === "all" || state === wanted)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      const { items, link } = pageOf(pulls, query, `/repos/${repository.owner}/${repository.name}/pulls`);
+      return json(200, items.map((pull) => pullBody(repository, viewPull(repository, pull))), link);
+    }),
     get(
       "/repos/:owner/:repo/pulls/:number",
       withPull((repository, pull) => json(200, pullBody(repository, pull))),
@@ -77,9 +85,14 @@ function readRoutes({ findRepository }) {
     get(
       "/repos/:owner/:repo/pulls/:number/files",
       withPull((repository, pull, { query }) => {
-        const perPage = Math.min(Number(query.get("per_page") ?? 30), 100);
-        const page = Number(query.get("page") ?? 1);
-        return json(200, pull.files.slice((page - 1) * perPage, page * perPage));
+        return json(200, pageOf(pull.files, query).items);
+      }),
+    ),
+    get(
+      "/repos/:owner/:repo/pulls/:number/reviews",
+      withPull((repository, pull, { query, postedReviews }) => {
+        const own = postedReviews(`${repository.owner}/${repository.name}`, pull.number);
+        return json(200, pageOf(own, query).items);
       }),
     ),
     get("/repos/:owner/:repo/commits/*ref", (repository, { params, headers }) => {
@@ -105,7 +118,16 @@ function readRoutes({ findRepository }) {
   ];
 }
 
-function repositoryBody({ owner, name, description, visibility, defaultBranch }) {
+/** One page of a list, with the `link` header that names the next one. */
+function pageOf(all, query, path = "") {
+  const size = Math.min(Number(query.get("per_page") ?? 30), 100);
+  const page = Number(query.get("page") ?? 1);
+  const next = new URLSearchParams([...query].filter(([name]) => name !== "page").concat([["page", String(page + 1)]]));
+  const link = page * size < all.length ? { link: `<https://${API}${path}?${next}>; rel="next"` } : {};
+  return { items: all.slice((page - 1) * size, page * size), link };
+}
+
+function repositoryBody({ owner, name, description, visibility, defaultBranch, pushedAt }) {
   return {
     full_name: `${owner}/${name}`,
     name,
@@ -114,18 +136,24 @@ function repositoryBody({ owner, name, description, visibility, defaultBranch })
     visibility,
     description,
     default_branch: defaultBranch,
+    pushed_at: pushedAt,
+    archived: false,
+    disabled: false,
     html_url: `https://github.com/${owner}/${name}`,
   };
 }
 
-function pullBody(repository, { number, title, body, headSha, baseSha, files }) {
+function pullBody(repository, { number, title, body, author, draft, state, mergedAt, updatedAt, headSha, baseSha, files }) {
   const { owner, name } = repository;
   return {
     number,
-    state: "open",
-    draft: false,
+    state,
+    draft,
     title,
     body,
+    user: { login: author },
+    merged_at: mergedAt,
+    updated_at: updatedAt,
     html_url: `https://github.com/${owner}/${name}/pull/${number}`,
     head: { ref: "change", sha: headSha, repo: repositoryBody(repository) },
     base: { ref: repository.defaultBranch, sha: baseSha, repo: repositoryBody(repository) },
@@ -150,69 +178,115 @@ const PAGE_ROUTES = [
 const escapeHtml = (text) => text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
 /**
- * Starts it. `tls` is `{ key, cert }` for the pages. `routes` come before the ones above, so they can replace them.
+ * Starts it. `tls` is `{ key, cert }` for the pages. `routes` come before the ones above, so they can replace them;
+ * `signIn` (from `fake-sign-in.mjs`) brings its own and says who a request is from.
  *
  * The result: `apiUrl` (plain HTTP, what the server under test is pointed at), `pagesPort` (TLS, for the browser),
- * `state`, `hold(test)` to keep requests waiting, and `close()`.
+ * `state`, `hold(test)` to keep requests waiting, `control` for more addresses under `/__`, and `close()`.
  */
-export async function startFakeGitHub({ tls, routes = [], repositories = REPOSITORIES }) {
+export async function startFakeGitHub({ tls, routes = [], repositories = ALL_REPOSITORIES, signIn = null }) {
+  const switches = signIn?.switches ?? new Map();
   const state = {
-    /** `{ host, method, path, authorization, status }`, oldest first. `authorization` says only whether there was one. */
+    /** `{ host, method, path, authorization, status }`, oldest first. `authorization`: null, `app`, a login or `unknown`. */
     requests: [],
     /** Requests that would have changed something on GitHub and that no route allows. */
     refusedWrites: [],
+    /** Reads that no route knows. */
+    unknownReads: [],
     /** What `preload.mjs` reports from inside the server. */
     guard: { listening: [], refused: [] },
   };
   const holds = new Set();
+  const control = new Map();
 
-  const findRepository = (owner, name) =>
-    repositories.find(
-      (repository) =>
-        repository.owner.toLowerCase() === String(owner).toLowerCase() &&
-        repository.name.toLowerCase() === String(name).toLowerCase(),
-    ) ?? null;
-  const table = [...routes, ...readRoutes({ findRepository }), ...PAGE_ROUTES].map((route) => ({
+  const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+  const nameOf = ({ owner, name }) => `${owner}/${name}`;
+  /** A switch that names a repository, `storefront` when it names none. */
+  const isSwitched = (name, repository) =>
+    switches.has(name) && same(switches.get(name) || DEFAULT_REPOSITORY, nameOf(repository));
+
+  function findRepository(owner, name) {
+    const found = repositories.find((repository) => same(repository.owner, owner) && same(repository.name, name));
+    if (found === undefined) {
+      const old = repositories.find((repository) => isSwitched("renamed", repository) && same(`${nameOf(repository)}-new`, `${owner}/${name}`));
+      return old === undefined ? null : { ...old, name: `${old.name}-new` };
+    }
+    if (isSwitched("gone", found)) return null;
+    return isSwitched("private", found) ? { ...found, visibility: "private" } : found;
+  }
+
+  /** The pull request as it is now: with another head after `new-commit`. */
+  function viewPull(repository, pull) {
+    if (!switches.has("new-commit") || !same(switches.get("new-commit") || DEFAULT_PULL, `${nameOf(repository)}#${pull.number}`)) return pull;
+    const headSha = createHash("sha1").update(`next ${pull.headSha}`).digest("hex");
+    repository.commits.set(headSha, repository.commits.get(pull.headSha));
+    return { ...pull, headSha };
+  }
+
+  const table = [...routes, ...(signIn?.routes ?? []), ...readRoutes(), ...PAGE_ROUTES].map((route) => ({
     ...route,
     match: compile(route.path),
   }));
 
   async function answer(host, request, url, body) {
+    const { authorization } = request.headers;
+    const login = signIn === null ? (authorization === undefined ? null : undefined) : signIn.loginOf(authorization);
+    const isApp = authorization?.startsWith("Basic ") === true;
     const entry = {
       host,
       method: request.method,
       path: url.pathname + url.search,
-      authorization: request.headers.authorization !== undefined,
+      authorization: isApp ? "app" : login === undefined ? "unknown" : login,
       status: 0,
     };
     state.requests.push(entry);
     for (const hold of [...holds]) if (hold.test(entry)) await hold.released;
 
-    let result;
-    for (const route of table) {
-      if (route.host !== host || route.method !== request.method) continue;
-      const params = route.match(url.pathname);
-      if (params === null) continue;
-      result = await route.handle({ params, url, query: url.searchParams, headers: request.headers, body, state, findRepository });
-      break;
-    }
-    if (result === undefined) {
-      if (request.method !== "GET" && request.method !== "HEAD") state.refusedWrites.push(`${entry.method} ${host}${entry.path}`);
-      result = notFound();
-    }
-    entry.status = result.status;
+    let result = (await signIn?.trouble({ host, login, path: url.pathname })) ?? undefined;
+    if (result === undefined) result = await route({ host, request, url, body, login, entry });
+    entry.status = result.status ?? 0;
     return result;
   }
 
-  async function control(request, url, body) {
-    if (url.pathname === "/__state") return json(200, state);
-    if (url.pathname === "/__guard" && request.method === "POST") {
-      const { kind, ...entry } = JSON.parse(body);
-      (kind === "refused" ? state.guard.refused : state.guard.listening).push(entry);
-      return json(200, {});
+  async function route({ host, request, url, body, login, entry }) {
+    for (const { host: routeHost, method, match, handle } of table) {
+      if (routeHost !== host || method !== request.method) continue;
+      const params = match(url.pathname);
+      if (params === null) continue;
+      const repository = params.repo === undefined ? null : findRepository(params.owner, params.repo);
+      if (repository !== null && isSwitched("renamed", repository)) {
+        const path = url.pathname.replace(`/${params.repo}`, `/${params.repo}-new`);
+        return { status: request.method === "GET" ? 301 : 307, headers: { location: `/${host}${path}${url.search}` }, body: "" };
+      }
+      const pull = repository?.pulls.find(({ number }) => String(number) === params.number) ?? null;
+      return handle({
+        params,
+        url,
+        query: url.searchParams,
+        headers: request.headers,
+        body,
+        login,
+        state,
+        repository,
+        pull: pull === null ? null : viewPull(repository, pull),
+        findRepository,
+        viewPull,
+        describeRepository: repositoryBody,
+        postedReviews: (name, number) =>
+          (signIn?.state.reviews ?? []).filter((review) => review.repository === name && review.number === number).map(signIn?.reviewBody),
+      });
     }
+    if (request.method === "GET" || request.method === "HEAD") state.unknownReads.push(`${host}${entry.path}`);
+    else state.refusedWrites.push(`${entry.method} ${host}${entry.path}`);
     return notFound();
   }
+
+  control.set("/__state", () => json(200, { ...state, ...signIn?.state, switches: Object.fromEntries(switches) }));
+  control.set("/__guard", ({ body }) => {
+    const { kind, ...entry } = JSON.parse(body);
+    (kind === "refused" ? state.guard.refused : state.guard.listening).push(entry);
+    return json(200, {});
+  });
 
   /** `host` is fixed for the TLS server; the plain one takes it from the first path segment, as `preload.mjs` sends it. */
   const listener = (host) => async (request, response) => {
@@ -223,7 +297,7 @@ export async function startFakeGitHub({ tls, routes = [], repositories = REPOSIT
       if (host !== undefined) {
         result = await answer(host, request, url, body);
       } else if (url.pathname.startsWith("/__")) {
-        result = await control(request, url, body);
+        result = (await control.get(url.pathname)?.({ url, query: url.searchParams, body })) ?? notFound();
       } else {
         const [, name] = url.pathname.split("/", 2);
         url.pathname = url.pathname.slice(name.length + 1) || "/";
@@ -231,6 +305,10 @@ export async function startFakeGitHub({ tls, routes = [], repositories = REPOSIT
       }
     } catch (error) {
       result = json(500, { message: `Fake GitHub failed: ${error.message}` });
+    }
+    if (result.drop) {
+      request.socket.destroy();
+      return;
     }
     response.writeHead(result.status, result.headers);
     response.end(result.body);
@@ -244,6 +322,8 @@ export async function startFakeGitHub({ tls, routes = [], repositories = REPOSIT
     apiUrl: `http://127.0.0.1:${apiPort}`,
     pagesPort,
     state,
+    signIn,
+    control,
     /** Requests that pass `test` wait until the returned function is called. */
     hold(test) {
       let release;
@@ -263,22 +343,4 @@ export async function startFakeGitHub({ tls, routes = [], repositories = REPOSIT
       );
     },
   };
-}
-
-function listenOnFreePort(server) {
-  return new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve(server.address().port));
-  });
-}
-
-async function readBody(request) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of request) {
-    size += chunk.length;
-    if (size > MAX_BODY_BYTES) throw new Error("the request body is too large");
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString("utf8");
 }

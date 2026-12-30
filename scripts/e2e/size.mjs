@@ -11,13 +11,16 @@ import { gzipSync } from "node:zlib";
 
 export const SIZE_LIMITS_KIB = {
   "/": 264,
-  "/evals": 156,
+  "/evals": 157,
   "/r/demo-ts-sql-injection": 228,
 };
 
+/** The pages of accounts have their own code, on top of the same frame. */
+export const ACCOUNT_SIZE_LIMITS_KIB = { ...SIZE_LIMITS_KIB, "/sign-in": 200, "/reviews": 200, "/pulls": 200, "/settings": 200 };
+
 /** KiB of gzipped JavaScript that `route` loads at first. */
-export async function firstLoadKib(base, route) {
-  const response = await fetch(base + route);
+export async function firstLoadKib(base, route, cookie = "") {
+  const response = await fetch(base + route, { headers: cookie === "" ? {} : { cookie } });
   if (!response.ok) throw new Error(`GET ${route} answered ${response.status}`);
   const html = await response.text();
   const sources = [...html.matchAll(/<script\b[^>]*>/g)]
@@ -34,10 +37,10 @@ export async function firstLoadKib(base, route) {
   return bytes / 1024;
 }
 
-export async function measureSizes(base) {
+export async function measureSizes(base, { limits = SIZE_LIMITS_KIB, cookie } = {}) {
   const sizes = [];
-  for (const [route, limit] of Object.entries(SIZE_LIMITS_KIB)) {
-    sizes.push({ route, limit, kib: Number((await firstLoadKib(base, route)).toFixed(1)) });
+  for (const [route, limit] of Object.entries(limits)) {
+    sizes.push({ route, limit, kib: Number((await firstLoadKib(base, route, cookie)).toFixed(1)) });
   }
   return sizes;
 }

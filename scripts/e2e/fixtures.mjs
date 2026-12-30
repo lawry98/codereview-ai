@@ -11,10 +11,10 @@ import { createRequire } from "node:module";
 const { structuredPatch } = createRequire(import.meta.url)("diff");
 
 const sha1 = (text) => createHash("sha1").update(text).digest("hex");
-const lines = (...text) => `${text.join("\n")}\n`;
+export const lines = (...text) => `${text.join("\n")}\n`;
 
 /** The same made-up characters on every run. */
-function noise(seed, length) {
+export function noise(seed, length) {
   let text = "";
   for (let i = 0; text.length < length; i += 1) {
     text += createHash("sha512").update(`${seed} ${i}`).digest("base64").replace(/[^A-Za-z0-9]/g, "");
@@ -200,15 +200,15 @@ const ledgerChange = {
  * behind single sign-on, for which GitHub answers 403.
  */
 export const REPOSITORIES = [
-  repository({
+  makeRepository({
     owner: "e2e-public",
     name: "storefront",
     description: "A shop",
     pulls: [storefrontChange, storefrontWithoutPatch],
     files: { "README.md": lines("# Storefront"), "src/api/orders.ts": ordersAfter, "src/auth/session.ts": sessionAdded },
   }),
-  repository({ owner: "e2e-public", name: "platform", description: "Many services", pulls: [platformChange] }),
-  repository({
+  makeRepository({ owner: "e2e-public", name: "platform", description: "Many services", pulls: [platformChange] }),
+  makeRepository({
     owner: "e2e-private",
     name: "ledger",
     description: PRIVATE_MARKER,
@@ -216,8 +216,8 @@ export const REPOSITORIES = [
     pulls: [ledgerChange],
     files: { "src/ledger.ts": lines(`export const note = '${PRIVATE_MARKER}';`) },
   }),
-  repository({ owner: "e2e-private", name: "handbook", description: PRIVATE_MARKER, visibility: "internal", pulls: [ledgerChange] }),
-  repository({ owner: "e2e-private", name: "vault", description: PRIVATE_MARKER, visibility: "forbidden", pulls: [ledgerChange] }),
+  makeRepository({ owner: "e2e-private", name: "handbook", description: PRIVATE_MARKER, visibility: "internal", pulls: [ledgerChange] }),
+  makeRepository({ owner: "e2e-private", name: "vault", description: PRIVATE_MARKER, visibility: "forbidden", pulls: [ledgerChange] }),
 ];
 
 const lineOf = (text, part) => text.split("\n").findIndex((line) => line.includes(part)) + 1;
@@ -265,7 +265,7 @@ function headOf(owner, name, number) {
 }
 
 /** The repository with its commits: one per pull request and one for the default branch, each with all its files. */
-function repository({ owner, name, description, visibility = "public", pulls = [], files = {} }) {
+export function makeRepository({ owner, name, description, visibility = "public", pushedAt = null, pulls = [], files = {} }) {
   const commits = new Map([[mainSha(owner, name), new Map(Object.entries(files).map(([path, text]) => [path, blob(text)]))]]);
   const built = pulls.map((pull) => {
     const headSha = headOf(owner, name, pull.number);
@@ -275,12 +275,17 @@ function repository({ owner, name, description, visibility = "public", pulls = [
       number: pull.number,
       title: pull.title,
       body: pull.body ?? null,
+      author: pull.author ?? "jonas",
+      draft: pull.draft ?? false,
+      state: pull.state ?? "open",
+      mergedAt: pull.mergedAt ?? null,
+      updatedAt: pull.updatedAt ?? new Date().toISOString(),
       headSha,
       baseSha: mainSha(owner, name),
       files: changed.map(({ listed }) => listed),
     };
   });
-  return { owner, name, description, visibility, defaultBranch: "main", mainSha: mainSha(owner, name), pulls: built, commits };
+  return { owner, name, description, visibility, pushedAt, defaultBranch: "main", mainSha: mainSha(owner, name), pulls: built, commits };
 }
 
 /** A file as git stores it: `text` is null for a binary file. */

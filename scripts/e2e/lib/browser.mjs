@@ -64,7 +64,7 @@ const describe = ({ id, target, reason }) => `${id}: ${target}: ${reason}`;
  * Chromium takes the proxy of the machine unless it is told not to, and then opens the real github.com. So: no proxy,
  * github.com is the fake, and no other name resolves at all. `page.route` would not do, as it does not see redirects.
  */
-export async function launchBrowser(chromium, { pagesPort, headed = false }) {
+export async function launchBrowser(chromium, { pagesPort, headed = false, settings = [] }) {
   const browser = await chromium.launch({
     headless: !headed,
     // The headless shell has no back/forward cache, and Playwright turns it off in the full browser.
@@ -73,6 +73,7 @@ export async function launchBrowser(chromium, { pagesPort, headed = false }) {
     args: [
       "--no-proxy-server",
       `--host-resolver-rules=MAP github.com:443 127.0.0.1:${pagesPort}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`,
+      ...settings,
     ],
   });
   try {

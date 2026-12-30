@@ -1,7 +1,15 @@
-/** Everything a run needs, started in order and stopped again however it ends: the build, the fake GitHub, the app. */
+/** Everything a run needs, started in order and stopped again however it ends: the build, the fakes, the app. */
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+
+import { madeUpApp } from "../accounts.mjs";
 import { startFakeGitHub } from "../fake-github.mjs";
+import { createSignIn } from "../fake-sign-in.mjs";
+import { startFakeUpstash } from "../fake-upstash.mjs";
 import { buildApp, killEverything, makeCertificate, ROOT, startApp, workspace } from "./app.mjs";
-import { refuseRealCredentials, SetupError, StepError } from "./env.mjs";
+import { addControls } from "./controls.mjs";
+import { madeUpSecret, refuseRealCredentials, SetupError, StepError } from "./env.mjs";
+import { createHistories, makeSeeds } from "./seeds.mjs";
 
 const DEFAULT_PORT = 4323;
 
@@ -44,27 +52,60 @@ export function parseOptions(argv, { flags = [], values = [] } = {}) {
 /** What the app may do in a run: enough free reviews for all scenarios. */
 const SETTINGS = { RATE_LIMIT_PER_DAY: "10000", DEMO_DAILY_LIMIT: "100000" };
 
-export async function startStack(options) {
+/**
+ * Starts what is asked for: `plain`, the app as it is without sign-in, on `options.port`, and `accounts`, the same build
+ * with sign-in and the fake Upstash, on that port or the next one. `app` is the plain one, `accounts` has
+ * `{ app, upstash, histories }`; what was not asked for is null.
+ */
+export async function startStack(options, { plain = true, accounts = true } = {}) {
   refuseRealCredentials();
   const space = workspace(options.source ?? ROOT, options.work);
   if (!options["skip-build"]) {
     console.log(`Building a copy of the app in ${space.app}`);
     await buildApp(space);
   }
-  const fake = await startFakeGitHub({ tls: await makeCertificate(space) });
+
+  const running = [];
+  const stop = async () => {
+    for (const part of running.splice(0).reverse()) await part();
+  };
   try {
-    const app = await startApp(space, { port: options.port, fake, settings: SETTINGS, madeUp: [] });
-    return {
-      space,
-      fake,
-      app,
-      async stop() {
-        await app.stop();
-        await fake.close();
-      },
-    };
+    const client = { ...madeUpApp(), clientSecret: madeUpSecret() };
+    const signIn = createSignIn(client);
+    const fake = await startFakeGitHub({ tls: await makeCertificate(space), signIn });
+    running.push(fake.close);
+
+    let app = null;
+    if (plain) {
+      app = await startApp(space, { port: options.port, fake, settings: SETTINGS, madeUp: [] });
+      running.push(app.stop);
+    }
+    const signedIn = accounts ? await startWithAccounts() : null;
+    addControls(fake, signedIn);
+    const { apiUrl, pagesPort } = fake;
+    const bases = { app: app?.base ?? null, accounts: signedIn?.app.base ?? null };
+    await writeFile(path.join(space.dir, "running.json"), JSON.stringify({ ...bases, apiUrl, pagesPort }));
+    return { space, fake, app, accounts: signedIn, stop };
+
+    async function startWithAccounts() {
+      const upstash = await startFakeUpstash();
+      running.push(upstash.close);
+      const histories = createHistories(upstash, await makeSeeds(space, fake, { reuse: options["skip-build"] }));
+      const port = plain ? options.port + 1 : options.port;
+      const secrets = {
+        GITHUB_APP_CLIENT_ID: client.clientId,
+        GITHUB_APP_CLIENT_SECRET: client.clientSecret,
+        SESSION_SECRET: madeUpSecret(),
+        UPSTASH_REDIS_REST_URL: upstash.url,
+        UPSTASH_REDIS_REST_TOKEN: upstash.token,
+      };
+      const settings = { ...SETTINGS, ...secrets, GITHUB_APP_SLUG: client.slug, PUBLIC_BASE_URL: `http://127.0.0.1:${port}` };
+      const server = await startApp(space, { port, fake, settings, madeUp: Object.keys(secrets) });
+      running.push(server.stop);
+      return { app: server, upstash, histories, secrets: [client.clientSecret, secrets.SESSION_SECRET] };
+    }
   } catch (error) {
-    await fake.close();
+    await stop();
     throw error;
   }
 }
