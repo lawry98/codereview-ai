@@ -16,6 +16,9 @@ const REPO_URL = 'https://github.com/lawry98/codereview-ai';
  *
  * What it shows follows its own width in rem, not the window's: with large text there is room for less. When even that is
  * too much, the name of the app takes two lines first, then "Sign in".
+ *
+ * Large text makes nothing in it taller than the bar, or it would lie on the page below. Where a control fills the bar,
+ * its focus ring is inside: around it there is no room.
  */
 export default function Header() {
   const pathname = usePathname();
@@ -24,7 +27,7 @@ export default function Header() {
   return (
     <header className="stays-in-view @container/header sticky top-0 z-(--z-header) h-(--header-h) border-b border-border bg-background">
       {/* The sides are in here, because a container is measured without its own. */}
-      <div className="flex h-full items-center pr-3 pl-5 max-md:pr-1 max-md:pl-4">
+      <div className="flex h-full items-center pr-3 pl-5 **:max-h-(--header-h) max-md:pr-1 max-md:pl-4 max-md:**:outline-offset-[-2px] pointer-coarse:**:outline-offset-[-2px]">
         <Link
           href="/"
           className="flex h-full min-w-min shrink-[999] items-center text-[length:min(var(--fs-md),5cqi)] leading-[1.1] font-semibold tracking-[-0.005em] outline-offset-[-4px]"

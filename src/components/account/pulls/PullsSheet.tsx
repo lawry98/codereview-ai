@@ -151,6 +151,10 @@ export function RepositoryChoice({
           onChange={onChange}
         />
       )}
+      {/* In one column the other notes are at the end of the page, far below the link. */}
+      {body.automaticReviews && (
+        <p className={cn(EDGES, 'pt-2.5 text-sm text-muted-foreground lg:hidden')}>{AUTOMATIC_REVIEWS_NOTE}</p>
+      )}
       {(selected !== null || change !== null) && (
         <p className={cn(EDGES, 'flex flex-wrap gap-x-4 gap-y-1 pt-2.5 text-sm lg:hidden')}>
           {selected !== null && (
@@ -184,7 +188,7 @@ export function RepositoryNotes({ body, className }: { body: RepositoriesBody; c
       )}
       {suspended.map(({ account, manageUrl }) => (
         <p key={account}>
-          The app is suspended for {account} on GitHub. <GitHubLink href={manageUrl}>Manage</GitHubLink>
+          The GitHub App is suspended for {account} on GitHub. <GitHubLink href={manageUrl}>Manage</GitHubLink>
         </p>
       ))}
       {truncated && <p>Not all of your repositories are listed.</p>}

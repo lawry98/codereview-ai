@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, configure, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import Home from '@/app/page';
+// The page loads these on demand. Here they are there from the start, so no test has to wait for them.
+import '@/components/launch/AccountStart';
+import '@/components/launch/ServerSentence';
+import '@/test/loaded-review';
 import { peekPendingStart, requestStart, takePendingStart } from '@/components/launch/pending-start';
 import { forgetReviewMemory, forgetSavedRun } from '@/components/launch/review-memory';
 import { forgetServerInfo, HEALTH_ENDPOINT } from '@/components/launch/use-server-info';
@@ -17,7 +21,7 @@ import type { FindingWithId } from '@/core/review/schema';
 import { RUN_RECORDING_VERSION, RunRecordingSchema, type RunRecording } from '@/core/runs/recording';
 import { PHONE_QUERY } from '@/hooks/use-media-query';
 import type { DemoSourceBody } from '@/lib/demo-source';
-import { SIGNED_IN_COOKIE, type Viewer } from '@/lib/account-protocol';
+import { SESSION_ENDPOINT, SIGNED_IN_COOKIE, type Viewer } from '@/lib/account-protocol';
 import { openAddressOfEntry } from '@/lib/history-place';
 import {
   ANALYZE_ENDPOINT,
@@ -46,6 +50,10 @@ vi.mock('@/lib/history-place', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/history-place')>()),
   openAddressOfEntry: vi.fn(),
 }));
+
+// Most waits here are for a review that streams in and is drawn, and the page itself gives the server half a second to
+// refuse pasted code. On a busy machine that takes longer than the second that `findBy` and `waitFor` allow by default.
+configure({ asyncUtilTimeout: 4_000 });
 
 const PR_URL = 'https://github.com/lawry98/codereview-ai/pull/1';
 const SUMMARY = 'Simulated review (Mock provider, pattern heuristics only; not a real AI review): 1 issue found.';
@@ -201,7 +209,7 @@ const CREDITS_REPLY: CreditsErrorBody = {
   byokAccepted: true,
 };
 
-/** Every request the page makes goes through `fetch`; read-only endpoints answer from fixtures, the rest from `apiMock`. */
+/** Every request the page makes goes through `fetch`; read-only endpoints answer from fixtures, reviews from `apiMock`. */
 const fetchMock = vi.fn<typeof fetch>();
 /** `POST REVIEW_ENDPOINT` and `POST ANALYZE_ENDPOINT`: one queued response per test step. */
 const apiMock = vi.fn<typeof fetch>();
@@ -232,7 +240,10 @@ beforeEach(() => {
     if (url === HEALTH_ENDPOINT) return jsonResponse(healthBody, healthBody === null ? 404 : 200);
     if (url === runEndpoint(RECORDING.id)) return jsonResponse(RECORDING, 200);
     if (url.startsWith('/api/runs/')) return jsonResponse({ error: 'Run not found' }, 404);
-    return apiMock(input, init);
+    // Asked when the page is idle, so at any time: it must never take the answer that waits for a review.
+    if (url === SESSION_ENDPOINT) return jsonResponse({ error: 'Not found' }, 404);
+    if (url === REVIEW_ENDPOINT || url === ANALYZE_ENDPOINT) return apiMock(input, init);
+    throw new Error(`No answer for ${url} in this test file.`);
   });
   vi.stubGlobal('fetch', fetchMock);
   // jsdom does not implement scrolling.
@@ -245,6 +256,7 @@ afterEach(() => {
   resetDemoSources();
   forgetReviewMemory();
   forgetServerInfo();
+  setClientSession({ state: 'unknown' }); // also ends its next try, which would come during another test
   takePendingStart();
   window.history.replaceState(null, '', '/');
 });
@@ -263,6 +275,15 @@ function urlInput(): HTMLInputElement {
 
 type User = ReturnType<typeof userEvent.setup>;
 
+/**
+ * Fills a field in one go, as pasting does. Every key draws the whole page again, so typing an address costs more than
+ * the rest of most tests. The tests about typing type.
+ */
+async function fill(user: User, field: HTMLElement, text: string) {
+  await user.clear(field);
+  await user.paste(text);
+}
+
 /** Opens the URL form first if a review or the paste editor is on screen. */
 async function openLaunch(user: User) {
   const newReview = screen.queryByRole('button', { name: 'New review' });
@@ -272,8 +293,7 @@ async function openLaunch(user: User) {
 
 async function submitUrl(user: User, url: string) {
   await openLaunch(user);
-  await user.clear(urlInput());
-  await user.type(urlInput(), url);
+  await fill(user, urlInput(), url);
   await user.click(screen.getByRole('button', { name: 'Review' }));
 }
 
@@ -307,7 +327,7 @@ async function watchRecording(user: User) {
 
 async function applyKey(user: User) {
   await user.click(screen.getByRole('button', { name: 'Use your own API key' }));
-  await user.type(screen.getByLabelText('API key'), BYOK_KEY);
+  await fill(user, screen.getByLabelText('API key'), BYOK_KEY);
   await user.click(screen.getByRole('button', { name: 'Use key' }));
 }
 
@@ -323,7 +343,7 @@ function findingsList(): HTMLElement {
 
 async function typeCode(user: User, code: string) {
   await user.click(screen.getByRole('button', { name: 'Paste code' }));
-  await user.type(screen.getByLabelText('Your code'), code);
+  await fill(user, screen.getByLabelText('Your code'), code);
 }
 
 function multiAgentSwitch(): HTMLElement {
@@ -397,7 +417,7 @@ describe('Launch screen', () => {
     expect(await within(creditsNotice()).findByText('3 of 3 free live runs left today')).toBeInTheDocument();
     expect(callsTo(DEMO_EXAMPLES_ENDPOINT)).toHaveLength(1);
     expect(screen.queryByLabelText('Your code')).not.toBeInTheDocument();
-    await user.type(urlInput(), PR_URL);
+    await fill(user, urlInput(), PR_URL);
 
     await user.click(screen.getByRole('button', { name: 'Paste code' }));
 
@@ -1739,7 +1759,7 @@ describe('Without free runs', () => {
     // Said once, beside the count.
     expect(screen.getAllByText(/No free live runs left today/)).toHaveLength(1);
 
-    await user.type(field, BYOK_KEY);
+    await fill(user, field, BYOK_KEY);
     await user.click(screen.getByRole('button', { name: 'Use key' }));
     apiMock.mockResolvedValueOnce(liveRunResponse());
     await runLive(user);
@@ -1900,7 +1920,7 @@ describe('Multi-agent review', () => {
     // The same switch applies to URLs, and describes Review while it is on.
     expect(multiAgentSwitch()).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByRole('button', { name: 'Review' })).toHaveAccessibleDescription(MULTI_AGENT_NOTE);
-    await user.type(urlInput(), PR_URL);
+    await fill(user, urlInput(), PR_URL);
     await user.click(screen.getByRole('button', { name: 'Review' }));
     await calls(3);
     expect(sentBody(apiMock.mock.calls[2])).toEqual({ url: PR_URL, mode: 'multi-agent', extras: true });

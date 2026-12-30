@@ -489,9 +489,10 @@
     scroll-margin-top: calc(-1 * var(--bars) - 4px);
   }
 
-  /* A bar that scrolls away with the page in a short window has to come out from under the header. */
+  /* What scrolls away with the page in a short window has to come out from under the header. */
   @media (max-height: 30rem) {
-    &:where(.short\:static) :where(a, button, input, select, textarea, summary, [tabindex]) {
+    &:where(.short\:static, .short\:relative):where([tabindex]),
+    &:where(.short\:static, .short\:relative) :where(a, button, input, select, textarea, summary, [tabindex]) {
       scroll-margin-top: 0;
     }
   }

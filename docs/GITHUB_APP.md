@@ -60,6 +60,23 @@ either works without the other.
 The first delivery after a cold start makes two App-JWT requests (the installation token and `GET /app`); both results
 are cached in the server process.
 
+## Before you install it
+
+Two things follow from installing the App, for you and for everybody whose repositories it is on.
+
+- **It comments by itself.** Once the webhook is set up, the App reviews every new and updated pull request in the
+  repositories it is installed on, whoever opened it, and posts the result there as a review. No setting turns that off
+  for one repository: `GITHUB_APP_REVIEW_MODE` only says how it reviews. Install it on the repositories where that is
+  wanted, and nowhere else. An App [without a webhook](#who-can-sign-in) never comments by itself.
+- **Private repositories are read, too.** The App reviews them like public ones, so their diffs and files go to your AI
+  provider, and the review can quote them. It is posted on the pull request and saved nowhere else. The website is
+  different: it [reviews public repositories only](WEB_APP.md#review-a-github-pr), also for people who signed in, and
+  only counts the private ones.
+
+The website says both in one sentence before it leads anybody to install the App: on the sign-in page, under **Pull
+requests**, in the settings, and when a review cannot be posted because the App is missing. That sentence appears only
+while `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` and `GITHUB_APP_WEBHOOK_SECRET` are all set.
+
 ## Set up
 
 You need a deployment that GitHub can reach over public HTTPS ([DEPLOYMENT.md](DEPLOYMENT.md)).
@@ -139,6 +156,9 @@ when the next delivery arrives.
 
 ### 3. Install the App
 
+Once it is installed, the App reviews every new and updated pull request in the chosen repositories and comments there
+by itself, in private ones too ([Before you install it](#before-you-install-it)).
+
 On the App's settings page, open **Install App**, choose your account, select **Only select repositories**, pick the
 repositories to review and click **Install**. While the App is private (`public: false`) it can only be installed on the
 account that owns it.
@@ -183,7 +203,7 @@ hand.
 | --- | --- |
 | Callback URL | `https://<your-deployment>/api/auth/github/callback`, with the same host as `PUBLIC_BASE_URL`. If GitHub offers wildcard matching for it, leave that off. An App can have ten of them: add `http://localhost:3000/api/auth/github/callback` to try sign-in on your machine. |
 | Expire user authorization tokens | On. For an App that exists, it is under **Optional features**, "User-to-server token expiration". Apps registered from 5 January 2027 on have no other choice. |
-| Request user authorization (OAuth) during installation | Off. People authorize when they press **Sign in**. |
+| Request user authorization (OAuth) during installation | Off. People authorize when they press **Sign in with GitHub**. |
 | Setup URL | `https://<your-deployment>/pulls`, with **Redirect on update** checked. After installing the App or changing its repositories, people land on their pull requests. Leave it empty while sign-in is off, because that page is a `404` then. |
 | Permissions and events | The same as in [step 1](#1-register-the-app). Posting uses **Pull requests: Read and write**, which the App has already, so nobody who installed it has to approve anything. |
 | Client secrets | **Generate a new client secret**, on the **General** page. GitHub shows it once. The **Client ID** stands above it and is not the App ID. |
@@ -242,10 +262,11 @@ or leave out `GITHUB_APP_WEBHOOK_SECRET`.
 Sign-in and posting have never met the real GitHub. Do this on a **public test repository**, with a pull request nobody
 minds, before you tell anybody about it. It works without an AI key; the posts then say that they are simulated.
 
-1. Press **Sign in**, once with **Cancel** on GitHub's page and once for real. Both times you are back where you were or
-   on the sign-in page with a reason, never on an error page.
-2. Open **Pull requests** and install the App on the test repository. You land on the list again, with the repository in
-   it. A private repository is only counted.
+1. Press **Sign in** and **Sign in with GitHub**, once with **Cancel** on GitHub's page and once for real. You are back
+   on the sign-in page with a reason, or where you were, and never on an error page.
+2. Open **Pull requests** and install the App on the test repository. With the webhook set up, the page says first that
+   the App comments by itself. You land on the list again, with the repository in it. A private repository is only
+   counted.
 3. Review a pull request from the list. Afterwards it is under **Reviews**. Resolve a finding, write a comment, and open
    the review's link in a private window: neither may be there.
 4. Post two findings, one on a changed line and one outside the diff. Compare the review on GitHub with the preview: the

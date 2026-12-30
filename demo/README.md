@@ -151,17 +151,35 @@ six bundled recordings today are simulated Mock multi-agent runs.
 
 - `npm run record` re-records every example with the Mock provider: no key, no network, no cost. These recordings have
   `"simulated": true` and are labelled **Simulated**. Add `-- --slug <slug>` (repeatable) to record only some examples.
+  It does not start when a real model made one of the recordings; `-- --replace-real` replaces that one all the same.
 - Recordings are **multi-agent** runs by default; `-- --mode single-agent` records the single agent instead. A recording
   never uses a sandbox (`done.sandbox` is `"off"`), so it never contains a proof.
-- `npm run record -- --live` records with the configured provider (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`; it exits
-  with an error if only the Mock is available). **It spends real tokens**, capped by a spend guard: `--max-tokens <n>`
-  (default 600,000 tokens across all runs); examples left once the cap is reached are skipped. Behind an HTTPS proxy,
-  prefix it with `NODE_USE_ENV_PROXY=1`.
+- `npm run record -- --live` records with the configured provider (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, from the
+  shell and not from `.env.local`; it exits with an error if only the Mock is available). **It spends real tokens**, so
+  start with one example, then record all six:
+
+  ```bash
+  npm run record -- --live --slug ts-sql-injection
+  npm run record -- --live --max-tokens 2400000
+  ```
+
+  - It first prints the examples, the model, the token guard and an estimated cost at list price.
+  - `--max-tokens <n>` is the guard: a cap on the tokens of all runs together, 600,000 by default. That is too little
+    for all six, so without the flag nothing starts and nothing is spent. 2,400,000 is the limit of one run (400,000)
+    times six. `--accept-small-guard` starts all the same.
+  - **Only a run that finished replaces a recording.** After a run that failed, was cut off by a limit or the guard, or
+    was not started, the old file stays. The last lines name those examples and the command that records them again.
+  - The guard counts tokens, not money, and only those of answers that arrived. Set a spending limit at the provider
+    too.
+  - Behind an HTTPS proxy, prefix the command with `NODE_USE_ENV_PROXY=1`.
 
 Both regenerate the catalog afterwards. Every recording is sanitized of keys and tokens before it is written.
 
-The README's demo GIF, the silent footage in `docs/video/` and `docs/screenshot.png` are made from these simulated
-recordings (and the zero-key home and `/evals` pages) by `npm run demo:gif`
-([`scripts/record-demo-gif.mjs`](../scripts/record-demo-gif.mjs)); every frame carries a "Simulated" caption. That
-script needs a preinstalled Playwright with its Chromium and `ffmpeg`, builds and serves the app itself on localhost
-with the Mock provider, and never runs in CI, the gate, `npm test` or `npm run build`.
+The README's demo GIF, the silent footage in `docs/video/` and `docs/screenshot.png` are made from these recordings (and
+the zero-key home and `/evals` pages) by `npm run demo:gif`
+([`scripts/record-demo-gif.mjs`](../scripts/record-demo-gif.mjs)). It also takes the pictures of a signed-in person in
+`docs/images/`, with a made-up account, made-up repositories and Mock reviews. Every frame has a caption that says what
+it shows: "Simulated", or for a recording of a real model that model's name. The script calls no model. It needs a
+preinstalled Playwright with its Chromium, OpenSSL and `ffmpeg`, builds a copy of the app and serves it on this machine
+without a way to the network, and refuses to start while the environment holds a credential of the app. It never runs in
+CI, the gate, `npm test` or `npm run build`; `-- --out <dir>` writes elsewhere for a first look.

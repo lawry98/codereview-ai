@@ -5,8 +5,9 @@
 import { render } from '@testing-library/react';
 import { vi } from 'vitest';
 
-// The page loads it on demand. Here it is there from the start, so no test waits for it.
+// The page loads these on demand. Here they are there from the start, so no test waits for them.
 import '@/components/account/review/AccountReview';
+import '@/test/loaded-review';
 import ReviewWorkspace, { type ReviewWorkspaceProps } from '@/components/workspace/ReviewWorkspace';
 import { ACCOUNT_ERRORS, type AccountErrorCode, type FindingTriage, SIGNED_IN_COOKIE, type Viewer } from '@/lib/account-protocol';
 import { buildReviewModel } from '@/lib/review-model';

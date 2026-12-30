@@ -170,6 +170,11 @@ export const HISTORY = [
       await check.eventually("the page is where it was", async () => Math.abs((await page.evaluate(() => scrollY)) - top) < 4, true);
       check.equal("the review that was opened has the focus", await page.evaluate(() => document.activeElement?.textContent), title);
       check.equal("nothing of it is in the address", await page.evaluate(() => location.pathname + location.search + location.hash), "/reviews");
+      await page.getByRole("banner").getByRole("link", { name: "Reviews", exact: true }).click();
+      // The router writes the entry anew. Nothing on the page shows when that is over.
+      await page.waitForTimeout(1000);
+      await page.reload({ waitUntil: "networkidle" });
+      await check.eventually("a press on Reviews in the header does not make a reload forget the period", () => period("12 months").getAttribute("aria-pressed"), "true");
       check.equal("no problems in the browser", problems, []);
     },
   },

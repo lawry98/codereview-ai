@@ -16,6 +16,8 @@ import {
 import { getClientSession, setClientSession } from '@/lib/session-client';
 import { historyItem } from '@/test/history-items';
 
+vi.mock('next/navigation', () => import('@/test/navigation'));
+
 const OCTOCAT: Viewer = { login: 'octocat', github: 'connected', reviewMode: 'single-agent' };
 const FACTS = { shareLinkDays: 30, automaticReviews: false };
 const EXAMPLES = { 'ts-sql-injection': 'Product search endpoint' };
@@ -518,6 +520,16 @@ describe('coming back', () => {
     expect(window.scrollTo).toHaveBeenCalledWith(0, 1234);
     expect(screen.getByRole('link', { name: 'Change 110' })).toHaveFocus();
     expect(window.location.href).not.toMatch(/api|change|12m/);
+  });
+
+  it('writes its entry again when a link to this page has emptied it', async () => {
+    items(many);
+    const { user, rerender } = await openList();
+    await user.click(screen.getByRole('button', { name: '12 months' }));
+    // What the router does for "Reviews" in the header: the same entry without anything of the page, and the page anew.
+    window.history.replaceState(null, '', '/reviews');
+    rerender(<ReviewsPage signedIn examples={EXAMPLES} facts={{ ...FACTS }} />);
+    expect(window.history.state.accountView.view.period).toBe('12m');
   });
 
   it('starts anew for somebody else', async () => {

@@ -17,6 +17,7 @@ import { MAX_COMMENT_CHARS, MAX_COMMENTS_PER_RUN } from "./limits";
 import { createFailingStore, TEST_STORES, type TestStore } from "./test-stores";
 import {
   addComment,
+  type AddCommentResult,
   clearPostedMarks,
   deleteComment,
   type FindingNotes,
@@ -309,6 +310,30 @@ describe.each(TEST_STORES)("notes on %s", (_kind, create) => {
         expect(kept.length, `operation ${at}`).toBe(1);
         await deleteComment(test.store, { ...ref, findingId: "f1", commentId: kept[0].id });
         if (!failed) break;
+      }
+    });
+
+    it("keeps a comment that the repeated request was told of, also when the first one fails after that", async () => {
+      for (let at = 1; ; at += 1) {
+        const commentId = randomId();
+        const add = (store: AccountStore) =>
+          addComment(store, { ...ref, findingId: "f1", commentId, text: "Once", secrets: [] });
+        let second: AddCommentResult | null = null;
+        const failing = createFailingStore(test.store, {
+          at,
+          length: 1,
+          meanwhile: async () => {
+            second = await add(test.store);
+          },
+        });
+        const failed = await add(failing).then(
+          () => false,
+          () => true,
+        );
+        if (!failed) break;
+        expect(second, `operation ${at}`).toMatchObject({ ok: true, comment: { id: commentId } });
+        expect((await notes())?.f1.comments.map(({ id }) => id), `operation ${at}`).toEqual([commentId]);
+        await deleteComment(test.store, { ...ref, findingId: "f1", commentId });
       }
     });
   });

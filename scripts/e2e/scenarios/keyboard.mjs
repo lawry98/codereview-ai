@@ -1,5 +1,6 @@
 /** The whole way without a mouse: sign in, open a review from the list, note something, post it, sign out. */
 import { pathOf, waitForPhase } from "../lib/ui.mjs";
+import { openOwnReview } from "./notes.mjs";
 
 const focused = (page) =>
   page.evaluate(() => {
@@ -84,6 +85,47 @@ export const KEYBOARD = [
       await page.keyboard.press("Enter");
       await check.eventually("signed out", () => pathOf(page), "/");
       check.equal("no problems in the browser", problems, []);
+    },
+  },
+  {
+    name: "Keyboard: on a review in a low window, no bar has the focus out of sight",
+    async run({ check, people }) {
+      await people.fresh();
+      for (const [width, height] of [[1280, 440], [812, 375]]) {
+        const { page } = await people.visitor({ as: "octocat", viewport: { width, height } });
+        await openOwnReview(people, page);
+        const files = page.locator('section[aria-label="Source"] h3 button[aria-expanded]');
+        const hidden = [];
+        for (const file of await files.all()) {
+          // Scrolled a little into the file, with the focus on the control after its bar.
+          await file.evaluate((bar) => {
+            const stops = [...document.querySelectorAll('section[aria-label="Source"] :is(a[href], button, summary, [tabindex="0"])')].filter((element) => element.getClientRects().length > 0);
+            stops[stops.indexOf(bar) + 1]?.focus({ preventScroll: true });
+            window.scrollBy(0, bar.getBoundingClientRect().top - 4);
+          });
+          await page.keyboard.press("Shift+Tab");
+          const { isThere, name, top } = await file.evaluate((bar) => ({ isThere: document.activeElement === bar, name: bar.textContent, top: Math.round(bar.getBoundingClientRect().top) }));
+          if (!isThere) throw new Error(`${name} does not get the focus`);
+          if (top < 43) hidden.push([name, top]);
+        }
+        check(`${width} x ${height}: there are files`, (await files.count()) > 3);
+        check.equal(`${width} x ${height}: going back to the bar of a file shows it`, hidden, []);
+      }
+      const { page: low } = await people.visitor({ as: "octocat", viewport: { width: 320, height: 256 } });
+      await openOwnReview(people, low);
+      const bar = low.getByRole("navigation", { name: "Findings" });
+      const before = await low.evaluateHandle(() => {
+        const stops = [...document.querySelectorAll('a[href], button, summary, [tabindex="0"]')].filter((element) => element.getClientRects().length > 0);
+        return stops[stops.findIndex((element) => element.closest('nav[aria-label="Findings"]')) - 1];
+      });
+      // At the bottom of the window, so the bar comes in from below.
+      await before.evaluate((element) => {
+        element.focus({ preventScroll: true });
+        window.scrollBy(0, document.querySelector('nav[aria-label="Findings"]').getBoundingClientRect().top - innerHeight + 10);
+      });
+      await low.keyboard.press("Tab");
+      check.equal("320 x 256: the bar that walks the findings has the focus", await bar.evaluate((nav) => nav.contains(document.activeElement)), true);
+      check("320 x 256: and all of its button is in the window", await low.evaluate(() => document.activeElement.getBoundingClientRect().bottom <= innerHeight + 1), await low.evaluate(() => `${document.activeElement.getBoundingClientRect().bottom}`));
     },
   },
 ];

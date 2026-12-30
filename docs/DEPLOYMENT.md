@@ -57,7 +57,7 @@ The bundled demo recordings (`demo/recordings/`, replayed by **Watch the recorde
 
 ### What is redacted
 
-Saved runs, the diff sent to the page, MCP results, App reviews and everything the CLI prints have `[REDACTED]` in place of the configured keys, tokens and secrets, and of strings shaped like one (provider keys, GitHub, AWS and Slack tokens, bearer tokens, private keys). Two rules follow from who reads the result: a stranger who also wrote the reviewed text could put guesses in it and see which are hidden.
+The events of a live review, saved runs, the diff sent to the page, MCP results, App reviews and everything the CLI prints have `[REDACTED]` in place of the configured keys, tokens and secrets, and of strings shaped like one (provider keys, GitHub, AWS and Slack tokens, bearer tokens, private keys). Two rules follow from who reads the result: a stranger who also wrote the reviewed text could put guesses in it and see which are hidden.
 
 - A configured secret is only matched whole, never by a part of it.
 - A configured secret under 20 characters is not redacted at all, because a value that short can be guessed. Real API keys and tokens are longer; generate `GITHUB_APP_WEBHOOK_SECRET` with `openssl rand -hex 32`.

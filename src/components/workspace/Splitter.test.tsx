@@ -80,6 +80,14 @@ describe('Splitter', () => {
     expect(now()).toBe(560);
   });
 
+  it('stays as it is when somebody pulls down on it: that was meant for the scroll bar beside it', () => {
+    render(<Frame />);
+    fireEvent.pointerDown(handle(), { button: 0, pointerId: 1, clientX: 397, clientY: 300 });
+    fireEvent.pointerMove(handle(), { pointerId: 1, clientX: 397, clientY: 420 });
+    fireEvent.pointerUp(handle(), { pointerId: 1, clientX: 397, clientY: 420 });
+    expect(now()).toBe(400);
+  });
+
   it('follows the pointer within its limits, and stores the width only on release', () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
     render(<Frame />);

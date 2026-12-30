@@ -21,6 +21,9 @@ const STOPS = [MIN_SHEET_WIDTH, DEFAULT_SHEET_WIDTH, MAX_SHEET_WIDTH];
  * `var(--sheet-w) 0 minmax(0, 1fr)` and which spreads `useSheetWidth().style`. It draws nothing at rest: the sheet's
  * own edge is the line. A drag only changes that grid's `--sheet-w`, so nothing renders until the width is stored, on
  * release or on a key. A press without a drag goes to the next of three widths, for whoever cannot drag.
+ *
+ * Rows and files begin right beside the line, so along them there is little room for it. Only the bar on top of the pane
+ * is free at its start: there it can be held on 24px. In a short window that bar scrolls away, and the line with it.
  */
 export default function Splitter({
   controls,
@@ -31,7 +34,7 @@ export default function Splitter({
   label?: string;
 }) {
   const { width } = useSheetWidth();
-  const drag = useRef<{ x: number; from: number; width: number; moved: boolean } | null>(null);
+  const drag = useRef<{ x: number; y: number; from: number; width: number; moved: boolean } | null>(null);
 
   const finish = () => {
     const ended = drag.current;
@@ -41,12 +44,14 @@ export default function Splitter({
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.ctrlKey || event.altKey || event.metaKey) return;
-    let next: number;
-    if (event.key === 'ArrowLeft') next = width - STEP;
-    else if (event.key === 'ArrowRight') next = width + STEP;
-    else if (event.key === 'Home') next = MIN_SHEET_WIDTH;
-    else if (event.key === 'End') next = MAX_SHEET_WIDTH;
-    else return;
+    const widths: Partial<Record<string, number>> = {
+      ArrowLeft: width - STEP,
+      ArrowRight: width + STEP,
+      Home: MIN_SHEET_WIDTH,
+      End: MAX_SHEET_WIDTH,
+    };
+    const next = widths[event.key];
+    if (next === undefined) return;
     event.preventDefault();
     sheetWidthSetting.set(clampSheetWidth(next));
   };
@@ -69,13 +74,14 @@ export default function Splitter({
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.currentTarget.setPointerCapture?.(event.pointerId);
-        drag.current = { x: event.clientX, from: width, width, moved: false };
+        drag.current = { x: event.clientX, y: event.clientY, from: width, width, moved: false };
       }}
       onPointerMove={(event) => {
         const current = drag.current;
         if (current === null) return;
-        // A hand that shakes a little has not dragged anything.
-        if (Math.abs(event.clientX - current.x) > 3) current.moved = true;
+        // A hand that shakes a little has not dragged anything. Up or down is no press either: it is meant for the scroll
+        // bar of the sheet, which can lie half under this.
+        if (Math.hypot(event.clientX - current.x, event.clientY - current.y) > 3) current.moved = true;
         if (!current.moved) return;
         const next = clampSheetWidth(current.from + event.clientX - current.x);
         if (next === current.width) return;
@@ -89,10 +95,12 @@ export default function Splitter({
       }}
       onLostPointerCapture={finish}
       className={cn(
-        'stays-in-view sticky top-(--header-h) z-(--z-sticky) -ml-[5px] h-[calc(100dvh-var(--header-h))] w-[9px] cursor-col-resize touch-none outline-none select-none max-lg:hidden',
+        'stays-in-view sticky top-(--header-h) z-[calc(var(--z-sticky)+1)] -ml-[5px] h-[calc(100dvh-var(--header-h))] w-[9px] cursor-col-resize touch-none outline-none select-none max-lg:hidden',
+        'before:absolute before:top-0 before:left-0 before:h-(--panebar-h) before:w-6',
+        'short:relative short:top-auto short:h-auto short:self-stretch',
         // Wide enough for a finger, with the line in the same place.
         'pointer-coarse:-ml-[13px] pointer-coarse:w-6',
-        'after:pointer-events-none after:absolute after:inset-y-0 after:left-[3px] after:w-0.5 pointer-coarse:after:left-[11px]',
+        'after:absolute after:inset-y-0 after:left-[3px] after:w-0.5 pointer-coarse:after:left-[11px]',
         'after:transition-colors after:duration-(--dur-1) hover:after:bg-border-strong focus-visible:after:bg-ring active:after:bg-ring',
         // Forced colours take the background of the line away, and with it the only sign of focus.
         'forced-colors:after:[forced-color-adjust:none] forced-colors:hover:after:bg-[ButtonText] forced-colors:focus-visible:after:bg-[Highlight] forced-colors:active:after:bg-[Highlight]',

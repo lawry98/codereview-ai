@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { loadHighlight } from '@/components/source/highlight';
 import SourcePane, { type SourcePaneProps } from '@/components/source/SourcePane';
 import { redactReviewedSource } from '@/core/runs/redact-patch';
-import { ReviewedSourceSchema, type ReviewedFile, type ReviewedSource } from '@/core/source/reviewed';
+import { MAX_REVIEWED_FILES, ReviewedSourceSchema, type ReviewedFile, type ReviewedSource } from '@/core/source/reviewed';
 import type { ReviewTarget } from '@/core/source/types';
 import { buildReviewModel, type FindingView } from '@/lib/review-model';
 import { hunk, makeFinding, reviewedSource, richRun, titledFinding } from '@/test/run-fixtures';
@@ -317,17 +317,20 @@ describe('a diff that is not there', () => {
   });
 });
 
-describe('a large pull request', () => {
-  /** 300 files with a hunk of 21 lines each. */
-  const files = Array.from({ length: 300 }, (_, index) =>
+// Longer than usual: opening 1,500 lines draws over 1,400 rows, most of a second alone and several on a busy machine.
+describe('a large pull request', { timeout: 20_000 }, () => {
+  /** As many files as are kept at most, with a hunk of 21 lines each. */
+  const files = Array.from({ length: MAX_REVIEWED_FILES }, (_, index) =>
     changed(
       `src/file-${String(index).padStart(3, '0')}.js`,
       hunk(1, 1, Array.from({ length: 21 }, (_, line) => (line % 5 === 4 ? '+  added();' : `   call(${line});`))),
     ),
   );
-  const large = withFiles(files, { moreFiles: true });
+  const largest = withFiles(files, { moreFiles: true });
+  /** 12 files more than open by themselves, for the tests that open those: closed ones take time as well. */
+  const large = withFiles(files.slice(0, 80), { moreFiles: true });
   const openFiles = () => document.querySelectorAll('h3 button[aria-expanded="true"]').length;
-  const last = files[299].path;
+  const last = files[79].path;
 
   it('opens the first 1,500 lines, and says of the others how much changed', () => {
     setup(large, NONE);
@@ -351,8 +354,11 @@ describe('a large pull request', () => {
   });
 
   it('opens only the files with findings when a finished review is opened', () => {
-    setup(large, { findings: [viewOf({ id: 'l1', file: last, line: 5 })], selectedId: 'l1' });
+    const { path } = files.at(-1)!;
+    setup(largest, { findings: [viewOf({ id: 'l1', file: path, line: 5 })], selectedId: 'l1' });
     expect(openFiles()).toBe(1);
+    expect(isOpen(path)).toBe(true);
+    expect(document.querySelectorAll('[data-file]')).toHaveLength(MAX_REVIEWED_FILES);
   });
 
   it('opens the first file even when it is longer than that', () => {

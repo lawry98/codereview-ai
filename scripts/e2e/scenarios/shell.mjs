@@ -1,5 +1,6 @@
 /** The header in every state, pages without accounts, and what the server sends with every answer. */
-import { allText } from "../lib/ui.mjs";
+import { allText, openStart } from "../lib/ui.mjs";
+import { openOwnReview } from "./notes.mjs";
 import { accountButton, signInLink } from "./sign-in.mjs";
 
 const WIDTHS = [320, 360, 375, 768, 1440];
@@ -18,9 +19,9 @@ const places = (page) =>
     ];
   });
 
-/** Everything in the header can be seen, the name of the app in full, and the page does not scroll sideways. */
+/** Everything in the header can be seen and stays in it, the name of the app in full, and the page does not scroll sideways. */
 async function fits(check, page, label) {
-  const { sideways, outside, cut } = await page.evaluate(() => {
+  const { sideways, outside, cut, tall } = await page.evaluate(() => {
     const width = document.documentElement.clientWidth;
     const shown = [...document.querySelectorAll("header a, header button")].filter((element) => element.getClientRects().length > 0);
     const name = shown[0];
@@ -32,11 +33,15 @@ async function fits(check, page, label) {
         .filter((element) => element.getBoundingClientRect().right > width + 1 || element.getBoundingClientRect().left < -1)
         .map((element) => element.getAttribute("aria-label") ?? element.textContent),
       cut: text.getBoundingClientRect().width > name.getBoundingClientRect().width + 1,
+      tall: shown
+        .filter((element) => element.getBoundingClientRect().top < -1 || element.getBoundingClientRect().bottom > document.querySelector("header").getBoundingClientRect().bottom + 1)
+        .map((element) => element.getAttribute("aria-label") ?? element.textContent),
     };
   });
   check(`${label}: no sideways scrolling`, sideways <= 0, `${sideways} pixels`);
   check.equal(`${label}: everything in the header is inside the window`, outside, []);
   check.equal(`${label}: the name of the app is not cut`, cut, false);
+  check.equal(`${label}: nothing in the header is taller than the header`, tall, []);
 }
 
 export const SHELL = [
@@ -79,7 +84,8 @@ export const SHELL = [
         for (const as of ["octocat", undefined]) {
           const who = as === undefined ? "signed out" : "signed in";
           for (const width of [320, 375, 768, 1024, 1440]) {
-            const { page } = await people.visitor({ viewport: { width, height: 800 }, as });
+            const isMobile = width < 1024;
+            const { page } = await people.visitor({ viewport: { width, height: 800 }, isMobile, hasTouch: isMobile, as });
             for (const path of ["/settings", "/evals"]) {
               await page.goto(path, { waitUntil: "networkidle" });
               await (as === undefined ? signInLink(page) : accountButton(page)).waitFor();
@@ -115,6 +121,50 @@ export const SHELL = [
           await page.addStyleTag({ content: "* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }" });
           await fits(check, page, `${as === undefined ? "signed out" : "signed in"}, ${width} px`);
         }
+      }
+    },
+  },
+  {
+    name: "The line between the two sides: 24 pixels to hold it, and no control below them",
+    async run({ check, people }) {
+      await people.fresh();
+      const pages = {
+        "/": openStart,
+        "/reviews": (page) => page.goto("/reviews").then(() => page.locator("[data-run]").first().waitFor()),
+        "/pulls": (page) => page.goto("/pulls").then(() => page.locator("[data-pull]").first().waitFor()),
+        "a review": (page) => openOwnReview(people, page),
+      };
+      for (const height of [900, 440]) {
+        const { page } = await people.visitor({ as: "octocat", viewport: { width: 1440, height } });
+        for (const [name, open] of Object.entries(pages)) {
+          await open(page);
+          const label = `${name}, ${height} px high`;
+          const { square, below } = await page.evaluate(() => {
+            const line = document.querySelector('[role="separator"][aria-valuenow]');
+            const isHeld = (x, y) => document.elementFromPoint(x, y) === line;
+            const { left, top } = line.getBoundingClientRect();
+            const inside = Array.from({ length: 24 }, (_, n) => n);
+            const points = inside.flatMap((x) => inside.map((y) => [left + x, top + y]));
+            const square = points.every(([x, y]) => isHeld(x, y));
+            line.style.pointerEvents = "none";
+            const below = points.map(([x, y]) => document.elementFromPoint(x, y)?.closest("a, button, input, select, textarea, summary, label"));
+            line.style.pointerEvents = "";
+            return { square, below: [...new Set(below)].filter(Boolean).map((element) => element.getAttribute("aria-label") ?? element.textContent) };
+          });
+          check(`${label}: it can be held on 24 by 24 pixels`, square);
+          check.equal(`${label}: no control lies there`, below, []);
+        }
+        const line = page.getByRole("separator").and(page.locator("[aria-valuenow]"));
+        const { x, y } = await line.boundingBox();
+        await page.mouse.click(x + 22, y + 20);
+        check.equal(`${height} px high: a press at its end goes to the next width`, await line.getAttribute("aria-valuenow"), "560");
+        await check.eventually(`${height} px high: and takes the line along`, async () => Math.round((await line.boundingBox()).x - x), 160);
+        await page.mouse.move((await line.boundingBox()).x + 22, y + 20);
+        await page.mouse.down();
+        await page.mouse.move(400, y + 20, { steps: 4 });
+        await page.mouse.up();
+        const width = Number(await line.getAttribute("aria-valuenow"));
+        check(`${height} px high: it can be dragged there as well`, width > 370 && width < 420, String(width));
       }
     },
   },

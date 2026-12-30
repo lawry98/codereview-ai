@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ReviewWorkspace, { type ReviewWorkspaceProps } from '@/components/workspace/ReviewWorkspace';
 import type { RunEvent } from '@/core/events';
 import { buildReviewModel } from '@/lib/review-model';
+import '@/test/loaded-review';
 import { RICH_FINDINGS, richRun } from '@/test/run-fixtures';
 
 const PR = { kind: 'github_pr', owner: 'acme', repo: 'projects-api', number: 42 } as const;

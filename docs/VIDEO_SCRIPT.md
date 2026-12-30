@@ -6,20 +6,23 @@ the "to record" shots are not done yet (see [Not done here](#not-done-here)).
 
 - **Runtime:** 1:59 (eight segments, 119 seconds).
 - **Narration:** 286 words, about 144 words per minute.
-- **Source:** 1280x800 silent screen footage in [docs/video/](video/), plus [docs/screenshot.png](screenshot.png),
-  one still of the README architecture diagram, and three shots still to be recorded.
+- **Source:** 1280x800 silent screen footage in [docs/video/](video/), plus [docs/screenshot.png](screenshot.png), one
+  picture from `docs/images/`, one still of the README architecture diagram, and three shots still to be recorded.
 
 ## Purpose
 
-Show in two minutes what the project is: an agent that reviews a pull request with read-only tools and shows every
-step, the multi-agent mode (four specialists, then a merge, then a verifier), the other surfaces (CLI, MCP server,
-GitHub App), how the benchmark will score it, and the architecture. The story follows [WRITEUP.md](WRITEUP.md).
+Show in two minutes what the project is: an agent that reviews a pull request with read-only tools and shows every step,
+the multi-agent mode (four specialists, then a merge, then a verifier), the other surfaces (CLI, MCP server, GitHub App)
+and what signing in adds, how the benchmark will score it, and the architecture. The story follows
+[WRITEUP.md](WRITEUP.md).
 
 ## Honesty rules (read before editing)
 
 - **Everything shown is simulated.** Every clip is a replay of the bundled Mock recording `demo-ts-sql-injection` or a
   zero-key page (the home page `/` and `/evals`). It was recorded with `AI_PROVIDER=mock`, and no AI model was called.
-  The voiceover says so in segments 2 and 3. The on-screen text says so in segments 2, 3 and 8.
+  The voiceover says so in segments 2 and 3. The on-screen text says so in segments 2, 3 and 8. The picture in shot 5d
+  is no replay: it shows a made-up account and made-up repositories with Mock reviews, on a fake GitHub, and its caption
+  says so.
 - **Keep the Simulated caption in frame.** The recorder put the caption "Simulated: Mock provider, no AI model was
   called" in the bottom-right corner of every frame. Do not crop it, scale it out of frame, or cover it with subtitles
   or lower thirds. Every shot that is not from the footage (terminal, Claude Code, GitHub App, README still, end card)
@@ -28,7 +31,8 @@ GitHub App), how the benchmark will score it, and the architecture. The story fo
   The score and finding counts on screen come from a simulated run. They are not measurements, and the voiceover does
   not read them out.
 - **No status claims.** Do not say or show that anything is deployed, registered, published, or has run on a real AI
-  model. The GitHub App is not registered yet, and the voiceover says so.
+  model. The GitHub App is not registered yet, and the voiceover says so. Nobody has signed in or posted through the
+  real GitHub: show no real account in shot 5d.
 - **Facts that are quoted** were checked against [published.generated.json](../src/core/evals/published.generated.json)
   when this script was written: 40 cases (6 demo examples plus 34 eval cases), 41 planted bugs, 12 clean cases,
   10 languages, and no published results. If they change, update segment 6.
@@ -54,7 +58,7 @@ The timecodes are positions in the finished video. The word counts cover the nar
 | 2 | 0:12-0:25 | The examples: another one is selected, then the planted bugs of the first are revealed and bracketed in its diff (shot 2, `01-home.webm`). | Lower third: "Simulated: replays of bundled Mock recordings, no AI model was called". | CodeReview AI is an agent that explores a repository with read-only tools and shows every step. Every review here is simulated: the replays come from bundled Mock recordings, and no AI model was called. | 34 |
 | 3 | 0:25-0:47 | The replay starts: four specialists at work on the left, findings landing in the list and under their lines on the right, then every step in Activity (shots 3a and 3b, `02-replay-multi-agent.webm`). | "Simulated Mock run, demo-ts-sql-injection, multi-agent". At 0:30: "4 specialists in parallel". | This simulated Mock run reviews a small TypeScript pull request with a planted SQL injection, in multi-agent mode. Four specialists, security, correctness, performance and maintainability, work in parallel. Each fetches the diff, reads the file and reports findings, which land under the lines they are about, with every tool call listed. | 51 |
 | 4 | 0:47-1:01 | Merge verdicts, verifier verdicts, the summary, the findings one after the other in the code, then what was left out (shot 4, `02-replay-multi-agent.webm`). | At 0:47: "Merge: same file, overlapping lines, compatible category". At 0:50: "Verifier verdicts (simulated: Mock pattern heuristics)". | Then a deterministic merge folds duplicates, same file, overlapping lines, compatible category, and a verifier re-checks each surviving finding, keeping or dropping it with a reason. Findings left out stay visible, with who reported them. | 35 |
-| 5 | 1:01-1:19 | Three short shots: the CLI in a terminal, the MCP server in Claude Code, a GitHub App review. All three are still **to record** (shots 5a to 5c), and each has a fallback from the footage. | 5a: "CLI, Mock provider (simulated)". 5b: "MCP server: get_run returns the bundled simulated run". 5c: "GitHub App, not registered yet". | Besides the web app, the same engine drives a CLI with JSON output and a fail-on exit code for CI, an MCP server for AI assistants, and a GitHub App that posts one review per head commit. The App is not registered yet. | 43 |
+| 5 | 1:01-1:19 | Four short shots: the CLI in a terminal, the MCP server in Claude Code, a GitHub App review, and the text a signed-in person is about to post. The first three are still **to record** (shots 5a to 5c), and each has a fallback from the footage; the last is a picture (shot 5d). | 5a: "CLI, Mock provider (simulated)". 5b: "MCP server: get_run returns the bundled simulated run". 5c: "GitHub App, not registered yet". 5d: "Accounts: tested against a fake GitHub". | The same engine drives a CLI for CI, an MCP server for AI assistants, and a GitHub App that reviews each head commit, not registered yet. On the website, signed-in people keep a history and post chosen findings after seeing the exact text. | 43 |
 | 6 | 1:19-1:35 | `/evals`: "No results published yet", then the benchmark counts, then the methodology (shot 6, `03-evals.webm`). | "Eval results: pending (no live run yet)". At 1:26: "40 cases, 10 languages, 41 planted bugs, 12 clean". | Results are pending: nothing is measured until a live run. The benchmark is ready: 40 cases in 10 languages, 41 planted bugs and 12 clean cases, scored against an answer key by file, lines and category. | 36 |
 | 7 | 1:35-1:48 | The Mermaid architecture diagram from the README, as a still (shot 7, a README still to capture). | "One core engine, four surfaces". | Under the hood, each surface is a thin adapter over one core engine, with read-only tools, hard limits, and one typed event stream behind the review page, share links and evals. | 31 |
 | 8 | 1:48-1:59 | End card over the dimmed start page (shot 8, `docs/screenshot.png`). | **github.com/lawry98/codereview-ai**. Under it: "Simulated Mock replays, eval results pending". | With no keys it runs on the Mock provider. Clone it and try the demos; live results will appear on the evals page. Link on screen. | 26 |
@@ -75,9 +79,10 @@ mark. All footage is 1280x800 at 25 fps.
 | 3a | 0:25.0-0:27.1 | [video/02-replay-multi-agent.webm](video/02-replay-multi-agent.webm) | 0.0 (freeze) | Hold 2.1 s. | "Demo recording", the "Simulated" sentence and "Replaying a recording", with the diff beside them. |
 | 3b | 0:27.1-0:47.0 | [video/02-replay-multi-agent.webm](video/02-replay-multi-agent.webm) | 0.0 → 19.9 | Play 19.9 s. Stop just before the first merge verdict. | The four specialists start (1.4); the first finding opens in the code (8.7, at about 0:36 in the video); Activity with the tool calls of each specialist (from 12.7). |
 | 4 | 0:47.0-1:01.0 | [video/02-replay-multi-agent.webm](video/02-replay-multi-agent.webm) | 19.9 → 33.9 | Play 14.0 s. The clip runs 0.46 s longer; cut there. | The merge (20.0), the verifier and back to the changes (22.5), the result with the "Simulated" sentence and three "Verified" findings (23.5), the second and third finding in the code (26.0, 28.2), "Left out" (31.4). |
-| 5a | 1:01.0-1:08.0 | **To record:** the CLI in a terminal ([commands](#5a-cli-in-a-terminal)) | (new) | 7.0 s. Type the command on camera and keep the `SIMULATED:` line in frame. | `node dist/cli.mjs --demo ts-sql-injection --provider mock` and its report. **Fallback:** hold [02-replay](video/02-replay-multi-agent.webm) at 24.0 for 7.0 s, dimmed, with the command and the line "SIMULATED: Mock provider, pattern heuristics only - not a real AI review." as on-screen text. At 24.0 the list shows the three findings the CLI prints (products.ts lines 37, 55 and 74, each "Verified"). |
-| 5b | 1:08.0-1:13.0 | **To record:** the MCP server in Claude Code ([commands](#5b-mcp-server-in-claude-code)) | (new) | 5.0 s. Show the `get_run` call and its result. | `/mcp` listing `review_pr`, `review_repo` and `get_run`, then the `get_run` result with its `SIMULATED` line. **Fallback:** hold [02-replay](video/02-replay-multi-agent.webm) at 0.3 for 5.0 s, dimmed, with the on-screen text "MCP tools: review_pr, review_repo, get_run". That frame shows the title of the run that `get_run` with `demo-ts-sql-injection` returns. |
-| 5c | 1:13.0-1:19.0 | **To record (after P5-F01):** a GitHub App review ([steps](#5c-github-app-review)) | (new) | 6.0 s. Scroll the review. | The App's COMMENT review with the "Simulated review" banner and `[Simulated]` inline comments. **Fallback:** [02-replay](video/02-replay-multi-agent.webm) 25.0 → 28.0: play 3.0 s, then hold 28.0 for 3.0 s, with the on-screen text "GitHub App: one COMMENT review per head commit, not registered yet". It shows the summary, then a finding under its line with "Kept." and "Reported by the security specialist." |
+| 5a | 1:01.0-1:07.0 | **To record:** the CLI in a terminal ([commands](#5a-cli-in-a-terminal)) | (new) | 6.0 s. Type the command on camera and keep the `SIMULATED:` line in frame. | `node dist/cli.mjs --demo ts-sql-injection --provider mock` and its report. **Fallback:** hold [02-replay](video/02-replay-multi-agent.webm) at 24.0 for 6.0 s, dimmed, with the command and the line "SIMULATED: Mock provider, pattern heuristics only - not a real AI review." as on-screen text. At 24.0 the list shows the three findings the CLI prints (products.ts lines 37, 55 and 74, each "Verified"). |
+| 5b | 1:07.0-1:11.0 | **To record:** the MCP server in Claude Code ([commands](#5b-mcp-server-in-claude-code)) | (new) | 4.0 s. Show the `get_run` call and its result. | `/mcp` listing `review_pr`, `review_repo` and `get_run`, then the `get_run` result with its `SIMULATED` line. **Fallback:** hold [02-replay](video/02-replay-multi-agent.webm) at 0.3 for 4.0 s, dimmed, with the on-screen text "MCP tools: review_pr, review_repo, get_run". That frame shows the title of the run that `get_run` with `demo-ts-sql-injection` returns. |
+| 5c | 1:11.0-1:15.0 | **To record (after P5-F01):** a GitHub App review ([steps](#5c-github-app-review)) | (new) | 4.0 s. Scroll the review. | The App's COMMENT review with the "Simulated review" banner and `[Simulated]` inline comments. **Fallback:** [02-replay](video/02-replay-multi-agent.webm) 25.0 → 28.0: play 3.0 s, then hold 28.0 for 1.0 s, with the on-screen text "GitHub App: one COMMENT review per head commit, not registered yet". It shows the summary, then a finding under its line with "Kept." and "Reported by the security specialist." |
+| 5d | 1:15.0-1:19.0 | `docs/images/post-to-pull-request.png`, from `npm run demo:gif` | (still) | Hold 4.0 s. | "Check what will be posted" with the exact text, over the review it comes from. The text begins with "Simulated review". Caption: "Simulated: made-up account and repositories, Mock provider". |
 | 6 | 1:19.0-1:35.0 | [video/03-evals.webm](video/03-evals.webm) | 0.0 → 8.84 | Hold 0.0 for 3.0 s. Play 0.0 → 3.5. Hold 3.5 for 2.5 s. Play 3.5 → 8.84. Hold the last frame 1.66 s. Total 16.0 s. | "No results published yet" (0.0), the benchmark counts and lists (3.5), the methodology (7.1). |
 | 7 | 1:35.0-1:48.0 | **README still to capture:** the Mermaid diagram in [README.md](../README.md), Architecture section | (still) | Hold 13.0 s with a slow pan down: the diagram runs top to bottom and is taller than the frame. Add the corner caption. | The four surfaces at the top, then the `src/core` engine (single agent, or four specialists, merge and verifier), then the typed `RunEvent` stream and what reads it (review page, recordings, share links, evals, `RunReport`). Capture it from the README rendered on GitHub (or any Markdown preview that renders Mermaid) at 1280x800, light theme. **Fallback:** hold [02-replay](video/02-replay-multi-agent.webm) at 3.5 for 13.0 s (the four specialists at work beside the diff), dimmed, with the flow as on-screen text: "web app, CLI, MCP, GitHub App → core engine → 4 specialists → merge → verifier → report". |
 | 8 | 1:48.0-1:59.0 | [screenshot.png](screenshot.png) | (still) | Hold 11.0 s, dimmed to about half brightness. Fade to black over the last 1.0 s. | The start page, under the end card text. |
@@ -161,17 +166,19 @@ captions describe a simulated video.
 ## Re-recording the footage
 
 ```bash
-npm run demo:gif -- --check   # checks the prerequisites only: preinstalled Playwright and its Chromium, ffmpeg, ffprobe
-npm run demo:gif              # next build, then records docs/demo.gif, docs/video/*.webm and docs/screenshot.png
+npm run demo:gif -- --check   # checks the prerequisites only: preinstalled Playwright and its Chromium, OpenSSL, ffmpeg, ffprobe
+npm run demo:gif              # builds a copy, then records docs/demo.gif, docs/video/, docs/images/ and docs/screenshot.png
 ```
 
-The recorder is [scripts/record-demo-gif.mjs](../scripts/record-demo-gif.mjs). It builds the app (`--skip-build`
-reuses the existing `.next`), starts it on a free localhost port with every secret removed and `AI_PROVIDER=mock`, and
-records with the preinstalled Playwright Chromium. It downloads nothing, stops the server it started, and is never run
-by CI, the gate or the tests. Its log lists each clip's length and the offsets of its marks. After a re-recording,
-compare these with the Source footage table and the Clip in → out column above (or run
-`ffprobe -v error -show_entries format=duration -of csv=p=0 docs/video/02-replay-multi-agent.webm`). Move any mark
-that shifted. Small shifts are normal: two runs in a row differed by 0.1 s. If the three clips ever total more than
+The recorder is [scripts/record-demo-gif.mjs](../scripts/record-demo-gif.mjs). It builds a copy of the app
+(`--work <dir> --skip-build` uses the last one again), starts it on a free localhost port with the Mock provider and
+without a way to the network, and records with the preinstalled Playwright Chromium. It refuses to start while the
+environment holds a credential of the app (`env -u GITHUB_TOKEN npm run demo:gif`). It stops the server it started, and
+is never run by CI, the gate or the tests. `--out <dir>` writes elsewhere for a first look, and `--screens-only` takes
+only the pictures. Its log lists each clip's length and the offsets of its marks. After a re-recording, compare these
+with the Source footage table and the Clip in → out column above (or run
+`ffprobe -v error -show_entries format=duration -of csv=p=0 docs/video/02-replay-multi-agent.webm`). Move any mark that
+shifted. Small shifts are normal: two runs in a row differed by 0.1 s. If the three clips ever total more than
 20,000,000 bytes, the recorder leaves `docs/video/` uncommitted (gitignored), but the clip names stay the same.
 
 ## Not done here

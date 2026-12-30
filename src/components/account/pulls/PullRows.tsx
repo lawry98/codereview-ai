@@ -34,7 +34,8 @@ export default function PullRows({
   onReview: (pull: PullItem) => void;
 }) {
   return (
-    <ul role="list" aria-label={`Pull requests of ${repositoryName(repository)}`}>
+    // In a narrow pane the filters above take two lines, more than the page keeps clear for what gets the focus.
+    <ul role="list" aria-label={`Pull requests of ${repositoryName(repository)}`} className="@max-[600px]/pane:**:scroll-mt-7">
       {pulls.map((pull) => (
         <PullRow
           key={pull.number}

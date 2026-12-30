@@ -8,7 +8,7 @@ import { DOCUMENT_EDGES } from '@/components/account/edges';
 import FactRow from '@/components/account/FactRow';
 import { markReturn } from '@/components/account/review/after-sign-in';
 import SignInButton from '@/components/account/SignInButton';
-import { howLongReviewsLast, type SiteFacts } from '@/components/account/site-facts';
+import { AUTOMATIC_REVIEWS_NOTE, howLongReviewsLast, type SiteFacts } from '@/components/account/site-facts';
 import { useHydrated } from '@/components/source/use-hydrated';
 import { Button } from '@/components/ui/button';
 import { RETURN_TO_FIELD, SIGN_IN_PATH, SIGN_IN_REASONS, type SignInReason } from '@/lib/account-protocol';
@@ -126,14 +126,9 @@ function WhatIsKept({ facts }: { facts: SiteFacts }) {
         <FactRow title="Never kept">Your own API key.</FactRow>
         <FactRow title="Private repositories">They cannot be reviewed here. Only public ones are listed.</FactRow>
         <FactRow title="On GitHub">
-          {facts.automaticReviews ? (
-            <>
-              From this site, nothing is posted until you have seen the exact text and pressed Post. Where you install the
-              GitHub App, it also reviews new and updated pull requests by itself, and posts the result there as a review.
-            </>
-          ) : (
-            'Nothing is posted until you have seen the exact text and pressed Post.'
-          )}
+          {facts.automaticReviews
+            ? `From this site, nothing is posted until you have seen the exact text and pressed Post. ${AUTOMATIC_REVIEWS_NOTE}`
+            : 'Nothing is posted until you have seen the exact text and pressed Post.'}
         </FactRow>
       </div>
     </section>

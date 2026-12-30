@@ -371,7 +371,7 @@ describe('the repository', () => {
     await list();
     const sheet = screen.getByRole('region', { name: 'Pull requests' });
     expect(sheet).toHaveTextContent('3 private repositories are not listed. Only public ones can be reviewed here.');
-    expect(sheet).toHaveTextContent('The app is suspended for old on GitHub.');
+    expect(sheet).toHaveTextContent('The GitHub App is suspended for old on GitHub.');
     expect(sheet).toHaveTextContent('Not all of your repositories are listed.');
     expect(within(sheet).getByRole('link', { name: /^Change repositories of acme/ })).toHaveAttribute('href', acme.manageUrl);
     expect(within(sheet).getByRole('link', { name: /^Change repositories of octocat/ })).toBeInTheDocument();
@@ -401,6 +401,8 @@ describe('nothing to choose from', () => {
     connected = () => Response.json({ ...none, automaticReviews: true });
     await open();
     const note = await screen.findByText(AUTOMATIC_REVIEWS_NOTE);
+    expect(note).toHaveTextContent('Separately from this website');
+    expect(note).toHaveTextContent('in every repository it is given, private ones too');
     const button = screen.getByRole('link', { name: 'Install the GitHub App' });
     expect(note.compareDocumentPosition(button)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
@@ -409,7 +411,11 @@ describe('nothing to choose from', () => {
     connected = () => Response.json({ ...CONNECTED, automaticReviews: true });
     await open();
     await list();
-    expect(screen.getAllByText(AUTOMATIC_REVIEWS_NOTE)).not.toHaveLength(0);
+    // Beside the rows, and in one column before the link that leads there, not only at the end of the page.
+    const notes = screen.getAllByText(AUTOMATIC_REVIEWS_NOTE);
+    expect(notes).toHaveLength(2);
+    const link = screen.getByRole('link', { name: /^Change repositories \(/ });
+    expect(notes[0].compareDocumentPosition(link)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it('says whom to ask when the server does not know its app', async () => {
@@ -611,6 +617,73 @@ describe('coming back', () => {
     expect(screen.getByRole('switch', { name: 'Multi-agent review' })).toBeChecked();
     expect(window.scrollTo).toHaveBeenCalledWith(0, 700);
     expect(screen.getByRole('link', { name: /^Change 21/ })).toHaveFocus();
+  });
+
+  describe('to another entry of the same page', () => {
+    const stateIs = (name: string) =>
+      waitFor(() => expect(screen.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true'));
+    /** What a link of the header does: a new entry, without anything of this page in it. */
+    const follow = (href: string) => act(() => window.history.pushState(null, '', href));
+    async function step(by: 1 | -1) {
+      const arrived = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }));
+      await act(async () => {
+        window.history.go(by);
+        await arrived;
+      });
+    }
+    beforeEach(() => vi.stubGlobal('scrollTo', vi.fn()));
+
+    it('finds the filters of that entry, and a new one starts with the first ones', async () => {
+      const { user } = await open({ at: '/pulls?repo=acme/web' });
+      await list('acme/web');
+      await user.click(screen.getByRole('button', { name: 'Closed' }));
+      await list('acme/web');
+      follow('/pulls');
+      await list('acme/api');
+      await stateIs('Open');
+      await user.click(screen.getByRole('button', { name: 'All' }));
+      await list('acme/api');
+
+      await step(-1);
+      await list('acme/web');
+      await stateIs('Closed');
+      await step(1);
+      await list('acme/api');
+      await stateIs('All');
+      // Every list was asked for once per visit, and none with the filters of the other entry.
+      expect(asked('/api/account/pulls').map((url) => /repo=(\w+).*state=(\w+)/.exec(url)?.slice(1).join(' '))).toEqual([
+        'web open',
+        'web closed',
+        'api open',
+        'api all',
+        'web closed',
+        'api all',
+      ]);
+    });
+
+    it('also when both have the same address', async () => {
+      const { user } = await open({ at: '/pulls?repo=acme/web' });
+      await list('acme/web');
+      await user.type(screen.getByRole('textbox', { name: 'Search pull requests' }), 'rotate');
+      vi.stubGlobal('scrollY', 300);
+      act(() => void window.dispatchEvent(new Event('scroll')));
+      await waitFor(() => expect(window.history.state.accountView.top).toBe(300));
+      follow('/pulls');
+      await list('acme/api');
+      expect(screen.getByRole('textbox', { name: 'Search pull requests' })).toHaveValue('');
+      await user.click(screen.getByRole('button', { name: 'Closed' }));
+      await user.click(await screen.findByRole('button', { name: /^acme\/web/ }));
+      await list('acme/web');
+      // Another repository, the same entry: only the search is emptied.
+      await stateIs('Closed');
+      await user.click(screen.getByRole('button', { name: 'Open' }));
+      await list('acme/web');
+      expect(window.location.search).toBe('?repo=acme/web');
+
+      await step(-1);
+      expect(screen.getByRole('textbox', { name: 'Search pull requests' })).toHaveValue('rotate');
+      expect(window.scrollTo).toHaveBeenLastCalledWith(0, 300);
+    });
   });
 
   it('starts another list at its top', async () => {

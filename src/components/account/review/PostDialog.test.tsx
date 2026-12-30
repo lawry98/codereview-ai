@@ -46,7 +46,8 @@ async function open(own?: ReturnType<typeof installOwnRun>, overrides?: Paramete
   const server = own ?? installOwnRun();
   signIn();
   showReview(overrides);
-  await userEvent.click(await screen.findByRole('button', { name: 'Post to pull request' }));
+  // Asked for, loaded and drawn, which takes over a second on a busy machine.
+  await userEvent.click(await screen.findByRole('button', { name: 'Post to pull request' }, { timeout: 4_000 }));
   return server;
 }
 /** To the second step. */
@@ -448,7 +449,8 @@ describe('when it does not work', () => {
     expect(await alert()).toHaveTextContent('This review is no longer in your reviews, so it cannot be posted.');
   });
 
-  it('has a way on for every code', async () => {
+  // Longer than usual: a preview and an answer for each of the codes, one after the other.
+  it('has a way on for every code', { timeout: 20_000 }, async () => {
     const own = await open();
     const codes = (Object.keys(ACCOUNT_ERRORS) as AccountErrorCode[]).filter((code) => code !== 'signed_out');
     for (const code of codes) {

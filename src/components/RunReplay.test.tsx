@@ -9,6 +9,7 @@ import { RunRecordingSchema, type RunRecording } from '@/core/runs/recording';
 import { replayDelays } from '@/core/runs/replay';
 import { getDemoSource } from '@/lib/demo-source.server';
 import { makeExample } from '@/test/example-fixture';
+import '@/test/loaded-review';
 import { done, failure, reviewedSource, richRun, RICH_FINDINGS, SINGLE_INPUTS, singleRun, stampRun } from '@/test/run-fixtures';
 import type { RunEvent } from '@/core/events';
 
@@ -80,7 +81,9 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-describe('RunReplay', () => {
+// Longer than usual: a replay draws the whole review again for each event. A test that is cut off in the middle of that
+// also breaks the ones after it.
+describe('RunReplay', { timeout: 20_000 }, () => {
   it('opens on the finished result and starts nothing by itself', () => {
     render(replayOf(SIMULATED));
 

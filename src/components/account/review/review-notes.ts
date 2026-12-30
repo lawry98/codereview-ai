@@ -56,6 +56,10 @@ function nextStep({ code, message }: AccountFailure): string {
   return code === 'rate_limited' ? message : 'Try again.';
 }
 
+/** Nobody said whether the request did its work: there was no answer, or only that something failed on the way. */
+const isInDoubt = (result: AccountResult<unknown>): boolean =>
+  !result.ok && (result.code === 'network' || result.code === 'unavailable');
+
 /**
  * The owner's notes on one review: what the server has, what was just changed, and the text that is not sent yet. The
  * parts of the page read it with `useSyncExternalStore`. It lives as long as the sign-in, because `end` empties it.
@@ -81,6 +85,8 @@ export function createReviewNotes({
   const saving = new Map<string, Promise<string | null>>();
   /** Counts what the server has stored since. An answer that was read before the last of these is out of date. */
   let changes = 0;
+  /** A comment was sent, and nobody knows whether it is stored. If it is, the page has to show it sooner or later. */
+  let commentInDoubt = false;
   let ended = false;
   let pending = 0;
   let unsent: readonly string[] = [];
@@ -136,6 +142,12 @@ export function createReviewNotes({
         next.set(id, { ...fresh, status, statusAt });
       }
       marks = next;
+      commentInDoubt = false;
+      // A comment that is stored after all needs no form any more, nor its "Try again".
+      for (const [id, { draft }] of forms) {
+        const isStored = draft !== null && !draft.saving && markOf(id).comments.some((comment) => comment.id === draft.id);
+        if (isStored) setForm(id, { draft: null });
+      }
       changed();
       return true;
     }
@@ -208,7 +220,10 @@ export function createReviewNotes({
       const isSame = formOf(id).draft?.text === text;
       setDraft(id, isSame ? { error: null } : { text, error: null, id: newCommentId() });
     },
-    discard: (id: string) => setForm(id, { draft: null }),
+    discard(id: string) {
+      setForm(id, { draft: null });
+      if (commentInDoubt) void refresh();
+    },
     /** Says why the text cannot be sent as it is. */
     refuse: (id: string, error: string) => setDraft(id, { error }),
 
@@ -224,10 +239,14 @@ export function createReviewNotes({
       if (result.ok) {
         changes += 1;
         addComment(id, result.body);
+        // The text can have been corrected since, which made it another comment. Then the first one shows up beside it.
+        if (commentInDoubt) void refresh();
       } else {
-        if (result.code === 'network') await refresh();
+        if (isInDoubt(result)) await refresh();
         if (ended) return false;
         if (!markOf(id).comments.some((comment) => comment.id === draft.id)) {
+          // Also when it was looked for: the request can still arrive.
+          if (isInDoubt(result)) commentInDoubt = true;
           setDraft(id, { saving: false, error: result.code === 'not_found' ? GONE : result.message });
           return false;
         }
@@ -260,7 +279,7 @@ export function createReviewNotes({
       const json: CommentRequest = { id: comment.id, text: comment.text };
       const path = commentsEndpoint(runId, id);
       const result = await request<CommentView>(path, { method: 'POST', json }, 'Your comment was not put back.');
-      if (!result.ok && result.code === 'network') await refresh();
+      if (isInDoubt(result)) await refresh();
       if (ended) return false;
       if (result.ok) {
         changes += 1;

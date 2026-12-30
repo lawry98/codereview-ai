@@ -10,9 +10,12 @@ export interface SiteFacts {
   automaticReviews: boolean;
 }
 
-/** Stands wherever a button leads to installing the App, before it. Only with `automaticReviews`. */
+/**
+ * Stands wherever a button leads to installing the App, before it. Only with `automaticReviews`. It often follows a
+ * sentence about what can be reviewed here, so it has to say that the App has other limits: private repositories too.
+ */
 export const AUTOMATIC_REVIEWS_NOTE =
-  'The App also reviews new and updated pull requests in these repositories by itself, and posts the result there as a review.';
+  'Separately from this website, the GitHub App reviews new and updated pull requests by itself in every repository it is given, private ones too, and posts the result there as a review.';
 
 /** The list lives longer than what it leads to: the findings, the code and the notes go with the review. */
 export function howLongReviewsLast({ shareLinkDays }: Pick<SiteFacts, 'shareLinkDays'>): string {

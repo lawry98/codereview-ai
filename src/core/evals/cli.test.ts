@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { createProvider as createConfiguredProvider, type CreateProviderOptions } from "../llm";
 import { createMockProvider } from "../llm/mock";
 import type { ChatRequest, LLMProvider, ProviderId, TokenUsage } from "../llm/types";
-import { loadEvalCases, type EvalCase } from "./cases";
+import { loadEvalCases, type EvalCase, type LoadEvalCasesOptions } from "./cases";
 import { SPECIALISTS } from "../agent/specialists";
 import {
   DEFAULT_EVAL_MODE,
@@ -33,6 +33,20 @@ import {
 // Every run here uses the Mock, either as itself (`simulated: true`) or behind a test-only wrapper that reports a
 // real provider id and model with `simulated: false` set explicitly. Their numbers are synthetic. Every file is
 // written to a temp dir (all paths are injected) and removed afterwards; no test uses the network or a real key.
+
+// Every run loads the repository's suite: over 300 files, one after the other. On a busy machine each file waits for its
+// turn, which takes a second or more per run. So all runs here share the first load; another suite is still read.
+vi.mock("./cases", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./cases")>();
+  let suite: Promise<EvalCase[]> | undefined;
+  return {
+    ...actual,
+    loadEvalCases: (options: LoadEvalCasesOptions = {}) =>
+      options.demoRoot === undefined && options.casesRoot === undefined
+        ? (suite ??= actual.loadEvalCases(options))
+        : actual.loadEvalCases(options),
+  };
+});
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 
@@ -333,22 +347,21 @@ describe("runEvalCommand: simulated (default)", () => {
     expect(h.stdout.trimEnd().split("\n").at(-1)).toBe(SIMULATED_NOTICE);
   });
 
-  it("records only a valid commit id", async () => {
-    for (const [gitCommit, expected] of [
-      [() => ` ${COMMIT.toUpperCase()}\n`, COMMIT],
-      [() => "not a commit", null],
-      [() => Promise.reject(new Error("no git")), null],
-      [
-        () => {
-          throw new Error("no git");
-        },
-        null,
-      ],
-    ] as const) {
-      const h = await harness();
-      expect(await run(h, ["--case", cleanId], { gitCommit })).toBe(0);
-      expect((await onlyResults(h.localDir)).results.commit).toBe(expected);
-    }
+  it.each<[string, NonNullable<RunOptions["gitCommit"]>, string | null]>([
+    ["one with other case and spaces", () => ` ${COMMIT.toUpperCase()}\n`, COMMIT],
+    ["text that is none", () => "not a commit", null],
+    ["a rejection", () => Promise.reject(new Error("no git")), null],
+    [
+      "an error",
+      () => {
+        throw new Error("no git");
+      },
+      null,
+    ],
+  ])("records only a valid commit id: %s", async (_case, gitCommit, expected) => {
+    const h = await harness();
+    expect(await run(h, ["--case", cleanId], { gitCommit })).toBe(0);
+    expect((await onlyResults(h.localDir)).results.commit).toBe(expected);
   });
 
   it("reads the commit with git rev-parse HEAD, or null", async () => {

@@ -2,7 +2,7 @@
 import { PRIVATE_MARKER } from "../fixtures.mjs";
 import { PHONE } from "../lib/browser.mjs";
 import { reviewsOf } from "../lib/people-context.mjs";
-import { goBack, STEP_TIMEOUT_MS, waitForPhase, waitForShareId } from "../lib/ui.mjs";
+import { goBack, goForward, STEP_TIMEOUT_MS, waitForPhase, waitForShareId } from "../lib/ui.mjs";
 
 const main = (page) => page.locator("main");
 const plain = (text) => text.replace(/\s+/g, " ").trim();
@@ -31,7 +31,7 @@ export const PULLS = [
       check("the one with the last push is chosen, and says so in the address or the heading", (await mainText(page)).includes("e2e-public/projects-api"));
       const text = await mainText(page);
       check("private ones are only counted", text.includes("3 private repositories are not listed. Only public ones can be reviewed here."), text.slice(0, 900));
-      check("a suspended installation is named", text.includes("The app is suspended for e2e-archive on GitHub."));
+      check("a suspended installation is named", text.includes("The GitHub App is suspended for e2e-archive on GitHub."));
       const all = `${await page.content()} ${answers.join(" ")}`;
       check.equal("no name of a private one has left the server", ["ledger", "handbook", "vault", PRIVATE_MARKER].filter((word) => all.includes(word)), []);
 
@@ -117,6 +117,36 @@ export const PULLS = [
     },
   },
   {
+    name: "Pull requests: another entry of the same page has filters of its own",
+    async run({ check, people }) {
+      await people.fresh();
+      const { page, problems } = await people.visitor({ as: "octocat" });
+      const filter = (name) => main(page).getByRole("group", { name: "State" }).getByRole("button", { name });
+      const now = async () => [
+        new URL(page.url()).search,
+        await main(page).getByRole("group", { name: "State" }).locator('[aria-pressed="true"]').innerText(),
+        await rows(page).count() > 0,
+      ];
+      await openPulls(page, "?repo=e2e-public/projects-api");
+      await filter("Closed").click();
+      await check.eventually("closed ones", now, ["?repo=e2e-public/projects-api", "Closed", true]);
+      await page.getByRole("banner").getByRole("link", { name: "Pull requests", exact: true }).click();
+      await check.eventually("a press in the header starts anew", now, ["", "Open", true]);
+      await filter("All").click();
+      await check.eventually("all of them", now, ["", "All", true]);
+      await goBack(page);
+      await check.eventually("Back: as the first entry was left", now, ["?repo=e2e-public/projects-api", "Closed", true]);
+      await goForward(page);
+      await check.eventually("Forward: as the second one was left", now, ["", "All", true]);
+      // The page changes the address of its entry, and the router hears of it a moment later.
+      await choose(page, "projects-api");
+      await check.eventually("another repository in the same entry keeps the state", now, ["?repo=e2e-public/projects-api", "All", true]);
+      await goBack(page);
+      await check.eventually("Back between two entries with the same address", now, ["?repo=e2e-public/projects-api", "Closed", true]);
+      check.equal("no problems in the browser", problems, []);
+    },
+  },
+  {
     name: "Pull requests and reviews: nothing jumps, and nothing is hidden behind a bar",
     async run({ check, people }) {
       await people.fresh();
@@ -148,6 +178,20 @@ export const PULLS = [
         return Math.round(field.top - open.bottom);
       });
       check.equal("the search field keeps its distance from the line under Open", gap, 8);
+      const covered = [];
+      await rows(phone).nth(12).getByRole("link").first().focus();
+      for (let step = 0; step < 25; step += 1) {
+        await phone.keyboard.press("Shift+Tab");
+        const at = await phone.evaluate(() => {
+          const element = document.activeElement;
+          if (element.closest("[data-pull]") === null) return null;
+          const bar = document.querySelector("[role=group][aria-label=State]").parentElement.getBoundingClientRect();
+          return { name: element.textContent, covered: Math.round(bar.bottom - element.getBoundingClientRect().top) };
+        });
+        if (at === null) break;
+        if (at.covered > 0) covered.push(at);
+      }
+      check.equal("going back with Shift and Tab, no row is under the filters", covered, []);
 
       // As on a laptop at 400 %: the bars scroll away with the page, only the header stays.
       const { page: low } = await people.visitor({ as: "octocat", viewport: { width: 320, height: 256 } });

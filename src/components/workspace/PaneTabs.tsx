@@ -98,10 +98,16 @@ export default function PaneTabs({
         hasCode ? 'pr-[calc(var(--pane-end)-8px)]' : 'pr-(--pane-end)',
       )}
     >
-      {/* The first label starts at the file paths below it. With larger text the rest goes below the tabs. */}
-      <TabsList aria-label="Source" className="h-auto self-stretch pl-[calc(var(--gutter-mark)-8px)]">
+      {/*
+        The first label starts at the file paths below it. With larger text the rest goes below the tabs. Beside the sheet
+        a tab has narrower sides, so that the splitter has 24px here.
+      */}
+      <TabsList
+        aria-label="Source"
+        className="h-auto self-stretch pl-[calc(var(--gutter-mark)-8px)] lg:gap-3.5 lg:pl-[calc(var(--gutter-mark)-5px)]"
+      >
         {tabs.map(({ value, label }) => (
-          <TabsTrigger key={value} value={value} onClick={() => onPress(value)}>
+          <TabsTrigger key={value} value={value} className="lg:px-[5px]" onClick={() => onPress(value)}>
             {label}
           </TabsTrigger>
         ))}

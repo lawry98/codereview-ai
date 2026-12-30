@@ -18,7 +18,10 @@ and `totals.costPerReviewUsd` is the metered spend per review. Name the model an
   deterministic merge and a verifier that re-checks every finding before it is kept.
 - Created a 40-case eval benchmark in 10 languages (41 planted bugs, 12 clean decoys, bias-guard tests, a spend cap):
   [precision: pending live eval], [recall: pending live eval], [cost per review: pending live eval].
+- Added accounts to the web app: GitHub sign-in (OAuth with PKCE), encrypted tokens, a review history with figures over
+  time, private notes, and posting to a pull request exactly the text the person has seen; so far tested only against a
+  fake GitHub.
 - Implemented sandboxed bug proofs in Docker (no network, no secrets) or Vercel Sandbox: a model-written test must
   fail before the fix and pass after it; so far verified only against fake sandboxes.
 - Enforced zero-secret CI: a deterministic Mock provider whose output is labelled Simulated everywhere, secret redaction
-  on every stored run, and more than 3,200 automated tests that need no API key.
+  on every stored run, and more than 5,500 automated tests that need no API key.

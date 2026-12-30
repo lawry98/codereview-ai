@@ -3,6 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import SignInPage, { generateMetadata } from '@/app/sign-in/page';
+import { AUTOMATIC_REVIEWS_NOTE } from '@/components/account/site-facts';
 import { setClientSession } from '@/lib/session-client';
 import { installAccounts, type TestAccounts } from '@/test/account-fixtures';
 
@@ -95,7 +96,7 @@ describe('/sign-in', () => {
     vi.stubEnv('GITHUB_APP_WEBHOOK_SECRET', 'made-up-for-this-test');
     await show();
     expect(document.body).toHaveTextContent('From this site, nothing is posted until');
-    expect(document.body).toHaveTextContent('it also reviews new and updated pull requests by itself');
+    expect(document.body).toHaveTextContent(AUTOMATIC_REVIEWS_NOTE);
   });
 
   it('says how long a review can be opened, and that private repositories cannot be reviewed', async () => {

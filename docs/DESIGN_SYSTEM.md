@@ -76,13 +76,20 @@ not change weight, so nothing moves.
   text start, and `--pane-end`, where text and controls end.
 - Radius: 4px for controls, code blocks and menus (`rounded-md`), 2px for focus and small parts (`rounded-sm`), 6px for
   dialogs (`rounded-lg`), none for panes, rows and notes. Only what floats has a shadow (`shadow-popover`).
-- `--header-h` 44px, `--panebar-h` 40px, `--sheet-w` 400px (320 to 560, set by the `Splitter`), `--gutter` 82px, 62px on
-  phones. `--control-h` is 32px and `--control-h-sm` 28px; both are 44px on phones.
+- `--header-h` 44px, `--panebar-h` 40px, `--sheet-w` 400px (320 to 560, set by the `Splitter`: drag, arrow keys, or a
+  press for the next of three widths; it can be held on 9px along the line and on 24px beside the bar on top of the
+  pane, where no control is near), `--gutter` 82px, 62px on phones, its number column in rem. `--control-h` is 32px
+  and `--control-h-sm` 28px; both are 44px on phones.
 - **1024px and up:** sheet and source side by side. The sheet sticks below the header and scrolls by itself; the source
   scrolls with the window, so find in page and scroll restoration work. **Below 1024px:** one column, sheet then source,
   with `FindingBar` at the bottom, and the AI warning at the end of the page. A tab opens with its first row right under
   the tab bar. Below 768px text and controls grow and the gutter shrinks. Nothing scrolls sideways
   from 320px up, except code with wrapping off, the paste editor in one column and wide tables, inside themselves.
+- **These limits are in rem** (64 and 48, as `lg` and `md`), in classes, `globals.css` and `use-media-query.ts` alike:
+  with a larger text size in the browser there is room for less. The header itself stays 44px, and nothing in it grows
+  taller. It follows its own width instead of the window's (`@container/header`) and gives up, in this order, the
+  account links, the GitHub link and its one line. Bars of the sheet may take a second line; the filters stick below the
+  tool row however tall that is (`--tools-h`).
 - Notes and the `/evals` document are at most 60rem wide, so a figure or a button stays near what it belongs to. Lines of
   code take the whole pane.
 - **Account pages** have the same two planes (`AccountFrame`). Lists (`/reviews`, `/pulls`) have a splitter and keep the
@@ -91,7 +98,8 @@ not change weight, so nothing moves.
 - What can hold code or a path is `min-w-0` or `minmax(0,1fr)`, or a long line widens the page.
 - **Anything that sticks at the top of the window needs `stays-in-view`.** The page's scroll padding keeps anchors and
   focus below those bars (`--bars`); without the utility, a Tab into the bar itself scrolls the page by half a screen.
-  In a window up to 480px high (a phone in landscape, or strong zoom) only the page header sticks: give the bar `short:static`.
+  In a window up to 480px high (a phone in landscape, or strong zoom) only the page header sticks: give the bar
+  `short:static`, or `short:relative` when something in it is placed by it. A dialog scrolls as a whole there.
 - `sheet-scroll` is for the sheet: where scrollbars take room, its track has the colour of the code plane, so the
   selected row still reaches the pane.
 
@@ -114,7 +122,10 @@ Severity owns colour, in one mark and one word. No tinted rows and no filled bad
   counts, the score and the marks stay as they are: a dismissed finding is still a finding of that review.
 - A test that failed **before** the fix is good evidence: ink with a cross, not red. `fail` means that a run or a tool
   call failed.
-- **Category** is plain muted text. **Score** is a figure without a colour; its word is in Run details.
+- **Category** is plain muted text. **Score** is a figure without a colour; its word is in Run details, and in a list it
+  says what it is: "Score 4/10".
+- **"No findings" is a verdict.** It is only for a review that read everything and was not simulated. Else the words are
+  "Stopped early" or "Nothing reported", without a score.
 - **Simulated** is one sentence (`SimulatedNote`), once per page, from the first event of a run on. It is not amber,
   because amber is a warning finding. Its score is a "simulated score", and a run without findings "reported nothing" and has
   no score (`judgedScore`): it never says that there are no issues.
@@ -149,9 +160,9 @@ and they are no tab stops.
 
 **States of an account page** (`account/states.tsx`). The heading and the fixed controls are there at once. `Loading`
 shows skeletons after 200ms, in the size of what comes, and says once what loads. `LoadFailed` stands where the content
-is missing, with "Try again" or a new sign-in; `EmptyPane` says what to do next; `SignInNotice` takes the place of
-everything private when the sign-in is over. Private content is mounted only while `useAccountPage` says `signed_in`,
-and goes with it.
+is missing, with "Try again" or a new sign-in; `EmptyPane` says what to do next, and its title aloud (`Announce`);
+`SignInNotice` takes the place of everything private when the sign-in is over. Private content is mounted only while
+`useAccountPage` says `signed_in`, and goes with it.
 
 **Chart** (`account/reviews/LaneChart`). One lane per severity on one scale, with the mark and the word beside it, a
 number at each column instead of an axis, and the same numbers in a table below. A chart must read without its colours.
@@ -176,7 +187,8 @@ a closed note or Activity is `findingHeadline`: its title, or its text without o
 ## Code surfaces
 
 - A row is mark, number, sign and code. Numbers and signs cannot be selected, so a copy holds only the code; screen
-  readers hear "Added" and "Removed". A removed line has no number, unless the whole file is gone: another line has it now.
+  readers hear the number and the kind of the line ("Line 6, added"), and changed words are `<ins>` and `<del>`. A
+  removed line has no number, unless the whole file is gone: another line has it now.
 - **The gutter carries the diff**, the line has only a trace of the colour, and changed words are highlighted, a moment
   after the text (`useChangedWords`). A wholly new file has no tint: its header says "New file, 40 lines".
 - Changes and findings are shown with 3 lines around them; the rest folds into "42 unchanged lines". Rows are built from
@@ -219,6 +231,8 @@ duration is zero and the dot is still.
 - **Keyboard.** Everything works without a mouse. Focus is a 2px outline in `ring`, inside the edge on full-width rows. A
   control that disappears while it has focus hands it on. What happens in the background never moves focus: the next key
   could press a button that starts a review. Single-key shortcuts can be turned off.
+- **Pressing.** A tab changes with the click, not when the mouse goes down, so a press can still be called off. What
+  somebody wrote and deletes comes back with Undo, or a dialog asks first.
 - **Screen readers.** One polite live region per review (`Announcer`): phases, findings at most every 3 seconds, the end.
   One `role="alert"` for a failure. Lists, regions and tables have names.
 - **Never colour alone.** Shape and word for severity, sign and word for a diff, text for a state. The surface colours are
@@ -243,6 +257,7 @@ the flow. Errors say what happened and what to do next. Never tell a visitor to 
 | Use tokens and check both themes | Use a raw colour or a palette class such as `red-500` |
 | Say what is known: "Not verified", "Stopped early" | Show progress, cost or certainty that nobody measured |
 | Ask `ReviewModel` | Read run events in a component |
-| Say to whom something is visible: "Only you can see this." | Tell a stranger that a review has notes |
+| Say to whom something is visible: "Only you can see your notes." | Tell a stranger that a review has notes |
+| Say what a step brings with it before the button that leads there | Leave it to the page of another site |
 | Add `stays-in-view` to a new sticky bar | Animate a height, or scroll smoothly |
 | Name a test's target by role, name or `data-` hook | Query colour or layout classes |

@@ -16,8 +16,10 @@ safe around untrusted code and free to try.
 
 CodeReview AI is one review engine behind four surfaces:
 
-- a **web app**: watch the agent review a bundled example or a GitHub pull request or repository, with each finding
-  under the lines it is about, or paste a snippet; share links open and replay streamed runs;
+- a **web app**: watch the agent review a bundled example or a public GitHub pull request or repository, with each
+  finding under the lines it is about, or paste a snippet; share links open and replay streamed runs. With a GitHub
+  sign-in, people keep a history and private notes, and post chosen findings after
+  seeing the exact text;
 - a **CLI**, `codereview`, for a pull request, repository or local directory, with JSON output and a `--fail-on`
   exit code for CI ([docs/CLI.md](CLI.md));
 - an **MCP server** with `review_pr`, `review_repo` and `get_run`, over stdio or Streamable HTTP
@@ -26,8 +28,8 @@ CodeReview AI is one review engine behind four surfaces:
   ([docs/GITHUB_APP.md](GITHUB_APP.md)).
 
 Status, plainly: nothing here has run on a real AI model yet. Without a key every surface uses a deterministic Mock
-provider and labels its output Simulated. The App is not registered, no MCP client has connected and nothing is on
-npm; the [README](../README.md) tracks what is verified.
+provider and labels its output Simulated. The App is not registered, sign-in and posting have met only a fake GitHub, no
+MCP client has connected and nothing is on npm; the [README](../README.md) tracks what is verified.
 
 ## Architecture
 
@@ -40,7 +42,7 @@ set), OpenAI and a deterministic Mock that needs no key and marks every result s
 **One event stream.** A run is a sequence of typed `RunEvent`s (step, tool call, tool result, finding, verdict,
 sandbox result, then exactly one `done` or `error`), validated as they are emitted. The same stream feeds the live
 review page over Server-Sent Events, the bundled recordings, share links, the eval harness and the `RunReport` that the
-CLI, MCP server and App render. There is no second run format.
+CLI, MCP server and App render.
 
 **Read-only tools with hard limits.** The agent can only read and report: `get_pr_diff`, `list_files`, `read_file`,
 `search_code`, `report_finding` and `finish`. Each run is capped at 20 model turns, 60 tool calls, 400,000 tokens, 240
@@ -50,15 +52,16 @@ seconds, 200 distinct file reads and 30 findings; hitting a cap ends the run wit
 loop in parallel. A deterministic merge drops duplicates (same file, overlapping lines, compatible category), then a
 verifier re-checks each merged finding with one structured call and keeps or drops it with a reason.
 
-**Sandbox proofs.** For at most two serious findings in JavaScript, TypeScript or Python, a prover may write a test
-that must fail before its fix and pass after it. Tests run only in a sandbox: Docker with no network, a non-root user,
-a read-only root and every capability dropped, or Vercel Sandbox with an empty environment. This path is built and
-tested against fakes only; no real sandbox has been started.
+**Sandbox proofs.** For at most two serious findings in JavaScript, TypeScript or Python, a prover may write a test that
+must fail before its fix and pass after it. Tests run only in a sandbox: Docker with no network, a non-root user, a
+read-only root and every capability dropped, or Vercel Sandbox with an empty environment. Only tested against fakes: no
+real sandbox has been started.
 
 **Untrusted input and secrets.** Code, diffs, PR text and findings reach a model only inside `fenceUntrusted` fences;
-the agent reads only paths from the source's own file listing; webhooks are verified on the raw bytes before parsing.
-Keys come only from the environment or a bring-your-own-key request and are redacted from every stored or shared run.
-Zero-secret mode is the default: with no environment variables at all, the app builds, tests and runs.
+the agent reads only paths from the source's own file listing; webhooks are verified on the raw bytes before parsing. AI
+keys come only from the environment or a bring-your-own-key request and are redacted from every stored or shared run. A
+signed-in person's GitHub token is stored encrypted, and the text they post is disarmed first: no mentions, commands or
+hidden characters. With no environment variables the app builds, tests and runs.
 
 ## Evaluation method
 
@@ -68,11 +71,11 @@ The unchanged agent reviews each case exactly like a pull request; case ids, sum
 model, and a test checks every captured request for them.
 
 A finding matches a planted bug when it names the same file, its lines overlap the bug's range widened by 3 lines on
-each side, and its category is compatible. Pairs are one to one; other findings are false positives unless they fall
-in a labelled neutral zone. The harness reports precision, recall and F1, false positives on the clean cases, cost per
-review and median and p95 latency per review, in either mode.
+each side, and its category is compatible. Pairs are one to one; other findings are false positives unless they fall in
+a labelled neutral zone. The harness reports precision, recall and F1, false positives on the clean cases, cost per
+review and median and p95 latency.
 
-A budget guard wraps the provider: `EVAL_BUDGET_USD` (a setting that defaults to 10) is a hard cap, a call that could
+A budget guard wraps the provider: `EVAL_BUDGET_USD` (default 10) is a hard cap, a call that could
 pass it is never made, and the run is written as partial. Only live, full-suite runs are written to `evals/results/`
 and published on the `/evals` page; the published-results schema rejects simulated runs. Details:
 [evals/README.md](../evals/README.md).
@@ -82,14 +85,13 @@ and published on the `/evals` page; the published-results schema rejects simulat
 Pending. No live provider run has happened yet, so nothing has been measured and no figure is stated here.
 
 Results will come from `npm run eval -- --live` (single-agent) and `npm run eval -- --live --mode multi-agent` with an
-Anthropic or OpenAI key. Each writes `evals/results/<date>-<mode>-<provider>-<model>.json` and rebuilds the index
-behind `/evals` and the README table, so both modes appear side by side. `npm run eval` without `--live` runs the
-Mock: its output says SIMULATED, stays in a gitignored folder and is never a result.
+Anthropic or OpenAI key. Each writes `evals/results/<date>-<mode>-<provider>-<model>.json` and rebuilds the index behind
+`/evals` and the README table. A run without `--live` uses the Mock and is never a result.
 
 ## Lessons
 
 1. **Use the provider's structured output, not regex.** The default Anthropic model rejects forced tool choice, so
-   the engine requests native JSON-schema output and validates it with Zod, with one repair turn, in one place.
+   the engine requests native JSON-schema output and validates it with Zod, with one repair turn.
 2. **One event stream pays for itself.** Because the UI, replays, share links, evals and reports all consume
    `RunEvent`, three more surfaces meant writing adapters, not reviewers, and multi-agent mode only added optional
    fields: older recordings still parse.

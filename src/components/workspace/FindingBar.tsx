@@ -24,8 +24,8 @@ export default function FindingBar({
   return (
     <nav
       aria-label="Findings"
-      // The page keeps clear of this bar when it scrolls to what gets focus; its own buttons are always in view.
-      className="@container/bar sticky bottom-0 z-(--z-header) short:static border-t border-border bg-background pb-[env(safe-area-inset-bottom)] **:-scroll-mb-15 lg:hidden"
+      // The page keeps clear of this bar when it scrolls to what gets focus; its own buttons are always in view, except in a short window.
+      className="@container/bar sticky bottom-0 z-(--z-header) short:static border-t border-border bg-background pb-[env(safe-area-inset-bottom)] **:-scroll-mb-15 short:**:scroll-mb-0 lg:hidden"
     >
       <div
         className={cn(

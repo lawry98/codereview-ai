@@ -1,7 +1,8 @@
 # GitHub App manifest for codereview-ai (GitHub App manifest / Probot app.yml field names).
 # Before registering, replace <your-deployment> with the host serving this app, and rename the App if the name is
-# taken. Least privilege: it writes reviews on pull requests as comments, by itself once per head commit and for a person
-# who signed in on the site and pressed Post. Nothing else is written.
+# taken. Least privilege: it writes reviews on pull requests as comments, by itself once per head commit (wherever it is
+# installed, private repositories included) and for a person who signed in on the site and pressed Post. Nothing else is
+# written.
 name: codereview-ai
 description: AI code review for pull requests. Posts one COMMENT review per head commit; never approves or blocks.
 url: https://github.com/lawry98/codereview-ai

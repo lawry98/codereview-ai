@@ -1,5 +1,6 @@
 'use client';
 
+import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 /** One key for all account pages: `page` says whose it is. */
@@ -19,6 +20,17 @@ interface Kept<View> {
   row: string | null;
 }
 
+/** The time at one entry. The page stays when a step or a link leads to another entry of the same page. */
+interface Visit<View> {
+  /** The search part of the entry's address, and what the router says of it: that comes a moment later. */
+  search: string;
+  seen: string;
+  /** What the entry had when the visit began, read once. */
+  readEntry: () => Kept<View> | null;
+  /** Null until something is changed. */
+  own: View | null;
+}
+
 export interface KeptViewOptions<View> {
   /** The path of the page. */
   page: string;
@@ -36,6 +48,7 @@ export interface KeptViewOptions<View> {
 /**
  * The filters of an account page. They stay with its entry in the browser's history, together with the scroll position and
  * the row that was opened, so Back from a review leads to the same place. They are not in the address, which people share.
+ * Two entries of the same page have filters of their own, and a new entry starts with the first ones.
  */
 export function useKeptView<View extends object>({
   page,
@@ -45,31 +58,44 @@ export function useKeptView<View extends object>({
   ready,
   rowAttribute,
 }: KeptViewOptions<View>): { view: View; change: (change: Partial<View>) => void } {
-  // Read once. The server has none, and neither has the first render of its page in the browser.
-  const [readOnce] = useState(() => {
-    let kept: Kept<View> | null | undefined;
-    return () => (kept === undefined ? (kept = readKept(page, read)) : kept);
-  });
-  const kept = useSyncExternalStore(subscribeToNothing, readOnce, () => null);
-  const [own, setOwn] = useState<View | null>(null);
-  const view = own ?? (kept !== null && (login === null || kept.of === login) ? kept.view : initial);
-  /** Whether the content that comes next is what was there before. */
-  const comesBack = useRef(true);
+  const search = useSearchParams().toString();
+  const [visit, setVisit] = useState(() => startVisit(page, read, search));
+  if (search !== visit.seen) {
+    // The page itself can have changed the address of its entry.
+    setVisit(search === visit.search ? { ...visit, seen: search } : startVisit(page, read, search));
+  }
+  const { readEntry } = visit;
+  // The server has none, and neither has the first render of its page in the browser.
+  const kept = useSyncExternalStore(subscribeToNothing, readEntry, () => null);
+  const view = visit.own ?? (kept !== null && (login === null || kept.of === login) ? kept.view : initial);
+  /** The visit whose place was found again, or given up by a change. In any other, the content that comes next was there before. */
+  const settled = useRef<unknown>(null);
   const change = (next: Partial<View>) => {
-    comesBack.current = false;
-    setOwn((before) => ({ ...(before ?? view), ...next }));
+    settled.current = readEntry;
+    // Together with a new address it is for the entry as it is now, which the router hears of a moment later.
+    const now = currentSearch();
+    setVisit((before) => ({ ...before, search: now, own: { ...(before.own ?? view), ...next } }));
   };
 
+  useEffect(() => {
+    // Between two entries with the same address. The router has nothing to say about that.
+    const onStep = () => {
+      if (isAt(page, search)) setVisit(startVisit(page, read, search));
+    };
+    window.addEventListener('popstate', onStep);
+    return () => window.removeEventListener('popstate', onStep);
+  }, [page, read, search]);
+
   /** What to write, for listeners that live longer than a render. */
-  const current = useRef({ view, login });
+  const current = useRef({ view, login, search });
   useLayoutEffect(() => {
-    current.current = { view, login };
+    current.current = { view, login, search };
   });
   const save = useCallback(
     (row: string | null) => {
-      const { view: now, login: of } = current.current;
-      // A step to another page can be under way: its entry is not ours to write.
-      if (of === null || window.location.pathname !== page) return;
+      const { view: now, login: of, search: at } = current.current;
+      // A step to another entry can be under way: that one is not ours to write.
+      if (of === null || !isAt(page, at)) return;
       const entry: Kept<View> = { page, of, view: now, top: Math.round(window.scrollY), row };
       try {
         // Together with what Next.js keeps there, so it takes this for a change of its own and does nothing about it.
@@ -83,9 +109,9 @@ export function useKeptView<View extends object>({
 
   // The entry is read anew: the content can also come back to a page that was never left, after its sign-in was checked.
   useLayoutEffect(() => {
-    if (login === null) comesBack.current = true;
-    if (!ready || login === null || !comesBack.current) return;
-    comesBack.current = false;
+    if (login === null) settled.current = null;
+    if (!ready || login === null || settled.current === readEntry) return;
+    settled.current = readEntry;
     const entry = readKept(page, read);
     if (entry === null || entry.of !== login) return;
     window.scrollTo(0, entry.top);
@@ -93,11 +119,16 @@ export function useKeptView<View extends object>({
     document
       .querySelector<HTMLElement>(`[${rowAttribute}="${CSS.escape(entry.row)}"] :is(a, button)`)
       ?.focus({ preventScroll: true });
-  }, [ready, login, page, read, rowAttribute]);
+  }, [ready, login, page, read, rowAttribute, readEntry]);
 
   useEffect(() => {
     if (ready) save(null);
-  }, [ready, view, save]);
+  }, [ready, view, search, readEntry, save]);
+
+  // A link to the page that is open writes its entry anew, without this. The page is drawn again then.
+  useEffect(() => {
+    if (ready && readKept(page, read) === null) save(null);
+  });
 
   useEffect(() => {
     if (!ready) return;
@@ -126,6 +157,24 @@ export function useKeptView<View extends object>({
 }
 
 const subscribeToNothing = () => () => undefined;
+
+/** Written as `useSearchParams` writes it. */
+const currentSearch = () => new URLSearchParams(window.location.search).toString();
+
+/** Whether the browser is at this address, and not already or still at another entry. */
+const isAt = (page: string, search: string) => window.location.pathname === page && currentSearch() === search;
+
+function startVisit<View>(page: string, read: (value: unknown) => View | null, search: string): Visit<View> {
+  let kept: Kept<View> | null | undefined;
+  return {
+    search,
+    seen: search,
+    // A link changes the page first and then the browser, which is still at the entry that is being left. The new one has
+    // nothing yet.
+    readEntry: () => (kept === undefined ? (kept = isAt(page, search) ? readKept(page, read) : null) : kept),
+    own: null,
+  };
+}
 
 function readKept<View>(page: string, read: (value: unknown) => View | null): Kept<View> | null {
   const entry = (window.history.state as Record<string, unknown> | null)?.[KEY];

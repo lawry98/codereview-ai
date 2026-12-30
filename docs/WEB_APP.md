@@ -111,8 +111,9 @@ summary, the counts per severity, the score and the findings, worst first. On th
 finding is a bracket around its lines with a note below them: a short title, the problem, the suggested fix, the sandbox
 proof if there is one, and what the verifier said. Runs from before findings had titles, and findings a model gave none,
 show the problem in its place. Selecting a finding in one place shows it in the other, and its id is in the address
-(`#f4`), so a finding can be linked and Back works. Below 1024 pixels the two stand in one column, with a bar at the
-bottom that walks the findings.
+(`#f4`), so a finding can be linked and Back works. A pull request has its title under the number. The line between the
+two sides moves with a drag or the arrow keys, and a press on it goes to the next of three widths. Below 1024 pixels (at
+the usual text size) the two stand in one column, with a bar at the bottom that walks the findings.
 
 - **Demo examples and snippets** show the code. **Pull requests** show their diff under **Changes**, with the findings in
   it. A finding outside the diff stands at the top of its file, or below all files when its file did not change. Links
@@ -123,16 +124,18 @@ bottom that walks the findings.
   one holds none.
 - **Repositories**, and pull requests that GitHub sends no diff for, show no code: findings are listed by file, and each
   location opens the lines on GitHub.
-- **Filters:** the severity counts, **Category**, **File** and **Status**, and on your own reviews **Handled**, narrow
+- **Filters:** the severity counts, **Category**, **File** and **Status**, and on your own reviews **Progress**, narrow
   the list and the notes. Merged and dropped findings are under **Left out**; provider, model, duration, tokens, cost,
   steps and counts are under **Run details**.
 - **Cost** is worked out from the run's tokens and the list prices in `src/core/llm/pricing.ts`, so the bill can differ.
-  It is left out when it is not fully known: simulated and failed runs, and models without a price there.
+  It is left out when it is not fully known: simulated and failed runs, models without a price there, and runs in which
+  a call to the model gave no answer, because the provider may bill that one too.
 - **Activity** has every step, tool call and result of the run, by specialist in multi-agent runs. Opening a row shows
   the raw tool name, the whole input and the whole result.
 - **Keyboard:** `j` and `k` move through the findings, `Enter` opens one, `Esc` goes back to the list, `c` copies the
   suggested code, `a` switches to Activity and `?` lists the shortcuts, with a switch to turn the single keys off. On
-  your own reviews `r` resolves the selected finding and `d` dismisses it; the same key opens it again.
+  your own reviews `r` resolves the finding that has the focus, else the selected one, and `d` dismisses it; the same
+  key opens it again.
 - **Theme:** system, light or dark, from the button in the header. The theme, the width of the left side and the shortcut
   switch are the only things the app keeps in Web Storage.
 
@@ -220,28 +223,31 @@ findings to GitHub in your name. Nobody needs one to review public code, and it 
 only where the owner of the server has [set them up](GITHUB_APP.md#sign-in-for-the-web-app); elsewhere there is no
 **Sign in** and nothing else on the page changes.
 
-**Sign in** (in the header) leads to GitHub, which asks whether this app may act for you, and then back to the page you
-were on. The app reads your user name and id and, when you open **Pull requests**, the repositories that both you and
-its GitHub App can reach. Who may sign in is up to the [owner of the server](GITHUB_APP.md#who-can-sign-in); others get
-a "404" page from GitHub. A sign-in lasts 30 days, in up to 20 browsers at once. Signed in, **Reviews** and **Pull
-requests** stand beside the wordmark, and your name opens a menu with **Settings** and **Sign out** (on phones all four
-are in the menu). Signing out takes everything private off every open tab of this browser, also when you press Back
-afterwards.
+**Sign in** (in the header) opens a page that says what the app keeps about you. **Sign in with GitHub** there leads to
+GitHub, which asks whether this app may act for you, and then back to the page you were on, with the finding that was
+open. The app reads your user name and id and, when you open **Pull requests**, the repositories that both you and its
+GitHub App can reach. Who may sign in is up to the [owner of the server](GITHUB_APP.md#who-can-sign-in); others get a
+"404" page from GitHub. A sign-in lasts 30 days, in up to 20 browsers at once.
+
+Signed in, **Reviews** and **Pull requests** stand beside the wordmark, and your name opens a menu with **Settings** and
+**Sign out**. Where the header has no room for the two, as on a phone, they are in the menu. Signing out takes
+everything private off every open tab of this browser, also when you press Back afterwards.
 
 ### Your reviews
 
 **Reviews** lists what you started while signed in: pull requests, repositories and live runs of the examples, failed
-ones included. Not in the list are pasted code, replays, reviews that were stopped or could not be saved, those from
-before you signed in, and those from the CLI, an MCP client or the GitHub App. A row opens the review at its share link.
-When that link has expired, the row stays with its counts and says **Link expired**.
+ones included. Not in the list are pasted code, replays, reviews that you stopped or that could not be saved, those from
+before you signed in, and those from the CLI, an MCP client or the GitHub App. A row opens the review, for as long as
+its share link works (`SHARE_TTL_DAYS`, 30 days by default). After that the row stays with its counts, says **No longer
+available** and leads nowhere: findings, code and your notes are gone.
 
 The figures are for the last 5 weeks, 13 weeks (the choice at first) or 12 months, for all repositories or one. The
 examples together count as one repository, **Examples**.
 
 | Figure | What it counts |
 | --- | --- |
-| reviews | Finished and failed ones. |
-| findings | Those that were kept, in finished reviews. A problem that is found again in a later review counts again. |
+| reviews | Finished ones, failed ones, and those that a limit ended early. The text says how many failed or **stopped early**, because those can have missed something. |
+| findings | Those that were kept, but none of failed reviews. A problem that is found again in a later review counts again. |
 | handled | The findings that you resolved or dismissed. |
 | cost | At [list price](#reading-a-review), for the reviews whose cost is known; the text says how many those are. |
 
@@ -251,30 +257,44 @@ are listed but not counted as soon as the period has a real one; when all are si
 says so.
 
 Search looks in titles and repository names. **Delete** on a row removes the review with its findings and your notes,
-and its share link stops working for everybody.
+and its share link stops working for everybody. Back from a review leads to the same place in the list, with the same
+period, repository and search; pull requests do the same. That is kept with the tab's history, not in the address.
 
 ### Pull requests
 
 **Pull requests** lists the public repositories that the GitHub App is installed on and that you can reach, and the pull
-requests of one of them. Private repositories are only counted, and archived ones left out; **Change repositories on
-GitHub** leads to the App's settings there. The state (**Open**, **Closed**, **All**) is asked of GitHub, 50 at a time
+requests of one of them. Private repositories cannot be reviewed on the website and are only counted; archived ones are
+left out. **Change repositories on GitHub** leads to the App's settings there. When the server also uses the App for
+[automatic reviews](GITHUB_APP.md#before-you-install-it), the page says so before you install it: separately from the
+website, the App then reviews new and updated pull requests by itself in every repository it is given, private ones too,
+and posts the result there as a review. The state (**Open**, **Closed**, **All**) is asked of GitHub, 50 at a time
 and at most 1,000; **Drafts** and the search work on what is loaded.
 
 **Review** starts at once, on the start page, and uses a free run like every other review; with none left, the start
 page asks for your own key. The page says how many are left and has its own switch for a multi-agent review. Each pull
-request says when you reviewed it last and how many findings there were, or **New commits since the last review**. No
-address starts a review, so no link can spend your free runs.
+request says when you reviewed it last and with what result, or **New commits since the last review**. It says so when
+that review was simulated or stopped early, and a real review counts before a newer simulated one. No address starts a
+review, so no link can spend your free runs.
 
 ### Notes on findings
 
 Each finding of a review of your own has **Your notes**: **Resolve**, **Dismiss** (either can be undone with **Reopen**)
-and comments of up to 2,000 characters, 100 per review. They change neither the counts nor the score of the review, and
-a new review of the same pull request starts without them. The menu **Handled** filters by them.
+and comments of up to 2,000 characters, 100 per review. A comment cannot be changed, only deleted, and **Undo** brings
+it back while the finding is open. Notes change neither the counts nor the score of the review, and a new review of the
+same pull request starts without them. The menu **Progress** filters by open, resolved and dismissed.
+
+A review is yours when you were signed in as it started. One from before, or from somebody else, never gets notes; **Run
+details** says so, and whoever signs in on such a review is offered to review it again.
 
 Notes belong to your account and are not part of the review: nobody else sees them, at the share link or anywhere else
 on the site, and nothing there says that there are any. They are stored as you typed them, apart from the [secrets of
 the server](DEPLOYMENT.md#what-is-redacted), so whoever runs the server could read them. They end with the share link;
-the list keeps the number of handled findings.
+the list keeps the number of handled findings. When your sign-in ends by itself while you write, the page shows the
+unsent text once more, so you can copy it. It is gone once you close that dialog or leave the page, and at once when you
+sign out yourself.
+
+When the connection is lost while a comment is saved, the page looks whether it arrived. If it cannot find out and you
+correct the text before you save again, both versions can end up in the list: delete the one you do not want.
 
 ### Posting to the pull request
 
@@ -288,7 +308,9 @@ A finished review of a pull request in your account has **Post to pull request**
 
 - **Refused** are posts when the pull request has new commits, when its repository is not public any more or has a new
   name, when the GitHub App is not installed on it, and for findings that are on it already. The dialog says which one
-  it is and offers what helps. A preview is good for 15 minutes.
+  it is, that nothing was posted, and what helps. A preview is good for 15 minutes.
+- **What is posted belongs to GitHub.** To change or delete a comment, open it there. The list says how many findings
+  are posted, and they cannot be posted twice.
 - **No answer from GitHub:** the findings are marked **Not confirmed by GitHub**, and nothing is sent a second time.
   Look at the pull request; a new preview after five minutes looks there itself and corrects the marks.
 - **The text is made harmless,** because the author of the code had a say in it: hidden characters become visible, a
@@ -302,18 +324,23 @@ the account it has the default for the multi-agent switch, the connection to Git
 
 | What | How long |
 | --- | --- |
-| The list of your reviews | The last 300, for 12 months. The oldest goes first; its share link lives out its time. |
-| A review, its share link and your notes on it | `SHARE_TTL_DAYS`, 30 days by default (one day without Upstash) |
+| The list of your reviews, with counts, score and cost | The last 300, for 12 months. The oldest goes first; its share link lives out its time. |
+| A review itself: findings, code, share link, your notes | `SHARE_TTL_DAYS`, 30 days by default (one day without Upstash) |
 | Your sign-in, with GitHub's token, encrypted | 30 days, or until you sign out |
-| Your own API key, pasted code, code of private repositories | Never |
+| Your own API key and pasted code | Never |
 
 - **Sign out everywhere** ends every sign-in of the account and removes this app's access on GitHub. When GitHub does
   not confirm the second part, the page says so and links to the place on GitHub where you can do it.
 - **Delete history** deletes the list, the notes and the share links. **Delete account data** deletes the settings as
   well and signs you out everywhere. Neither can be undone. What you posted to GitHub stays there.
-- **Signing out while a review runs:** a review belongs to the sign-in that started it. When that ends first (in another
-  tab, or everywhere), the review still finishes on screen, but it is deleted instead of saved: it has no link and is
-  not in your list.
+- **What both leave behind.** Links of reviews that had already left the list (the oldest, once there are more than 300)
+  are no longer known to be yours: they hold no notes and no name, and end by themselves within `SHARE_TTL_DAYS`. After
+  **Delete account data** the server also keeps, under your GitHub user id, a random value for 400 days, without which
+  an old sign-in would work again, and counters of requests for up to two days. If you had just signed in again, a
+  reference between the two sign-ins, without your id, stays for up to 15 minutes.
+- **Signing out while a review runs:** a review belongs to the sign-in that started it. When you sign out first (in
+  another tab, or everywhere), the review still finishes on screen, but it is deleted instead of saved: it has no link
+  and is not in your list. Signing in again in the same browser does not count as signing out.
 
 ## Multi-agent review and verification
 
@@ -549,8 +576,8 @@ caller's own history, `<f>` a finding of it, `<c>` a comment. All types are in
 | `DELETE /api/account/data` | `confirm: "delete-everything"` | `{ githubRevoked }` |
 | `GET`, `DELETE /api/account/runs/<run>` | | `{ owned, triage, posting }`, or `{ "owned": false }` for any review that is not the caller's; `204` |
 | `PUT .../runs/<run>/findings/<f>/status` | `status`: `open`, `resolved`, `dismissed` | The notes on the finding |
-| `POST .../findings/<f>/comments`, `DELETE .../comments/<c>` | `text` | `201` with the comment; `204` |
-| `GET /api/account/repositories` | | Connected public repositories, installations, and how many private ones there are |
+| `POST .../findings/<f>/comments`, `DELETE .../comments/<c>` | `text`, `id?` (made by the browser, so a repeated request adds nothing) | `201` with the comment; `204` |
+| `GET /api/account/repositories` | | Connected public repositories, installations, how many private ones there are, and whether the App reviews by itself |
 | `GET /api/account/pulls` | `owner`, `repo`, `state`, `page` | `{ pulls, nextPage }` |
 | `POST .../runs/<run>/post/preview` | `findingIds`, `placement`: `inline`, `body` | The exact text, with `previewId` and `contentHash` |
 | `POST .../runs/<run>/post` | `previewId`, `contentHash` | `201` `{ url, inlineCount, bodyCount }` |

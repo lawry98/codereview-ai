@@ -128,12 +128,14 @@ export type AddCommentResult =
 
 /**
  * Adds a comment to a finding: cleaned, redacted, at most `MAX_COMMENT_CHARS` long and `MAX_COMMENTS_PER_RUN` in one
- * run. Throws when the store fails; the comment is then taken back if that is possible, so sending it again adds it
- * once. With a `commentId` that the finding already has, nothing is stored, and the result is the comment that is there.
+ * run. With a `commentId` that the finding already has, nothing is stored, and the result is the comment that is there.
+ *
+ * Throws when the store fails. Sending it again then adds it once: with the same `commentId`, because it may be stored
+ * already; without one, because it is taken back if that is possible.
  */
 export async function addComment(
   store: AccountStore,
-  { accountId, runId, findingId, commentId = randomId(), text, secrets, now = new Date() }: NewComment,
+  { accountId, runId, findingId, commentId: givenId, text, secrets, now = new Date() }: NewComment,
 ): Promise<AddCommentResult> {
   const cleaned = cleanText(text);
   if (cleaned === "") return { ok: false, reason: "empty" };
@@ -143,6 +145,7 @@ export async function addComment(
   if (entry === null || !entry.findingIds.includes(findingId)) return { ok: false, reason: "not_found" };
 
   const key = accountTriageKey(accountId, runId);
+  const commentId = givenId ?? randomId();
   const field = commentField(findingId, commentId);
   const stored = parseRecord(CommentFieldSchema, await store.hashGet(key, field));
   if (stored !== null) return { ok: true, comment: { id: stored.id, text: stored.text, at: stored.at } };
@@ -163,7 +166,8 @@ export async function addComment(
     });
     if (!kept) return { ok: false, reason: "not_found" };
   } catch (error) {
-    await store.hashDelete(key, [field]).catch(() => undefined);
+    // With an id from the caller the same request can have come again meanwhile, and been told that the comment is stored.
+    if (givenId === undefined) await store.hashDelete(key, [field]).catch(() => undefined);
     throw error;
   }
   return full ? { ok: false, reason: "too_many" } : { ok: true, comment };

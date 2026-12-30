@@ -53,18 +53,21 @@ export interface Outage {
   length?: number;
   /** The first one was done all the same, and only its answer was lost. */
   carriedOut?: boolean;
+  /** Happens while the first one is under way. */
+  meanwhile?: () => Promise<unknown>;
 }
 
 /** `store` with an outage. */
 export function createFailingStore(
   store: AccountStore,
-  { at, length = Infinity, carriedOut = false }: Outage,
+  { at, length = Infinity, carriedOut = false, meanwhile }: Outage,
 ): AccountStore {
   let count = 0;
   return wrapOperations(store, async (operation) => {
     count += 1;
     if (count < at || count >= at + length) return operation();
     if (carriedOut && count === at) await operation();
+    if (count === at) await meanwhile?.();
     throw new Error("The store is down.");
   });
 }

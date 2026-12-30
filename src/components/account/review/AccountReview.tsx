@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { flushSync } from 'react-dom';
 
 import { isBackFromSignIn, removeReturnMark } from '@/components/account/review/after-sign-in';
 import type { AccountReviewProps } from '@/components/account/review/AccountReviewLoader';
@@ -28,8 +29,16 @@ import { targetUrl } from '@/lib/source-links';
 export default function AccountReview(props: AccountReviewProps) {
   const session = useClientSession();
   const login = session.state === 'signed_in' ? session.viewer.login : null;
-  /** In memory only, and gone with the dialog that shows it. */
+  /** In memory only, and gone with the dialog that shows it, with the page, and with the next sign-in. */
   const [signedOut, setSignedOut] = useState<SignedOut | null>(null);
+  if (login !== null && signedOut !== null) setSignedOut(null);
+  // "Sign in again" leaves with the dialog open, and the browser can keep the page for Back as it is at that moment.
+  useEffect(() => {
+    if (signedOut === null) return;
+    const forget = () => flushSync(() => setSignedOut(null));
+    window.addEventListener('pagehide', forget);
+    return () => window.removeEventListener('pagehide', forget);
+  }, [signedOut]);
   const onSignedOut = useCallback((what: SignedOut) => {
     const now = getClientSession();
     // Signing out was the person's own wish, and the page is about to go.

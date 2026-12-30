@@ -7,6 +7,7 @@ import ReviewWorkspace, { type ReviewWorkspaceProps } from '@/components/workspa
 import type { RunEvent, RunEventInput } from '@/core/events';
 import { DESKTOP_QUERY } from '@/hooks/use-media-query';
 import { buildReviewModel } from '@/lib/review-model';
+import '@/test/loaded-review';
 import { done, makeFinding, report, richRun, RICH_STAGES, stampRun, step } from '@/test/run-fixtures';
 
 const PR = { kind: 'github_pr', owner: 'acme', repo: 'projects-api', number: 42 } as const;

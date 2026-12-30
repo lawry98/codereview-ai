@@ -189,7 +189,10 @@ export default function PullsPage({
           <PullsPane list={list} repository={selected} starting={starting} onReview={review} />
         )}
         {/* In one column at the end of the page, so the list starts on the first screen. */}
-        {body !== null && <RepositoryNotes body={body} className="px-5 pt-3 pb-5 max-md:px-4 lg:hidden" />}
+        {body !== null && (
+          // Without what is said beside the choice.
+          <RepositoryNotes body={{ ...body, automaticReviews: false }} className="px-5 pt-3 pb-5 max-md:px-4 lg:hidden" />
+        )}
       </>
     ),
   );

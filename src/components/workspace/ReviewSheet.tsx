@@ -78,7 +78,9 @@ function Target({ title, target, source }: { title: string; target: ReviewTarget
 /** The day it was made. The exact time is in the run details. */
 function savedText({ kind, createdAt, expiresAt }: NonNullable<ReviewWorkspaceProps['saved']>, isOwn: boolean): string {
   if (kind === 'demo') return `Demo recording, ${formatDate(createdAt)}`;
-  return `${isOwn ? 'Your review' : 'Shared run'}, ${formatDate(createdAt)}${expiresAt === null ? '' : `, link expires ${formatDate(expiresAt)}`}`;
+  // For its owner more ends than the link: the findings and the notes go with it.
+  const end = expiresAt === null ? '' : `, ${isOwn ? 'kept until' : 'link expires'} ${formatDate(expiresAt)}`;
+  return `${isOwn ? 'Your review' : 'Shared run'}, ${formatDate(createdAt)}${end}`;
 }
 
 /**

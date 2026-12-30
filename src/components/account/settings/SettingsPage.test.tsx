@@ -127,7 +127,8 @@ describe('/settings of a signed-in person', () => {
   });
 
   it('says before the way to GitHub that the App also works by itself, when it does', async () => {
-    const note = /reviews new and updated pull requests in these repositories by itself/;
+    // It follows "Only public repositories can be reviewed here", which does not hold for the App.
+    const note = /^Only public .* here\. Separately from this website, the GitHub App reviews .* in every repository it is given, private ones too/;
     const { unmount } = await show();
     expect(screen.queryByText(note)).not.toBeInTheDocument();
     unmount();

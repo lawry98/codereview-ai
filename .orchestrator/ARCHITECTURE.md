@@ -6,8 +6,9 @@ adapter that validates input, calls core, and renders core's typed `RunEvent` st
 Surfaces (`src/app|lib|components/**`, (P5) `src/mcp/**`, `src/cli/**`) call the server-only barrel `src/core/index.ts`.
 Client code imports only SDK-free `@/core/{events,review/schema,review/title,agent/types,agent/specialists,source/types,
 source/reviewed,github/url,byok,runs/recording,runs/replay,demo/schema,llm/pricing,evals/schema,evals/rules,
-evals/published,sandbox/types,account/limits}` and `@/lib/{run-protocol,account-protocol}` (from those with zod, `/evals`,
-`/r` and the account pages take types only; `src/app/client-code.test.ts`).
+evals/published,sandbox/types,account/limits,patterns,runs/share-id,review/category-labels}` and
+`@/lib/{run-protocol,account-protocol}` (from those with zod, `/evals`, `/r` and the account pages take types only;
+`src/app/client-code.test.ts`). Test helpers never reach product code (`src/test/product-code.test.ts`).
 Node-only `demo/fs`, `evals/{cases,results-fs,cli}`, (P5) `source/local` stay out of the barrel.
 `src/core/**` never imports `next*`, `react*`, `@/app|components|lib|types` or the MCP SDK; (P5) `src/mcp/**` and
 `src/cli/**` never import `next*`, `react*`, `@/app|components|lib` (lint). Tests: colocated; no key, network, Docker,
@@ -19,18 +20,19 @@ src/core/ index config errors events rate-limit untrusted(fenceUntrusted) credit
   llm/     types, anthropic (default), openai, mock + mock-agent + mock-verify, structured, pricing
   review/  schema, title, prompt, review-code (snippet) store/ types, memory, upstash, index
   source/  types, paths (guard), memory, cache (cachedSource), search, resolve, reviewed; (P5) local (Node, CLI only)
-  github/  url, client, source, fixtures, __fixtures__/; (P5) webhook, app-auth, review-comments, post-review, app-review
+  github/  url, client, source, visibility (what counts as public), fixtures, __fixtures__/; (P5) webhook, app-auth,
+           review-comments, post-review, app-review
   agent/   types, prompt, findings, tools, run-agent, review-target (+ (P5) reviewSource), specialists, merge,
            verify-protocol, verifier, multi-agent; (P5) report (RunReport)
   sandbox/ types, runtimes, workspace, protocol, prove, docker, vercel, detect, check
   demo/    schema, build, fs (Node), catalog (+ .generated.json), source
-  runs/    recording, sanitize, redact, redact-patch, replay, share, record
+  runs/    recording, sanitize, redact, redact-patch, replay, share, share-id, record
   account/ limits, keys, types, commit, crypto, oauth, sign-in, sessions, user-token, rate-limit, history, triage,
            settings, delete-data, posting; public names in security-api, data-api, posting-api
            (github/: connected, user-review, account-api)
   evals/   rules, schema, match, budget, run, published (+ .generated.json); Node-only: cases, results-fs, cli
 src/lib/ sse, use-review-run, review-model, workspace-source, source-rows, source-links, history-place, run-protocol,
-  run-guard, account-{guard,protocol,client}, session-client, dashboard, ...
+  run-guard, account-{guard,protocol,client,page.server}, site-facts.server, session-client, dashboard, ...
 src/app/ api/*, r/[id], evals, sign-in, reviews, pulls, settings    src/components/ see docs/DESIGN_SYSTEM.md
 (P5) src/app/api/github/webhook, src/app/api/mcp, src/mcp/{server,stdio,bin}, src/cli/{args,main,index}, dist/ (ignored)
 demo/ examples/<slug>/, recordings/     evals/ cases/<id>/, results/ (real runs only), local/ (gitignored)
@@ -121,9 +123,10 @@ JS/TS/Python): repro test must fail -> apply edits -> fix must pass -> two `sand
 
 ## Accounts
 Sign-in with the GitHub App, for the website only; setup in docs/GITHUB_APP.md, use and routes in docs/WEB_APP.md. Off
-(`accountsEnabled`) unless everything it needs is there; then its pages and routes are a 404. MCP, CLI, webhook, `/api/runs`
-and `/r` never read an `acct:` key. Pages are thin: the server passes `signedIn` and nothing about the person, private data
-comes from `/api/account/*`, so none of it is in HTML, RSC payloads or the router's cache.
+(`accountsEnabled`) unless everything it needs is there; then its pages and routes are a 404. MCP, CLI, webhook,
+`/api/runs` and `/r` never read an `acct:` key. Pages are thin (`openAccountPage`): the server passes `signedIn` and
+facts about the deployment, nothing about the person. Private data comes from `/api/account/*`, so none of it is in
+HTML, RSC payloads or the router's cache.
 
 **Sign-in.** `POST /api/auth/github/start` puts `state`, PKCE verifier and `returnTo` into a sealed cookie (10 minutes,
 nothing in the store) -> GitHub -> callback checks cookie and state before it asks GitHub or writes anything -> token,
@@ -137,18 +140,20 @@ all sessions with one write. The GitHub token belongs to the session, sealed wit
 | Key | Value | Lifetime |
 |---|---|---|
 | `sess:<hash>`; `:token`; `:refresh-lock` | session; sealed GitHub tokens; nonce | 30 d fixed; the same; 20 s |
+| `sess:<hash>:replaced` | hash of the session that took its place when the same person signed in again, so a running review stays theirs (`isSignInAlive`) | 15 min |
 | `acct:<acct>:epoch` | random text, absent = `initial`; stays after a deletion, or old sessions would be valid again | 400 d |
 | `acct:<acct>:sessions` | hash, session hash -> `{ at }`, <= 20; only to find them for deleting | 30 d |
 | `acct:<acct>:runs` | hash, `<run>` -> `HistoryEntry`, <= 300 and <= 365 days old; **being here is what "own review" means** | 365 d |
 | `acct:<acct>:tally` | hash, `<run>` -> `{ resolved, dismissed }`; outlives the notes | 365 d |
 | `acct:<acct>:triage:<run>` | hash: `s:<f>` status, `c:<f>:<comment>` comment, `p:<f>` posting mark | the run's + 1 d |
-| `acct:<acct>:settings`; `:preview`; `:post-lock:<run>` | settings; the one preview, as it will be posted; nonce | 400 d; 15 min; 60 s |
+| `acct:<acct>:settings`; `:preview:<run>`; `:post-lock:<run>` | settings; the review's one preview, as it will be posted; nonce | 400 d; 15 min; 60 s |
 | `rl:<bucket>:<acct or address hash>:<window>` | counter (`account/rate-limit.ts`) | 2 windows |
 
 **Rules for writers.** A request that was allowed a moment ago can write while another one deletes. So whoever writes
 account data uses `commitWrite({ write, stillAllowed, undo })`: write, look again, take back. Whoever deletes ends the
-sessions first (new epoch), then removes notes, share link and entry. The store client's errors quote whole commands,
-comments included: log `error.name` only.
+sessions first (new epoch), then removes notes, share link and entry. What stays: the epoch, the counters, `:replaced`,
+and the links of runs that had left the history before. The store client's errors quote whole commands, comments
+included: log `error.name` only.
 
 **Posting.** Preview: own finished run, not posted before, public, same name, same head, App installed -> payload stored with
 its hash. Post: `take` the preview -> lock -> checks again -> marks `unconfirmed` -> **one** POST, never repeated, no redirects

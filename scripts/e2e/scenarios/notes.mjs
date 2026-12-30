@@ -52,15 +52,20 @@ export const NOTES = [
       await check.eventually("the key d dismisses", async () => /Dismissed/.test(await rowText(page, "f2")), true);
       await page.keyboard.press("r");
       await check.eventually("the key r resolves instead", async () => /Resolved/.test(await rowText(page, "f2")), true);
+      // The list changes at once. A reload before the server has it too would take the change back.
+      const isStored = page.waitForResponse(async (response) => /\/f2\/status$/.test(response.url()) && (await response.json()).status === "open");
       await page.keyboard.press("r");
       await check.eventually("and opens it again", async () => /Resolved|Dismissed/.test(await rowText(page, "f2")), false);
+      await isStored;
 
       await page.reload({ waitUntil: "networkidle" });
       await check.eventually("after a reload the status is still there", async () => /Resolved/.test(await rowText(page, "f1")), true);
       const again = await openFinding(page, "f1");
       await check.eventually("and the comment", () => again.getByRole("list", { name: "Your comments" }).getByRole("listitem").count(), 1);
+      // One sign-in for all tries: every new one could push out the one in the browser.
+      const elsewhere = await people.client("octocat");
       await check.eventually("the history has counted it", async () => {
-        const [review] = await reviewsOf(await people.client("octocat"));
+        const [review] = await reviewsOf(elsewhere);
         return [review.resolved, review.dismissed];
       }, [1, 0]);
 

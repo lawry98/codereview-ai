@@ -173,11 +173,12 @@ second the remote endpoint every deployment serves. Setup, auth and output: [doc
 
 ### GitHub App
 
-Needs a public deployment. Register an App by hand with the values in [`app.yml`](app.yml) (webhook
-`https://<your-deployment>/api/github/webhook`), set `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` and
+Once installed, it reviews every new and updated pull request in the chosen repositories, private ones included, and
+comments there by itself. Needs a public deployment. Register an App by hand with the values in [`app.yml`](app.yml)
+(webhook `https://<your-deployment>/api/github/webhook`), set `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` and
 `GITHUB_APP_WEBHOOK_SECRET`, install it on a repository and open a pull request. It is not registered anywhere yet.
-Guide, security model and troubleshooting: [docs/GITHUB_APP.md](docs/GITHUB_APP.md). The same App can let people
-[sign in to the website](docs/GITHUB_APP.md#sign-in-for-the-web-app).
+Guide, security model and troubleshooting: [docs/GITHUB_APP.md](docs/GITHUB_APP.md). The same App can let people [sign
+in to the website](docs/GITHUB_APP.md#sign-in-for-the-web-app).
 
 ### Deploy your own
 
@@ -225,7 +226,7 @@ in front of live scripts behind an HTTPS proxy. `GET /api/health` reports the ac
 | `npm run eval` / `npm run eval:index` | Run the eval suite (simulated unless `-- --live`) / rebuild the published index ([evals/README.md](evals/README.md#running-the-suite)) |
 | `npm run sandbox:check` | Which sandbox proofs would use here; `-- --smoke` also runs a fixed test ([docs/WEB_APP.md](docs/WEB_APP.md#sandbox-proofs)) |
 | `npm run fixtures:github` | Re-record the GitHub API fixtures the tests replay (needs `GITHUB_TOKEN`) |
-| `npm run demo:gif` | Regenerate `docs/demo.gif`, `docs/video/` and `docs/screenshot.png` from bundled simulated recordings; needs a preinstalled Playwright and ffmpeg; never run in CI ([demo/README.md](demo/README.md#recordings)) |
+| `npm run demo:gif` | Regenerate `docs/demo.gif`, `docs/video/`, `docs/images/` and `docs/screenshot.png` with bundled recordings and made-up accounts; needs a preinstalled Playwright, OpenSSL and ffmpeg, and no credentials in the environment; never run in CI ([demo/README.md](demo/README.md#recordings)) |
 
 ## Docs
 
@@ -233,7 +234,7 @@ in front of live scripts behind an HTTPS proxy. `GET /api/health` reports the ac
 | --- | --- |
 | [docs/WEB_APP.md](docs/WEB_APP.md) | Web app guide: demo, credits, BYOK, share links, PR reviews, accounts, multi-agent mode, sandbox proofs, HTTP API |
 | [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) | The interface: colours, type, components, code surfaces, motion, accessibility rules |
-| [docs/UI_PROPOSALS.md](docs/UI_PROPOSALS.md) | Interface ideas that are not built, and what each would need |
+| [docs/UI_PROPOSALS.md](docs/UI_PROPOSALS.md) | What is still open on the interface: recording the demos with a real model, choices for the owner, known gaps |
 | [docs/CLI.md](docs/CLI.md) | The `codereview` command line |
 | [docs/MCP.md](docs/MCP.md) | The MCP server, local and remote |
 | [docs/GITHUB_APP.md](docs/GITHUB_APP.md) | Registering, configuring and running the GitHub App, and sign-in for the website |
@@ -257,7 +258,7 @@ src/cli/, src/mcp/          the codereview CLI and the MCP server (bundled into 
 demo/         examples/<slug>/ (planted bugs, answer keys) and recordings/
 evals/        cases/<id>/, results/ (live runs only)
 scripts/      catalog, recordings, evals, sandbox check, fixtures, demo GIF; e2e/ (browser checks)
-docs/         guides, demo.gif, video/, screenshot.png
+docs/         guides, demo.gif, video/, images/, screenshot.png
 ```
 
 Full file tree: [docs/WEB_APP.md](docs/WEB_APP.md#project-structure).

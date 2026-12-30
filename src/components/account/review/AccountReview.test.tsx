@@ -35,8 +35,8 @@ const note = (id: string) => pane().querySelector<HTMLElement>(`section#${id}`)!
 const notes = (id: string) => within(note(id));
 const button = (id: string, name: string | RegExp) => notes(id).getByRole('button', { name });
 const announced = () => document.querySelector('[role="status"].sr-only')?.textContent;
-/** The owner's parts are there. */
-const ready = () => screen.findByRole('button', { name: 'Progress' });
+/** The owner's parts are there: asked for, loaded and drawn, which takes over a second on a busy machine. */
+const ready = () => screen.findByRole('button', { name: 'Progress' }, { timeout: 4_000 });
 /** With the code in the pane, a note that is not selected is closed. */
 const FILES = {
   kind: 'files',
@@ -538,7 +538,7 @@ describe('comments', () => {
     await ready();
     const user = userEvent.setup();
     await user.click(button('f1', 'Add a comment'));
-    await user.keyboard('Half a thought');
+    await user.paste('Half a thought');
     await user.click(within(row('f4')).getByRole('link'));
     expect(note('f1')).toBeNull();
     await user.click(within(row('f1')).getByRole('link'));
@@ -698,7 +698,7 @@ describe('the end of the sign-in', () => {
     await ready();
     const user = userEvent.setup();
     await user.click(button('f1', 'Add a comment'));
-    await user.keyboard('Half an hour of work');
+    await user.paste('Half an hour of work');
     own.answer('/f1/comments', 'signed_out');
     await user.keyboard('{Control>}{Enter}{/Control}');
     const dialog = await screen.findByRole('dialog', { name: 'Your sign-in has ended' });
@@ -711,22 +711,53 @@ describe('the end of the sign-in', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('drops unsent text when the person signed out, here or in another tab', async () => {
-    const own = installOwnRun();
-    for (const session of [{ state: 'signed_out', leaving: true }, { state: 'unknown' }] as const) {
+  describe('with the dialog still open', () => {
+    beforeEach(async () => {
+      const own = installOwnRun();
       signIn();
-      const { unmount } = showReview();
+      showReview();
       await ready();
       await userEvent.click(button('f1', 'Add a comment'));
-      await userEvent.keyboard('Half an hour of work');
-      const release = own.hold('/f1/status');
-      await userEvent.click(button('f1', 'Resolve'));
-      act(() => setClientSession(session));
-      release(refusal('signed_out'));
-      await settle();
+      await userEvent.paste('Half an hour of work');
+      own.answer('/f1/comments', 'signed_out');
+      await userEvent.click(button('f1', 'Save comment'));
+      expect(await screen.findByRole('textbox', { name: 'Your comment, not saved' })).toHaveValue('Half an hour of work');
+    });
+
+    it('drops the text before the page goes: the browser can keep it for Back as it is then', () => {
+      act(() => {
+        window.dispatchEvent(new Event('pagehide'));
+        // At once, not with the next render: nothing is drawn after this.
+        expect(document.body.innerHTML).not.toContain('Half an hour');
+      });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('drops the text with the next sign-in, so it is not back after that one', async () => {
+      act(() => signIn());
+      await ready();
+      act(() => setClientSession({ state: 'signed_out' }));
       expect(document.body.innerHTML).not.toContain('Half an hour');
-      unmount();
-    }
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
+  it.each([
+    ['here', { state: 'signed_out', leaving: true }],
+    ['in another tab', { state: 'unknown' }],
+  ] as const)('drops unsent text when the person signed out %s', async (_where, session) => {
+    const own = installOwnRun();
+    signIn();
+    showReview();
+    await ready();
+    await userEvent.click(button('f1', 'Add a comment'));
+    await userEvent.paste('Half an hour of work');
+    const release = own.hold('/f1/status');
+    await userEvent.click(button('f1', 'Resolve'));
+    act(() => setClientSession(session));
+    release(refusal('signed_out'));
+    await settle();
+    expect(document.body.innerHTML).not.toContain('Half an hour');
   });
 
   it('shows nothing of one person to the next', async () => {
@@ -762,7 +793,7 @@ describe('loading', () => {
     const { rerender } = showReview();
     await ready();
     await userEvent.click(button('f1', 'Add a comment'));
-    await userEvent.keyboard('Half a thought');
+    await userEvent.paste('Half a thought');
     rerender(review({ model: buildReviewModel({ events: richRun('review'), status: 'running', error: null }), playback: 'replay' }));
     expect(screen.queryByText('Your notes')).not.toBeInTheDocument();
     rerender(review());
@@ -834,7 +865,7 @@ describe('whose review it is', () => {
     showReview({ actions });
     expect(summary()).toHaveTextContent('Shared run, 29 Dec 2026, link expires 5 Jan 2027');
     await ready();
-    expect(summary()).toHaveTextContent('Your review, 29 Dec 2026, link expires 5 Jan 2027');
+    expect(summary()).toHaveTextContent('Your review, 29 Dec 2026, kept until 5 Jan 2027');
     expect(screen.getByRole('link', { name: 'New review' })).toHaveAttribute('href', '/');
     expect(screen.queryByText('Review your own code')).not.toBeInTheDocument();
     // This one finished, so nothing needs another try.
