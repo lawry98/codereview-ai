@@ -59,6 +59,14 @@ finding is verified. Regenerate it with `npm run demo:gif`; the silent footage i
   one review per pull request head commit.
 - **A 40-case benchmark** (12 clean cases, 41 planted bugs, 10 languages) in either mode; results pending.
 
+What an account adds, the history of reviews and the last look before something is posted:
+
+![Simulated: the reviews of a made-up account, with figures, findings per week by severity, and the list](docs/images/reviews.png)
+
+![Simulated: the exact text of a finding before a made-up account posts it to a pull request, over the review it comes from](docs/images/post-to-pull-request.png)
+
+*Simulated: a made-up account, made-up repositories and Mock reviews, on a fake GitHub.*
+
 ## Architecture
 
 ```mermaid

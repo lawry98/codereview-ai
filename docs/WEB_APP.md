@@ -241,6 +241,10 @@ before you signed in, and those from the CLI, an MCP client or the GitHub App. A
 its share link works (`SHARE_TTL_DAYS`, 30 days by default). After that the row stays with its counts, says **No longer
 available** and leads nowhere: findings, code and your notes are gone.
 
+![Simulated: the reviews of a made-up account, with figures, findings per week by severity, and the list](images/reviews.png)
+
+*Simulated: a made-up account, made-up repositories and Mock reviews.*
+
 The figures are for the last 5 weeks, 13 weeks (the choice at first) or 12 months, for all repositories or one. The
 examples together count as one repository, **Examples**.
 
@@ -305,6 +309,10 @@ A finished review of a pull request in your account has **Post to pull request**
    the text of the review.
 3. **Post** sends that text, as one review by you that only comments: it never approves and never requests changes. It
    holds no score, no summary and no link to this app's review.
+
+![Simulated: the exact text of a finding before a made-up account posts it to a pull request, over the review it comes from](images/post-to-pull-request.png)
+
+*Simulated: a made-up account, made-up repositories and Mock reviews, on a fake GitHub.*
 
 - **Refused** are posts when the pull request has new commits, when its repository is not public any more or has a new
   name, when the GitHub App is not installed on it, and for findings that are on it already. The dialog says which one

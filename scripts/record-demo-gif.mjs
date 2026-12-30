@@ -63,6 +63,11 @@ const GIF_LADDER = [
   { width: 800, fps: 8 },
   { width: 720, fps: 8 },
 ];
+/**
+ * Only for the palette, never in the GIF: a box in the colour of warnings (`--warning-mark`), in every second frame so
+ * that it counts as a change. The marks are too small to get one of the 256 colours, and would turn red.
+ */
+const PALETTE_SWATCH = "drawbox=w=24:h=24:color=0xb16d10:t=fill:enable='eq(mod(n,2),0)'";
 const GIF_MIN_SECONDS = 12;
 const GIF_MAX_SECONDS = 25;
 /** A replay clip longer than GIF_MAX_SECONDS is sped up by a fixed factor (quarter steps) to about this length. */
@@ -304,6 +309,9 @@ const REVIEW = "[data-phase]";
 /** The sheet on the left: it scrolls by itself, beside the source. */
 const SHEET = 'aside[aria-label="Review summary"]';
 
+/** What stays at the top of it: the actions and the filters. */
+const SHEET_BARS_HEIGHT = 84;
+
 /** A dispatched click: no mouse pointer, so no hover styles anywhere in the footage. */
 const click = (locator) => locator.dispatchEvent("click");
 
@@ -390,10 +398,16 @@ const CLIPS = [
       if (!recording.leftOut) return;
       const leftOut = page.locator(`${SHEET} details`, { hasText: "Left out" });
       await leftOut.evaluate((element) => {
+        // The keys left a focus ring on the last row, which would scroll along.
+        document.activeElement?.blur();
         element.open = true;
       });
-      const top = await leftOut.evaluate((element) => element.offsetTop);
-      await glide(page, top - 60, 900, SHEET);
+      // Its heading comes to rest under the two bars that stay at the top of the sheet.
+      const top = await leftOut.evaluate((element, bars) => {
+        const sheet = element.closest("aside");
+        return sheet.scrollTop + element.getBoundingClientRect().top - sheet.getBoundingClientRect().top - bars;
+      }, SHEET_BARS_HEIGHT);
+      await glide(page, top, 900, SHEET);
       mark("left out open");
       await sleep(3_000);
     },
@@ -531,7 +545,7 @@ async function makeGif(replay, tmp) {
     const palette = path.join(tmp, `palette-${width}-${fps}.png`);
     const gif = path.join(tmp, `demo-${width}-${fps}.gif`);
     const input = ["-v", "error", "-y", "-ss", start.toFixed(2), "-i", replay.path];
-    await run("ffmpeg", [...input, "-vf", `${filters},palettegen=stats_mode=diff`, "-frames:v", "1", palette]);
+    await run("ffmpeg", [...input, "-vf", `${filters},${PALETTE_SWATCH},palettegen=stats_mode=diff`, "-frames:v", "1", palette]);
     await run("ffmpeg", [
       ...input,
       "-i",
