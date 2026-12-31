@@ -9,6 +9,7 @@ import { createFixtureFetch, type GitHubFixture } from "./fixtures";
 import {
   buildPullRequestReview,
   commentableLines,
+  escapeInline,
   FOLDED_HEADING,
   foldCommentsIntoBody,
   hasReviewMarker,
@@ -199,6 +200,48 @@ describe("sanitizeMarkdown", () => {
   });
 });
 
+describe("sanitizeMarkdown: character references", () => {
+  it.each([
+    ["&commat;octocat", "&amp;commat;octocat"],
+    ["&#x40;octocat", "&amp;#x40;octocat"],
+    ["&#X40;octocat", "&amp;#X40;octocat"],
+    ["&#64;octocat", `&amp;#${ZWSP}64;octocat`],
+    ["&lt;img src=x&gt;", "&amp;lt;img src=x&amp;gt;"],
+    ["&amp;commat;octocat", "&amp;amp;commat;octocat"],
+    ["&CounterClockwiseContourIntegral;", "&amp;CounterClockwiseContourIntegral;"],
+    ["&<b>", "&&lt;b>"],
+  ])("writes %s so that it reads as written", (text, expected) => {
+    expect(sanitizeMarkdown(text)).toBe(expected);
+  });
+
+  it("leaves other ampersands alone", () => {
+    for (const text of ["a && b", "Q&A", "?a=1&b=2", "R&D; done", "&", "& amp;"]) {
+      expect(sanitizeMarkdown(text)).toBe(text === "R&D; done" ? "R&amp;D; done" : text);
+    }
+  });
+});
+
+describe("escapeInline", () => {
+  it.each([
+    ["Token signatures are never checked", "Token signatures are never checked"],
+    ["SELECT * reads every column", "SELECT \\* reads every column"],
+    ["`user_id` is a**b", "\\`user\\_id\\` is a\\*\\*b"],
+    ["ends with a backslash \\", "ends with a backslash \\\\"],
+    ["\\** out", "\\\\\\*\\* out"],
+    ["[click](https://evil.example)", "\\[click\\](https://evil.example)"],
+    ["~~gone~~ | cell", "\\~\\~gone\\~\\~ \\| cell"],
+    ["one\n\n# two\r\nthree", "one # two three"],
+  ])("escapes %j", (text, expected) => {
+    expect(escapeInline(text)).toBe(expected);
+  });
+
+  it("neutralises what sanitizeMarkdown does", () => {
+    expect(escapeInline("@octocat &commat;octocat <img src=x> #12 ![x](y) <!-- m -->")).toBe(
+      `@${ZWSP}octocat &amp;commat;octocat &lt;img src=x> #${ZWSP}12 !${ZWSP}\\[x\\](y) &lt;!-- m -->`,
+    );
+  });
+});
+
 describe("reviewMarker and hasReviewMarker", () => {
   it("formats the marker and rejects a non-sha commit id", () => {
     expect(reviewMarker(HEAD_SHA)).toBe(`<!-- codereview-ai:review commit=${HEAD_SHA} -->`);
@@ -305,6 +348,38 @@ describe("buildPullRequestReview", () => {
         "```\ndb.query(sql, [id]);\n```",
     );
     expect(payload.comments[0].body).not.toContain("suggestion\n");
+  });
+
+  it("puts the title in the label, inline and in the body", () => {
+    const titled = {
+      severity: "critical",
+      category: "security",
+      title: "SQL is built from user_input",
+      issue: "The id goes into the query as text.",
+      suggestion: "Use a parameterised query.",
+    } as const;
+    const comment =
+      "**Critical - security: SQL is built from user\\_input**\n\nThe id goes into the query as text.\n\n" +
+      "**Suggestion:** Use a parameterised query.";
+    const { payload } = build([finding(titled), finding({ ...titled, file: "package.json", line: 5 })]);
+    expect(payload.comments.map((entry) => entry.body)).toEqual([comment]);
+    expect(payload.body).toContain(`#### \`package.json:5\`\n\n${comment}\n\n---`);
+
+    const simulated = build([finding(titled)], { simulated: true }).payload;
+    expect(simulated.comments[0].body).toBe(`${SIMULATED_COMMENT_PREFIX} ${comment}`);
+    expect(foldCommentsIntoBody(payload).body).toContain(`#### \`README.md:25\`\n\n${comment}`);
+  });
+
+  it("keeps a hostile title inside its label", () => {
+    const { payload } = build([
+      finding({ title: "x** @octocat &commat;octocat\n\n```\n<!-- end --> [a](https://evil.example) \\" }),
+    ]);
+    const [label, issue] = payload.comments[0].body.split("\n\n");
+    expect(label).toBe(
+      `**Warning - bug: x\\*\\* @${ZWSP}octocat &amp;commat;octocat \\\`${ZWSP}\\\`\\\` &lt;!-- end --> ` +
+        "\\[a\\](https://evil.example) \\\\**",
+    );
+    expect(issue).toMatch(/^Issue \d+\.$/);
   });
 
   it("labels a simulated review in the body and on every comment, and only then", () => {

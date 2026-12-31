@@ -14,6 +14,7 @@ import { z } from "zod";
 import { REVIEW_MODES } from "../events";
 import { FINDING_CATEGORIES, LANGUAGE_IDS, SEVERITIES } from "../review/schema";
 import { RunRecordingSchema } from "../runs/recording";
+import { BUNDLED_RECORDING_PREFIX } from "../runs/share-id";
 import { MAX_SOURCE_PATH_LENGTH } from "../source/paths";
 import {
   CHANGED_FILE_STATUSES,
@@ -25,7 +26,7 @@ import {
 export const DEMO_CATALOG_VERSION = 1;
 
 /** Prefix of a bundled recording's id: the recording of example `<slug>` is `demo-<slug>`. */
-export const DEMO_RECORDING_ID_PREFIX = "demo-";
+export const DEMO_RECORDING_ID_PREFIX = BUNDLED_RECORDING_PREFIX;
 
 /** Id of the bundled recording of a demo example. */
 export function demoRecordingId(slug: string): string {

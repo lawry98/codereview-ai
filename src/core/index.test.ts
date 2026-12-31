@@ -35,6 +35,32 @@ describe("core public API", () => {
     expect(core.getClientIdentifier(new Headers({ "x-real-ip": "192.0.2.1" }))).toBe("192.0.2.1");
   });
 
+  it("exposes what accounts are built on", async () => {
+    for (const name of [
+      "accountsStatus",
+      "accountsEnabled",
+      "accountsOrigin",
+      "accountsCredentials",
+      "accountRunsKey",
+      "sessionKey",
+      "rateCounterKey",
+      "parseTriageField",
+      "parseRecord",
+      "parseRecords",
+      "commitWrite",
+    ]) {
+      expect(typeof core[name as keyof typeof core], name).toBe("function");
+    }
+    expect(core.accountsEnabled(core.getConfig({}))).toBe(false);
+    expect(core.MAX_HISTORY_ENTRIES).toBe(300);
+    expect(core.parseRecord(core.AccountSettingsSchema, core.DEFAULT_ACCOUNT_SETTINGS)).toEqual({
+      v: 1,
+      reviewMode: "single-agent",
+    });
+    const store: core.AccountStore = core.createStore({ kind: "memory" });
+    expect(await store.setIfAbsent("k", 1, { ttlSeconds: 1 })).toBe(true);
+  });
+
   it("exposes the agent, source and GitHub entry points (P1)", () => {
     for (const name of [
       "reviewTarget",
@@ -169,6 +195,31 @@ describe("core public API", () => {
     expect(JSON.stringify(recording)).not.toContain(secret);
     expect(core.recordingByteLength(recording)).toBeLessThan(core.MAX_RECORDING_BYTES);
     expect(core.redactText(`key ${secret}`, core.secretValues(config))).toBe("key [REDACTED]");
+  });
+
+  it("exposes finding titles, the reviewed source, patch redaction and the cost of a run", () => {
+    for (const name of [
+      "normaliseTitle",
+      "findingHeadline",
+      "shortLine",
+      "toFinding",
+      "buildReviewedSource",
+      "observeReviewedSource",
+      "omitPatch",
+      "redactPatch",
+      "redactReviewedSource",
+      "fitRecording",
+      "runCostUsd",
+    ]) {
+      expect(typeof core[name as keyof typeof core], name).toBe("function");
+    }
+    expect(core.MAX_FINDING_TITLE_CHARS).toBe(80);
+    expect(core.MAX_REVIEWED_SOURCE_BYTES).toBe(256 * 1024);
+    expect(core.MAX_REVIEWED_PATCH_CHARS).toBe(24_000);
+    expect(core.PATCH_OMISSIONS).toEqual(["unavailable", "budget", "redacted"]);
+    expect(core.PATCH_TRUNCATED_MARKER).toBe("... (patch truncated)");
+    expect(core.ModelFindingSchema.shape.title.parse(undefined)).toBeNull();
+    expect(core.ReviewedSourceSchema.safeParse({}).success).toBe(false);
   });
 
   it("exposes demo credits, BYOK, share links and replay pacing (P2)", async () => {
@@ -563,7 +614,7 @@ describe("core public API", () => {
       tokenPool: { remaining: () => 1_000, charge: () => {} },
       maxOutputTokens: 1_000,
     });
-    expect(none).toEqual({ proofs: [], usage: { inputTokens: 0, outputTokens: 0 }, calls: 0 });
+    expect(none).toEqual({ proofs: [], usage: { inputTokens: 0, outputTokens: 0 }, calls: 0, unansweredCalls: 0 });
 
     // A multi-agent demo review through the barrel with a fake sandbox: the Mock prover declines, nothing is created.
     let creates = 0;

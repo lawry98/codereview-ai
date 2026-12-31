@@ -2,8 +2,8 @@
  * The one format for a recorded or shared run: metadata plus the run's validated `RunEvent` stream. Bundled demo
  * recordings, share links (`run:<id>`), replays, evals (P3) and the demo GIF (P6) all read and write this shape.
  *
- * SDK-free (zod, the event schemas, `PROVIDER_IDS` and the source types only), so client components may import it
- * directly (`@/core/runs/recording`). Recordings that are stored or shared must first pass through
+ * SDK-free (zod, the event schemas, `PROVIDER_IDS`, the source types and the reviewed source only), so client components
+ * may import it directly (`@/core/runs/recording`). Recordings that are stored or shared must first pass through
  * `sanitizeRecording` (src/core/runs/sanitize.ts).
  */
 import { z } from "zod";
@@ -12,6 +12,7 @@ import { PROVIDER_IDS } from "../config";
 import { formatIssues, InputError } from "../errors";
 import { isTerminalEvent, RunEventSchema, type RunEvent, type RunEventSink } from "../events";
 import type { ProviderId } from "../llm/types";
+import { jsonByteLength, ReviewedSourceSchema, type ReviewedSource } from "../source/reviewed";
 import { ReviewTargetSchema, type ReviewTarget } from "../source/types";
 
 export const RUN_RECORDING_VERSION = 1;
@@ -51,6 +52,11 @@ export const RunRecordingSchema = z
     /** True for Mock runs: every surface labels them "Simulated". */
     simulated: z.boolean(),
     events: z.array(RunEventSchema).min(1).max(MAX_RECORDING_EVENTS),
+    /**
+     * The commit and the diff the review looked at. Only for public GitHub targets: absent for every other run and for
+     * runs saved before it existed. No default, so those stay byte for byte what they were.
+     */
+    source: ReviewedSourceSchema.optional(),
   })
   .superRefine((recording, ctx) => {
     const { events } = recording;
@@ -112,7 +118,7 @@ export function parseRecording(value: unknown): RunRecording | null {
 
 /** Size of the recording as UTF-8 JSON, the form it is stored and served in. Compare with `MAX_RECORDING_BYTES`. */
 export function recordingByteLength(recording: RunRecording): number {
-  return new TextEncoder().encode(JSON.stringify(recording)).byteLength;
+  return jsonByteLength(recording);
 }
 
 /** Metadata `RunRecorder.toRecording` adds to the captured events. */
@@ -127,6 +133,8 @@ export interface RunRecordingMeta {
   createdAt?: string;
   /** Defaults to `null` (no expiry). */
   expiresAt?: string | null;
+  /** The reviewed commit and diff of a public GitHub target. Null and undefined leave it out of the recording. */
+  source?: ReviewedSource | null;
 }
 
 export interface RunRecorder {
@@ -167,6 +175,7 @@ export function createRunRecorder(): RunRecorder {
         model: meta.model,
         simulated: meta.simulated,
         events: [...captured],
+        ...(meta.source ? { source: meta.source } : {}),
       });
       if (!result.success) {
         throw new InputError("The run is not a complete, consistent event stream.", {

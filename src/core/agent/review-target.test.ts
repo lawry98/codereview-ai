@@ -12,7 +12,7 @@ import { REVIEW_MODES, RunEventSchema, type RunEvent, type RunEventOf } from "..
 import notFoundJson from "../github/__fixtures__/not-found.json";
 import prJson from "../github/__fixtures__/pr-1.json";
 import repoJson from "../github/__fixtures__/repo.json";
-import { createFixtureFetch, type GitHubFixture } from "../github/fixtures";
+import { createFixtureFetch, fixtureRequestKey, type GitHubFixture } from "../github/fixtures";
 import { GITHUB_URL_ERROR_MESSAGE, MAX_GITHUB_URL_LENGTH } from "../github/url";
 import { createMockProvider, MOCK_MODEL } from "../llm/mock";
 import { MOCK_SUMMARY_PREFIX } from "../llm/mock-agent";
@@ -22,6 +22,7 @@ import { SANDBOX_PLAN_FORMAT } from "../sandbox/protocol";
 import type { SandboxCreateOptions, SandboxProvider } from "../sandbox/types";
 import { cachedSource } from "../source/cache";
 import { createSourceForTarget } from "../source/resolve";
+import type { ReviewedSource } from "../source/reviewed";
 import type { CodeSource, ReviewTarget } from "../source/types";
 import {
   DEFAULT_REVIEW_MODE,
@@ -732,7 +733,166 @@ describe("reviewTarget GitHub token handling", () => {
   });
 });
 
+/** The recorded fixtures with `fields` in every description of the repository. */
+function withRepository(fields: object): GitHubFixture[] {
+  return structuredClone(ALL_FIXTURES).map((fixture) => {
+    for (const entry of fixture.entries) {
+      const body = entry.body as { base?: { repo?: object }; private?: boolean } | undefined;
+      if (body?.base?.repo) Object.assign(body.base.repo, fields);
+      else if (entry.path === `/repos/${OWNER}/${REPO}` && body) Object.assign(body, fields);
+    }
+    return fixture;
+  });
+}
+
+const PRIVATE = { private: true, visibility: "private" };
+
+describe("reviewTarget onSource", () => {
+  it("gets the commit, the title and the diff once: after the source step, before the first model call", async () => {
+    const order: string[] = [];
+    const sources: ReviewedSource[] = [];
+    for (const mode of REVIEW_MODES) {
+      order.length = 0;
+      sources.length = 0;
+      const mock = createMockProvider();
+      await run(
+        { url: PR_URL },
+        {
+          mode,
+          emit: (event) => order.push(event.type),
+          provider: { ...mock, chat: (request, options) => (order.push("model"), mock.chat(request, options)) },
+          onSource: (source) => {
+            order.push("source");
+            sources.push(source);
+          },
+        },
+      );
+      expect(order.slice(0, 2)).toEqual(["step_started", "source"]);
+      expect(order.indexOf("model")).toBeGreaterThan(1);
+      expect(sources).toHaveLength(1);
+      expect(sources[0]).toMatchObject({
+        headSha: HEAD_SHA,
+        title: "Move to claude-opus-5-5 so reviews work again",
+        moreFiles: false,
+      });
+      expect(sources[0].files.map((file) => file.path)).toEqual(PR_FILES);
+      for (const file of sources[0].files) expect(file.patch).toMatch(/^@@ /);
+    }
+  });
+
+  it("gets only the commit of a repository, and nothing for a demo", async () => {
+    const onSource = vi.fn();
+    await run({ url: REPO_URL }, { onSource });
+    expect(onSource.mock.calls).toEqual([[{ headSha: HEAD_SHA, title: null, files: [], moreFiles: false }]]);
+    onSource.mockClear();
+    await run({ demo: DEMO_SLUG }, { onSource });
+    expect(onSource).not.toHaveBeenCalled();
+  });
+
+  it("changes nothing in the run: the events hold no patch, and what it throws is ignored", async () => {
+    const plain = await run({ url: PR_URL });
+    let patch: string | null = null;
+    const observed = await run(
+      { url: PR_URL },
+      {
+        onSource: (source) => {
+          patch = source.files[0].patch;
+          throw new Error("no room");
+        },
+      },
+    );
+    expect(comparable(observed.events)).toEqual(comparable(plain.events));
+    expect(patch).toMatch(/^@@ /);
+    for (const line of (patch ?? "").split("\n").filter((text) => /^[+-].{20,}/.test(text))) {
+      expect(JSON.stringify(observed.events)).not.toContain(JSON.stringify(line).slice(1, -1));
+    }
+  });
+
+  it("never gets a private repository, which is reviewed as before without publicOnly", async () => {
+    for (const url of [PR_URL, REPO_URL]) {
+      for (const fields of [PRIVATE, { private: true, visibility: "internal" }]) {
+        const onSource = vi.fn();
+        const result = await run({ url }, { fetch: createFixtureFetch(withRepository(fields)), onSource });
+        expect(result.events.at(-1)?.type).toBe("done");
+        expect(onSource).not.toHaveBeenCalled();
+        expect(comparable(result.events)).toEqual(comparable((await run({ url })).events));
+      }
+    }
+  });
+});
+
+describe("reviewTarget publicOnly", () => {
+  it("ends a private pull request and repository like a missing one, after one request and without a model call", async () => {
+    const chat = vi.fn();
+    const failing = async (url: string, fixtures: GitHubFixture[]) => {
+      const requests: string[] = [];
+      const answer = createFixtureFetch(fixtures);
+      const onSource = vi.fn();
+      const { error, events } = await runFailing(
+        { url },
+        {
+          publicOnly: true,
+          onSource,
+          config: { github: { token: TOKEN } },
+          provider: { ...createMockProvider(), chat },
+          fetch: ((input, init) => {
+            requests.push(fixtureRequestKey(input, init).path);
+            return answer(input, init);
+          }) as typeof fetch,
+        },
+      );
+      expect(onSource).not.toHaveBeenCalled();
+      expect(requests).toHaveLength(1);
+      const { message, status } = error as SourceError;
+      return { events: comparable(events), message, status };
+    };
+
+    const url = MISSING_PR_URL;
+    const missing = await failing(url, ALL_FIXTURES);
+    expect(missing.events.at(-1)).toMatchObject({ type: "error", code: "source_not_found" });
+    // The same number, so the two differ in nothing but the answer of GitHub.
+    const existing = withRepository(PRIVATE);
+    for (const { entries } of existing) {
+      for (const entry of entries) entry.path = entry.path.replace("/pulls/1", "/pulls/999999");
+    }
+    expect(await failing(url, existing)).toEqual(missing);
+
+    const missingRepo = structuredClone(ALL_FIXTURES);
+    for (const { entries } of missingRepo) {
+      for (const entry of entries) {
+        if (entry.path === `/repos/${OWNER}/${REPO}`) Object.assign(entry, { status: 404, body: { message: "Not Found" } });
+      }
+    }
+    expect(await failing(REPO_URL, withRepository(PRIVATE))).toEqual(await failing(REPO_URL, missingRepo));
+    expect(chat).not.toHaveBeenCalled();
+  });
+
+  it("reviews public targets and demos as before", async () => {
+    for (const input of [{ url: PR_URL }, { url: REPO_URL }, { demo: DEMO_SLUG }]) {
+      const strict = await run(input, { publicOnly: true });
+      expect(comparable(strict.events)).toEqual(comparable((await run(input)).events));
+    }
+  });
+});
+
 describe("createSourceForTarget", () => {
+  it("reads private code by default, which the CLI and the GitHub App need, and never with publicOnly", async () => {
+    const target: ReviewTarget = { kind: "github_pr", owner: OWNER, repo: REPO, number: 1 };
+    const options = {
+      config: { github: { token: TOKEN } },
+      fetch: createFixtureFetch(withRepository(PRIVATE)),
+      maxFileBytes: 200_000,
+    };
+    const open = createSourceForTarget(target, options);
+    expect((await open.info()).visibility).toBe("private");
+    expect((await open.changedFiles())?.map((file) => file.path)).toEqual(PR_FILES);
+    expect((await open.readFile("package.json")).content).toContain("codereview-ai");
+
+    const strict = createSourceForTarget(target, { ...options, publicOnly: true });
+    await expect(strict.info()).rejects.toMatchObject({ kind: "not_found" });
+    await expect(strict.changedFiles()).rejects.toMatchObject({ kind: "not_found" });
+  });
+
   it("builds a GitHub source for PR and repository targets", async () => {
     const fetchImpl = createFixtureFetch(ALL_FIXTURES);
     const pr = createSourceForTarget(

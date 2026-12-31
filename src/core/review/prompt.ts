@@ -12,8 +12,14 @@
 import { InputError } from "../errors";
 import { fenceUntrusted, neutraliseTag, UNTRUSTED_CODE_TAG } from "../untrusted";
 import { LANGUAGE_IDS, type LanguageId } from "./schema";
+import { MAX_FINDING_TITLE_CHARS } from "./title";
 
 export { UNTRUSTED_CODE_TAG };
+
+/** What a finding's title is. The snippet reviewer and the review agent get the same words. */
+export const FINDING_TITLE_RULE =
+  "Give each finding a title: a short plain statement of the problem, not its category, in at most " +
+  `${MAX_FINDING_TITLE_CHARS} characters, on one line, without a trailing period. The issue then explains it.`;
 
 /**
  * Neutralises fence tags inside untrusted code by escaping their `<` as `&lt;` (`</untrusted_code>`,
@@ -41,6 +47,7 @@ Report problems in these categories:
 
 ## How to report
 - Be specific. Each finding states the issue and a concrete suggestion for fixing it.
+- ${FINDING_TITLE_RULE}
 - Line numbers are 1-based and count from the first line inside the <${UNTRUSTED_CODE_TAG}> block. Set "line" to the first line of the problem and "endLine" to its last line for multi-line problems; use null when a finding is not tied to specific lines, and set "endLine" to null for single-line problems.
 - Set "file" to null: this is a single snippet, not a repository file.
 - Put a code snippet showing the fix in "fixedCode", or null when a snippet would not help.

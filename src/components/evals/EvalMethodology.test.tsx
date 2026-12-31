@@ -80,6 +80,12 @@ describe('EvalMethodology: multi-agent mode', () => {
     expect(section.textContent).not.toMatch(/improve|better|outperform|more accurate|%/i);
   });
 
+  it('says where the results come from', () => {
+    render(<EvalMethodology />);
+    const heading = screen.getByRole('heading', { level: 3, name: 'Where the results come from' });
+    expect(heading.parentElement).toHaveTextContent('Every result on this page comes from a committed results file');
+  });
+
   it('shows no percentage anywhere', () => {
     const { container } = render(<EvalMethodology />);
     expect(container.textContent).not.toMatch(/%/);

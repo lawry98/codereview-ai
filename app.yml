@@ -1,11 +1,20 @@
 # GitHub App manifest for codereview-ai (GitHub App manifest / Probot app.yml field names).
 # Before registering, replace <your-deployment> with the host serving this app, and rename the App if the name is
-# taken. Least privilege: one COMMENT review per pull request head commit; nothing else is read or written.
+# taken. Least privilege: it writes reviews on pull requests as comments, by itself once per head commit (wherever it is
+# installed, private repositories included) and for a person who signed in on the site and pressed Post. Nothing else is
+# written.
 name: codereview-ai
 description: AI code review for pull requests. Posts one COMMENT review per head commit; never approves or blocks.
 url: https://github.com/lawry98/codereview-ai
 hook_attributes:
   url: https://<your-deployment>/api/github/webhook
+# Sign-in on the site. People authorize when they press "Sign in", not when they install the App. After installing or
+# changing it they land on the list of their pull requests. Without sign-in that page does not exist: leave these out.
+callback_urls:
+  - https://<your-deployment>/api/auth/github/callback
+request_oauth_on_install: false
+setup_url: https://<your-deployment>/pulls
+setup_on_update: true
 public: false
 default_events:
   - pull_request

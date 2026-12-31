@@ -12,10 +12,11 @@
  * sandbox adapters (`node:child_process` for Docker; the Vercel Sandbox SDK is only ever loaded lazily, when that
  * adapter is used): server code (Node runtime) only. Client components that need schemas or constants (e.g.
  * `LANGUAGE_IDS`, `MAX_CODE_LENGTH`, `RUN_STOP_REASONS`) should import the SDK-free modules directly
- * (`@/core/review/schema`, `@/core/events`,
- * `@/core/source/types`, `@/core/agent/types`, `@/core/agent/specialists`, `@/core/agent/report`,
- * `@/core/sandbox/types`, `@/core/runs/recording`, `@/core/byok`, `@/core/runs/replay`,
- * `@/core/evals/{published,schema,rules}`, `@/core/llm/pricing`), and use `import type` for types.
+ * (`@/core/review/schema`, `@/core/review/title`, `@/core/events`, `@/core/source/types`, `@/core/source/reviewed`,
+ * `@/core/agent/types`, `@/core/agent/specialists`, `@/core/agent/report`, `@/core/sandbox/types`,
+ * `@/core/runs/recording`, `@/core/byok`, `@/core/runs/replay`, `@/core/evals/{published,schema,rules}`,
+ * `@/core/llm/pricing`, `@/core/account/limits`, `@/core/patterns`, `@/core/runs/share-id`,
+ * `@/core/review/category-labels`), and use `import type` for types.
  */
 
 // Review engine
@@ -29,7 +30,7 @@ export {
 } from "./review/review-code";
 export { buildReviewSystemPrompt, buildReviewUserPrompt, neutraliseFenceTags } from "./review/prompt";
 
-// Review schemas
+// Review schemas and finding titles
 export {
   FINDING_CATEGORIES,
   FindingSchema,
@@ -37,17 +38,21 @@ export {
   groupFindingsByCategory,
   LANGUAGE_IDS,
   MAX_CODE_LENGTH,
+  ModelFindingSchema,
   ReviewInputSchema,
   ReviewResultSchema,
   SEVERITIES,
+  toFinding,
   type Finding,
   type FindingCategory,
   type FindingWithId,
   type LanguageId,
+  type ModelFinding,
   type ReviewInput,
   type ReviewResult,
   type Severity,
 } from "./review/schema";
+export { findingHeadline, MAX_FINDING_TITLE_CHARS, normaliseTitle, shortLine } from "./review/title";
 
 // Agent review of a GitHub pull request or repository (P1) or a demo example (P2), in either review mode (P4), and of
 // a source the surface built itself (P5 `reviewSource`). The local directory source (`source/local`, Node fs) is
@@ -205,6 +210,7 @@ export {
   DemoTargetSchema,
   GitHubTargetSchema,
   MAX_DEMO_SLUG_LENGTH,
+  PATCH_TRUNCATED_MARKER,
   ReviewTargetSchema,
   SOURCE_KINDS,
   type ChangedFile,
@@ -222,6 +228,25 @@ export {
   type SourceInfo,
   type SourceKind,
 } from "./source/types";
+// The commit and the diff a review of a public GitHub target looked at; never part of the run events
+export {
+  buildReviewedSource,
+  fitPatches,
+  jsonByteLength,
+  MAX_REVIEWED_FILES,
+  MAX_REVIEWED_LIST_BYTES,
+  MAX_REVIEWED_PATCH_CHARS,
+  MAX_REVIEWED_SOURCE_BYTES,
+  MAX_REVIEWED_TITLE_CHARS,
+  observeReviewedSource,
+  omitPatch,
+  PATCH_OMISSIONS,
+  ReviewedFileSchema,
+  ReviewedSourceSchema,
+  type PatchOmission,
+  type ReviewedFile,
+  type ReviewedSource,
+} from "./source/reviewed";
 
 // GitHub (P1)
 export {
@@ -235,7 +260,7 @@ export { createGitHubClient, type GitHubClient, type GitHubClientOptions } from 
 export { createGitHubSource, type GitHubSourceOptions } from "./github/source";
 
 // GitHub App (P5): webhook verification and parsing, installation tokens, the review builder and poster, and the
-// orchestrator the webhook route defers to (`handleAppReview`, never throws). Only the App writes to GitHub.
+// orchestrator the webhook route defers to (`handleAppReview`, never throws).
 export {
   MAX_WEBHOOK_BODY_BYTES,
   parseWebhookEvent,
@@ -334,7 +359,15 @@ export {
 // Providers
 export { createProvider, type CreateProviderOptions } from "./llm";
 export { createMockProvider, MOCK_MODEL, type MockProvider, type MockProviderOptions } from "./llm/mock";
-export { ANY_MODEL, costUsd, getModelPrice, ModelPriceSchema, PRICE_TABLE, type ModelPrice } from "./llm/pricing";
+export {
+  ANY_MODEL,
+  costUsd,
+  getModelPrice,
+  ModelPriceSchema,
+  PRICE_TABLE,
+  runCostUsd,
+  type ModelPrice,
+} from "./llm/pricing";
 export type {
   AssistantMessage,
   AssistantPart,
@@ -355,6 +388,10 @@ export type {
 
 // Configuration
 export {
+  accountsCredentials,
+  accountsEnabled,
+  accountsOrigin,
+  accountsStatus,
   DEFAULT_ANTHROPIC_MODEL,
   DEFAULT_DEMO_DAILY_LIMIT,
   DEFAULT_GITHUB_APP_DAILY_LIMIT,
@@ -366,12 +403,19 @@ export {
   getSandboxConfig,
   GITHUB_APP_REQUIRED_VARS,
   githubAppStatus,
+  reviewsAutomatically,
   MAX_SHARE_TTL_DAYS,
   MIN_DEMO_SIGNING_SECRET_LENGTH,
   MIN_MCP_AUTH_TOKEN_LENGTH,
+  MIN_SESSION_SECRET_LENGTH,
   PROVIDER_IDS,
+  resetAccountsWarningForTests,
   SANDBOX_PROVIDER_SETTINGS,
   secretValues,
+  type AccountsConfig,
+  type AccountsCredentials,
+  type AccountsProblem,
+  type AccountsStatus,
   type CoreConfig,
   type Env,
   type GithubAppConfig,
@@ -390,6 +434,7 @@ export {
   createUpstashStore,
   getStore,
   resetStoreForTests,
+  type AccountStore,
   type KeyValueStore,
   type StoreKind,
 } from "./store";
@@ -440,15 +485,19 @@ export {
   sanitizeRecording,
   SECRET_PATTERNS,
   TRUNCATION_MARKER,
+  type RedactOptions,
+  type SanitizeRecordingOptions,
   type SecretList,
   type SecretPattern,
 } from "./runs/sanitize";
+export { redactPatch, redactReviewedSource } from "./runs/redact-patch";
 export { recordRun, type RecordRunOptions } from "./runs/record";
 
 // Share links and replay pacing (P2)
 export {
   BUNDLED_RECORDING_PREFIX,
   createShareId,
+  fitRecording,
   getRun,
   isShareId,
   loadRun,
@@ -509,6 +558,77 @@ export {
   type Byok,
   type ByokProvider,
 } from "./byok";
+
+// Accounts: store keys, records and limits, and the way every write is made. What works on them comes from the four modules
+// at the end, each with its own list of names.
+export {
+  ACCOUNT_ID_PATTERN,
+  ACCOUNT_TTL_SECONDS,
+  accountEpochKey,
+  accountPreviewKey,
+  accountRunsKey,
+  accountSessionsKey,
+  accountSettingsKey,
+  accountTallyKey,
+  accountTriageKey,
+  commentField,
+  FINDING_ID_PATTERN,
+  INITIAL_EPOCH,
+  parseTriageField,
+  postedField,
+  postLockKey,
+  rateCounterKey,
+  RECORD_ID_PATTERN,
+  refreshLockKey,
+  SESSION_HASH_PATTERN,
+  sessionKey,
+  sessionTokenKey,
+  statusField,
+  triageTtlSeconds,
+  type TriageField,
+} from "./account/keys";
+export {
+  HISTORY_DAYS,
+  MAX_COMMENT_CHARS,
+  MAX_COMMENTS_PER_RUN,
+  MAX_HISTORY_ENTRIES,
+  MAX_POST_BYTES,
+  MAX_POST_FINDINGS,
+  MAX_SESSIONS,
+  SESSION_DAYS,
+} from "./account/limits";
+export {
+  AccountIdSchema,
+  AccountSettingsSchema,
+  CommentFieldSchema,
+  DEFAULT_ACCOUNT_SETTINGS,
+  HistoryEntrySchema,
+  LoginSchema,
+  parseRecord,
+  parseRecords,
+  PostedFieldSchema,
+  PostPreviewRecordSchema,
+  SessionListEntrySchema,
+  SessionRecordSchema,
+  StatusFieldSchema,
+  TallyFieldSchema,
+  UserTokensSchema,
+  type AccountSettings,
+  type CommentField,
+  type HistoryEntry,
+  type PostedField,
+  type PostPreviewRecord,
+  type SessionListEntry,
+  type SessionRecord,
+  type StatusField,
+  type TallyField,
+  type UserTokens,
+} from "./account/types";
+export { commitWrite, type CommitSteps } from "./account/commit";
+export * from "./account/security-api";
+export * from "./account/data-api";
+export * from "./account/posting-api";
+export * from "./github/account-api";
 
 // Demo examples (P2): the bundled catalog (server-only). The builder and fs reader are for scripts and tests only.
 export { getBundledRecording, getDemoExample, isDemoSlug, listDemoExamples } from "./demo/catalog";

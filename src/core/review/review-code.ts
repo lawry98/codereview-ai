@@ -7,10 +7,11 @@
  */
 import { formatIssues, InputError, toErrorInfo } from "../errors";
 import { createRunEmitter, type RunEventSink } from "../events";
+import { runCostUsd } from "../llm/pricing";
 import { generateStructured } from "../llm/structured";
 import type { LLMProvider, ProviderId, TokenUsage } from "../llm/types";
 import { buildReviewSystemPrompt, buildReviewUserPrompt } from "./prompt";
-import { type FindingWithId, type ReviewResult, ReviewInputSchema, ReviewResultSchema } from "./schema";
+import { type FindingWithId, type ReviewResult, ReviewInputSchema, ReviewResultSchema, toFinding } from "./schema";
 
 /** Name of the structured-output schema sent to providers. */
 export const REVIEW_RESULT_FORMAT_NAME = "review_result";
@@ -33,6 +34,8 @@ export interface ReviewOutcome {
   /** True when the result comes from the Mock provider and must be labelled as simulated. */
   simulated: boolean;
   durationMs: number;
+  /** What `usage` cost in USD at list price; absent when that is not known, and for simulated reviews. */
+  costUsd?: number;
 }
 
 export interface ReviewCodeOptions {
@@ -82,9 +85,14 @@ export async function reviewCode(input: unknown, options: ReviewCodeOptions): Pr
       signal,
     });
 
-    const findings: FindingWithId[] = value.findings.map((finding, index) => ({ ...finding, id: `f${index + 1}` }));
+    const findings: FindingWithId[] = value.findings.map((finding, index) => ({
+      ...toFinding(finding),
+      id: `f${index + 1}`,
+    }));
     for (const finding of findings) emit({ type: "finding", finding });
 
+    const costUsd = runCostUsd({ provider: provider.id, simulated: provider.simulated, usage, models: [model] });
+    const cost = costUsd === undefined ? {} : { costUsd };
     const outcome: ReviewOutcome = {
       runId,
       result: { ...value, findings },
@@ -93,6 +101,7 @@ export async function reviewCode(input: unknown, options: ReviewCodeOptions): Pr
       model,
       simulated: provider.simulated,
       durationMs: Math.round(performance.now() - startedAt),
+      ...cost,
     };
     emit({
       type: "done",
@@ -104,6 +113,7 @@ export async function reviewCode(input: unknown, options: ReviewCodeOptions): Pr
       model,
       simulated: outcome.simulated,
       durationMs: outcome.durationMs,
+      ...cost,
     });
     return outcome;
   } catch (error) {

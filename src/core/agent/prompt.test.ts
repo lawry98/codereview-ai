@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { FINDING_TITLE_RULE } from "../review/prompt";
 import type { ChangedFile, SourceInfo } from "../source/types";
 import {
   MAX_PROMPT_CHANGED_FILES,
@@ -93,6 +94,10 @@ describe("buildAgentSystemPrompt", () => {
       expect(withDiff).toContain(`- ${category}:`);
     }
     for (const severity of ["critical", "warning", "info"]) expect(withDiff).toContain(`- ${severity}:`);
+  });
+
+  it("asks for titles in the same words as the snippet reviewer", () => {
+    for (const prompt of [withDiff, withoutDiff]) expect(prompt.split(FINDING_TITLE_RULE)).toHaveLength(2);
   });
 
   it("states the budget from the limits", () => {

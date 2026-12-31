@@ -242,7 +242,8 @@ describe("verifyFindings", () => {
     const source = countingSource(memorySource());
     const h = harness({ findings: [], provider, source });
     const result = await verifyFindings(h.options);
-    expect(result).toEqual({ verdicts: [], usage: { inputTokens: 0, outputTokens: 0 }, calls: 0, model: null });
+    const usage = { inputTokens: 0, outputTokens: 0 };
+    expect(result).toEqual({ verdicts: [], usage, calls: 0, unansweredCalls: 0, model: null });
     expect(h.events).toEqual([]);
     expect(provider.requests).toHaveLength(0);
     expect(source.reads).toHaveLength(0);

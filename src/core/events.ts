@@ -175,6 +175,11 @@ export const DoneEventSchema = RunEventEnvelopeSchema.extend({
   mode: z.enum(REVIEW_MODES).optional(),
   /** (P4, multi-agent only) The sandbox adapter that ran proofs, or `off` when none was available. */
   sandbox: z.enum(DONE_SANDBOX_VALUES).optional(),
+  /**
+   * What the tokens cost in USD at list price on the day of the run (`runCostUsd`). Absent when it is not fully known, and
+   * for every simulated run.
+   */
+  costUsd: z.number().finite().nonnegative().optional(),
 });
 
 export const ErrorEventSchema = RunEventEnvelopeSchema.extend({

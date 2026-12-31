@@ -11,7 +11,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createMemoryStore,
   createMockProvider,
+  getBundledRecording,
   getConfig,
+  getRun,
   GITHUB_URL_ERROR_MESSAGE,
   INVALID_REVIEW_MODE_MESSAGE,
   MAX_GITHUB_URL_LENGTH,
@@ -340,6 +342,101 @@ describe("review_pr and review_repo", () => {
   });
 });
 
+/** The recorded fixtures with a repository that only some people can read. */
+function privateFixtures(visibility = "private"): GitHubFixture[] {
+  return structuredClone(FIXTURES).map((fixture) => {
+    for (const entry of fixture.entries) {
+      const body = entry.body as { base?: { repo?: object } } | undefined;
+      if (body?.base?.repo) Object.assign(body.base.repo, { private: true, visibility });
+      else if (entry.path === `/repos/${OWNER}/${REPO}` && body) Object.assign(body, { private: true, visibility });
+    }
+    return fixture;
+  });
+}
+
+describe("private repositories and the reviewed source", () => {
+  it("a local server reviews a private repository and saves no diff of it", async () => {
+    for (const [tool, url] of [
+      ["review_pr", PR_URL],
+      ["review_repo", REPO_URL],
+    ]) {
+      const store = createMemoryStore();
+      const { client } = await connect({ store, fetch: createFixtureFetch(privateFixtures()) });
+      const report = reportOf(await call(client, tool, { url }));
+      expect(report.status).toBe("done");
+      expect(report.findings).toEqual(await engineFindings(url));
+      const saved = await getRun(report.shareId!, { store });
+      expect(saved?.events.at(-1)?.type).toBe("done");
+      expect(saved).not.toHaveProperty("source");
+    }
+  });
+
+  it("publicOnly answers the same for a private, an internal, a forbidden and a missing repository", async () => {
+    const forbidden = structuredClone(FIXTURES);
+    for (const { entries } of forbidden) {
+      for (const entry of entries) {
+        if (entry.path.endsWith("/pulls/1") || entry.path === `/repos/${OWNER}/${REPO}`) {
+          Object.assign(entry, { status: 403, body: { message: "Resource protected by organization SAML enforcement." } });
+        }
+      }
+    }
+    const missing = structuredClone(forbidden);
+    for (const { entries } of missing) {
+      for (const entry of entries) if (entry.status === 403) Object.assign(entry, { status: 404, body: { message: "Not Found" } });
+    }
+    for (const [tool, url] of [
+      ["review_pr", PR_URL],
+      ["review_repo", REPO_URL],
+    ]) {
+      const answers: string[] = [];
+      for (const fixtures of [missing, privateFixtures(), privateFixtures("internal"), forbidden]) {
+        const fetchSpy = vi.fn<typeof fetch>(createFixtureFetch(fixtures));
+        const { client } = await connect({ publicOnly: true, fetch: fetchSpy });
+        const result = await call(client, tool, { url });
+        expect(result.isError).toBe(true);
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        const { runId, durationMs, ...report } = reportOf(result);
+        expect(runId).toBeTruthy();
+        expect(durationMs === null || durationMs >= 0).toBe(true);
+        expect(report.error).toMatchObject({ code: "source_not_found" });
+        answers.push(JSON.stringify(report));
+      }
+      expect(new Set(answers).size).toBe(1);
+    }
+  });
+
+  it("says in the descriptions when only public repositories are reviewed", async () => {
+    const descriptions = async (deps: Partial<CodeReviewMcpDeps>) => {
+      const { tools } = await (await connect(deps)).client.listTools();
+      return tools.map((tool) => tool.description?.includes("Public repositories only."));
+    };
+    expect(await descriptions({ publicOnly: true })).toEqual([true, true, false]);
+    expect(await descriptions({})).toEqual([false, false, false]);
+  });
+
+  it("saves the diff of a public pull request for the share link, redacted, and puts none of it into its answer", async () => {
+    const fixtures = structuredClone(FIXTURES);
+    for (const { entries } of fixtures) {
+      for (const entry of entries) {
+        if (!entry.path.includes("/pulls/1/files")) continue;
+        for (const file of entry.body as Array<{ patch: string }>) file.patch += `\n+const marker = "only-in-the-patch ${SECRET}";`;
+      }
+    }
+    const store = createMemoryStore();
+    const { client } = await connect({ config: SECRET_CONFIG, store, fetch: createFixtureFetch(fixtures), publicOnly: true });
+    const result = await call(client, "review_pr", { url: PR_URL });
+    const saved = await getRun(reportOf(result).shareId!, { store });
+    expect(saved?.source).toMatchObject({ headSha: HEAD_SHA, title: "Move to claude-opus-5-5 so reviews work again" });
+    expect(saved?.source?.files).toHaveLength(3);
+    for (const file of saved?.source?.files ?? []) {
+      expect(file.patch?.endsWith(`+const marker = "only-in-the-patch ${REDACTED}";`)).toBe(true);
+    }
+    expect(JSON.stringify(result)).not.toContain("only-in-the-patch");
+    const again = await call(client, "get_run", { id: reportOf(result).shareId });
+    expect(JSON.stringify(again)).not.toContain("only-in-the-patch");
+  });
+});
+
 describe("input validation and beforeReview", () => {
   const INVALID_CASES: Array<{ name: string; tool: string; args: Record<string, unknown>; message: string }> = [
     {
@@ -449,21 +546,24 @@ describe("input validation and beforeReview", () => {
 });
 
 describe("get_run", () => {
-  it("returns a bundled demo-<slug> recording without a store", async () => {
+  it("returns a bundled demo-<slug> recording without a store, simulated or not", async () => {
+    const recording = getBundledRecording(DEMO_ID);
+    const done = recording?.events.at(-1);
+    if (!recording || done?.type !== "done") throw new Error("the bundled recording has no result");
     const { client, fetch } = await connect({ store: null, shareBaseUrl: BASE_URL });
     const result = await call(client, "get_run", { id: DEMO_ID });
     expect(result.isError).toBeFalsy();
     const report = reportOf(result);
     expect(report).toMatchObject({
       status: "done",
-      simulated: true,
+      simulated: recording.simulated,
       label: "demo/ts-sql-injection",
       shareId: DEMO_ID,
       shareUrl: `${BASE_URL}/r/${DEMO_ID}`,
     });
-    expect(report.findings.length).toBeGreaterThan(0);
+    expect(report.findings).toHaveLength(done.findingCount);
     const text = textOf(result);
-    expect(text).toContain(SIMULATED_REPORT_LINE);
+    expect(text.includes(SIMULATED_REPORT_LINE)).toBe(recording.simulated);
     expect(text).toContain(`Share link: ${BASE_URL}/r/${DEMO_ID}`);
     expect(text.endsWith(UNTRUSTED_FINDINGS_NOTE)).toBe(true);
     expect(fetch).not.toHaveBeenCalled();
@@ -533,5 +633,22 @@ describe("secret redaction", () => {
     const fetched = await call(client, "get_run", { id: report.shareId });
     expect(JSON.stringify(fetched)).not.toContain(SECRET);
     expect(reportOf(fetched)).toEqual(report);
+  });
+
+  it("answers the same whether or not a text ends in the start of a configured secret", async () => {
+    const answer = async (text: string) => {
+      const store = createMemoryStore();
+      const createProvider = () => secretEchoingProvider(text);
+      const { client } = await connect({ config: SECRET_CONFIG, store, createProvider });
+      const result = await call(client, "review_pr", { url: PR_URL });
+      const { shareId, findings, summary } = reportOf(result);
+      const stored = (await store.get(runKey(shareId ?? ""))) as { events: { finding?: unknown }[] };
+      const saved = stored.events.map((event) => event.finding);
+      return JSON.stringify({ findings, summary, saved }).replaceAll(text, "<text>");
+    };
+    for (const length of [8, 20, SECRET.length - 1]) {
+      const start = SECRET.slice(0, length);
+      expect(await answer(start), `${length} characters`).toBe(await answer(`${start.slice(0, -1)}#`));
+    }
   });
 });

@@ -56,8 +56,8 @@ const MCP_CREDITS_ADVICE =
  * `WWW-Authenticate: Bearer` and no detail) -> JSON body of at most 64 KiB (413/415/400). With a token, review calls
  * use no demo credits; without one, each `review_pr`/`review_repo` call consumes one demo credit through
  * `guardRunAccess` (MCP clients keep no cookie, so the per-IP and global caps are what bind) and a reached cap is a
- * tool error with the credits message. `tools/list` and `get_run` are free. No BYOK over MCP. All review logic lives
- * in `src/core/`; the tools live in `src/mcp/server.ts`.
+ * tool error with the credits message. `tools/list` and `get_run` are free. No BYOK over MCP. Only public repositories
+ * are reviewed, in both modes. All review logic lives in `src/core/`; the tools live in `src/mcp/server.ts`.
  */
 export async function POST(request: Request): Promise<Response> {
   try {
@@ -140,6 +140,8 @@ async function handleMcpMessage(
       return availability.available ? availability.provider : null;
     },
     shareBaseUrl: config.publicBaseUrl ?? new URL(request.url).origin,
+    // Also behind a bearer token: it lets a client in, not at whatever this server's GitHub token can read.
+    publicOnly: true,
   });
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
 

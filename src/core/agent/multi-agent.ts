@@ -43,6 +43,7 @@ import {
   type RunEmitter,
   type VerdictStage,
 } from "../events";
+import { runCostUsd } from "../llm/pricing";
 import { addUsage } from "../llm/structured";
 import type { LLMProvider, TokenUsage } from "../llm/types";
 import type { FindingWithId } from "../review/schema";
@@ -228,8 +229,8 @@ export async function runMultiAgentReview(options: RunMultiAgentReviewOptions): 
     const verdicts: MultiAgentVerdict[] = [];
     let kept: FindingWithId[] = [];
     let merged = 0;
-    let verify: VerifyFindingsResult = { verdicts: [], usage: ZERO_USAGE, calls: 0, model: null };
-    let proofs: SandboxProofsResult = { proofs: [], usage: ZERO_USAGE, calls: 0 };
+    let verify: VerifyFindingsResult = { verdicts: [], usage: ZERO_USAGE, calls: 0, unansweredCalls: 0, model: null };
+    let proofs: SandboxProofsResult = { proofs: [], usage: ZERO_USAGE, calls: 0, unansweredCalls: 0 };
     if (reported.length > 0) {
       const merge = mergeFindings(reported);
       emitter.emit({ type: "step_started", stepId: MERGE_STEP_ID, label: MERGE_STEP_LABEL, kind: "other" });
@@ -298,6 +299,18 @@ export async function runMultiAgentReview(options: RunMultiAgentReviewOptions): 
     // order (deterministic).
     const model = verify.model ?? loops[loops.length - 1].model;
     const durationMs = Math.max(0, Math.round(now() - startedAt));
+    // Every model that answered: one without a known price, or with another price, leaves the cost out.
+    const costUsd = runCostUsd({
+      provider: provider.id,
+      simulated: provider.simulated,
+      usage,
+      unansweredCalls: [...loops, verify, proofs].reduce((sum, stage) => sum + stage.unansweredCalls, 0),
+      models: [
+        ...loops.map((loop) => loop.model),
+        ...(verify.model === null ? [] : [verify.model]),
+        ...(proofs.calls > 0 ? [provider.model] : []),
+      ],
+    });
 
     const outcome: MultiAgentOutcome = {
       runId,
@@ -330,6 +343,7 @@ export async function runMultiAgentReview(options: RunMultiAgentReviewOptions): 
       steps,
       mode: "multi-agent",
       sandbox: sandboxKind,
+      ...(costUsd === undefined ? {} : { costUsd }),
     });
     terminalEmitted = true;
     return outcome;

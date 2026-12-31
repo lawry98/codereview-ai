@@ -1,33 +1,28 @@
 'use client';
 
+import { Select, SelectContent, selectFieldClasses, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { cn } from '@/lib/utils';
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from '@/types';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Code2 } from 'lucide-react';
 
 interface LanguageSelectorProps {
+  /** Id of the control, for the `<label htmlFor>` that names it. */
+  id: string;
   value: SupportedLanguage;
   onChange: (value: SupportedLanguage) => void;
+  className?: string;
 }
 
-export default function LanguageSelector({ value, onChange }: LanguageSelectorProps) {
+/** The language of the pasted code, as tall as the button beside it. */
+export default function LanguageSelector({ id, value, onChange, className }: LanguageSelectorProps) {
   return (
     <Select value={value} onValueChange={onChange}>
-      <SelectTrigger className="w-[200px] bg-card border-border">
-        <div className="flex items-center gap-2">
-          <Code2 className="h-4 w-4 text-muted-foreground" />
-          <SelectValue placeholder="Select language" />
-        </div>
+      <SelectTrigger id={id} className={cn(selectFieldClasses, className)}>
+        <SelectValue placeholder="Choose a language" />
       </SelectTrigger>
       <SelectContent>
-        {SUPPORTED_LANGUAGES.map((lang) => (
-          <SelectItem key={lang.value} value={lang.value}>
-            {lang.label}
+        {SUPPORTED_LANGUAGES.map((language) => (
+          <SelectItem key={language.value} value={language.value}>
+            {language.label}
           </SelectItem>
         ))}
       </SelectContent>

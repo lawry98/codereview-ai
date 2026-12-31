@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cn, getScoreBgColor, getScoreColor, getSeverityColor } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 describe("cn", () => {
   it("joins class names", () => {
@@ -24,19 +24,15 @@ describe("cn", () => {
   });
 });
 
-describe("score and severity colours", () => {
-  it("maps scores to colour bands at the 8 and 5 boundaries", () => {
-    expect(getScoreColor(8)).toBe("text-green-500");
-    expect(getScoreColor(7)).toBe("text-amber-500");
-    expect(getScoreColor(5)).toBe("text-amber-500");
-    expect(getScoreColor(4)).toBe("text-red-500");
-    expect(getScoreBgColor(9)).toContain("bg-green-500/10");
-    expect(getScoreBgColor(1)).toContain("bg-red-500/10");
+describe("cn with this app's own theme names", () => {
+  it("keeps the code size next to a colour, and lets sizes replace each other", () => {
+    expect(cn("text-code text-muted-foreground")).toBe("text-code text-muted-foreground");
+    expect(cn("text-sm", "text-code")).toBe("text-code");
+    expect(cn("text-code", "text-md")).toBe("text-md");
+    expect(cn("text-foreground", "text-code-comment")).toBe("text-code-comment");
   });
 
-  it("maps each severity to its colour", () => {
-    expect(getSeverityColor("critical")).toContain("text-red-500");
-    expect(getSeverityColor("warning")).toContain("text-amber-500");
-    expect(getSeverityColor("info")).toContain("text-blue-500");
+  it("lets a shadow be removed again", () => {
+    expect(cn("shadow-popover", "shadow-none")).toBe("shadow-none");
   });
 });

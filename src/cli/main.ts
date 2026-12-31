@@ -48,6 +48,7 @@ import {
   SourceError,
   toErrorInfo,
 } from "@/core";
+import { UNSAFE_IN_LINE } from "@/core/patterns";
 import { createLocalSource } from "@/core/source/local";
 
 import { type CliArgs, parseCliArgs, USAGE } from "./args";
@@ -98,12 +99,9 @@ type Prepared<T> = { ok: true; value: T } | { ok: false; message: string };
 
 const URL_TARGET = /^https?:\/\//i;
 
-// C0/C1 controls (ESC included, so no ANSI sequence), DEL and bidi overrides: same set as `formatRunReportText`.
-const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
-
 /** One line of safe display text for stderr (step labels can carry file and directory names). */
 function oneLine(text: string): string {
-  return text.replace(UNSAFE_TEXT, " ").replace(/\s+/g, " ").trim();
+  return text.replace(UNSAFE_IN_LINE, " ").replace(/\s+/g, " ").trim();
 }
 
 /** The message of an `InputError` with its issues (fixed strings; rejected input is never part of them). */

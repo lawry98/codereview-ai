@@ -20,6 +20,7 @@ import {
   type LLMProvider,
 } from '@/core';
 import { mockTextResponse } from '@/core/llm/mock';
+import { costUsd, getModelPrice } from '@/core/llm/pricing';
 import {
   CREDITS_LIMIT_HEADER,
   CREDITS_REMAINING_HEADER,
@@ -178,11 +179,17 @@ describe('POST /api/analyze with the mock provider', () => {
       rateLimit: { remaining: 2, limit: 3 },
     });
 
-    const { simulated, provider, model, rateLimit, ...result } = body;
+    // A simulated review has tokens but no cost.
+    expect(body.usage).toEqual({ inputTokens: expect.any(Number), outputTokens: expect.any(Number) });
+    expect(body).not.toHaveProperty('costUsd');
+    expect(body.findings[0].title).toBe('var ignores block scope and is hoisted');
+
+    const { simulated, provider, model, rateLimit, usage, ...result } = body;
     void simulated;
     void provider;
     void model;
     void rateLimit;
+    void usage;
     expect(ReviewResultSchema.safeParse(result).success).toBe(true);
     expect(body.findings.length).toBeGreaterThan(0);
     body.findings.forEach((finding: { id: string }, index: number) => {
@@ -190,6 +197,37 @@ describe('POST /api/analyze with the mock provider', () => {
     });
     expect(providerOverride.calls).toHaveLength(1);
     expect(providerOverride.calls[0].apiKey).toBeUndefined();
+  });
+});
+
+describe('POST /api/analyze usage and cost', () => {
+  const usage = { inputTokens: 40_000, outputTokens: 2_000 };
+
+  /** A real-looking provider: the Mock's review, reported as `model` with fixed token counts. */
+  function realProvider(model: string): LLMProvider {
+    const mock = createMockProvider();
+    return {
+      id: 'anthropic',
+      model,
+      simulated: false,
+      chat: async (request, options) => mockTextResponse((await mock.chat(request, options)).text, { model, usage }),
+      stream: (request, options) => mock.stream(request, options),
+    };
+  }
+
+  it('returns tokens and cost when the price of the model is known', async () => {
+    providerOverride.current = () => realProvider('claude-opus-5-5');
+    const body = await (await post(INPUT)).json();
+    const price = getModelPrice('anthropic', 'claude-opus-5-5')!;
+    expect(body.usage).toEqual(usage);
+    expect(body.costUsd).toBeCloseTo(costUsd(usage, price), 6);
+  });
+
+  it('returns only the tokens when it is not', async () => {
+    providerOverride.current = () => realProvider('unpriced-model');
+    const body = await (await post(INPUT)).json();
+    expect(body.usage).toEqual(usage);
+    expect(body).not.toHaveProperty('costUsd');
   });
 });
 

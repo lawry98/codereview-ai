@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { InputError } from "../errors";
-import { buildReviewSystemPrompt, buildReviewUserPrompt, neutraliseFenceTags } from "./prompt";
+import { buildReviewSystemPrompt, buildReviewUserPrompt, FINDING_TITLE_RULE, neutraliseFenceTags } from "./prompt";
 import type { LanguageId } from "./schema";
+import { MAX_FINDING_TITLE_CHARS } from "./title";
 
 const OPEN = '<untrusted_code language="python">';
 const CLOSE = "</untrusted_code>";
@@ -33,6 +34,12 @@ describe("buildReviewSystemPrompt", () => {
     for (const severity of ['"critical"', '"warning"', '"info"']) expect(system).toContain(severity);
     expect(system).toContain("don't invent problems");
     expect(system).toMatch(/score from 1 to 10/);
+  });
+
+  it("asks for a title once: the problem, not its category, within the stored length", () => {
+    expect(count(system, FINDING_TITLE_RULE)).toBe(1);
+    expect(FINDING_TITLE_RULE).toContain("statement of the problem, not its category");
+    expect(FINDING_TITLE_RULE).toContain(`at most ${MAX_FINDING_TITLE_CHARS} characters`);
   });
 
   it("contains no JSON-format instructions (structured output handles the format)", () => {

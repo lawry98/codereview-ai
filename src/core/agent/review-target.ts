@@ -26,6 +26,7 @@ import { UNKNOWN_DEMO_MESSAGE } from "../demo/source";
 import { createRunEmitter, REVIEW_MODES, type ReviewMode, type RunEventSink } from "../events";
 import { formatTargetLabel, MAX_GITHUB_URL_LENGTH, parseGitHubUrl } from "../github/url";
 import type { LLMProvider } from "../llm/types";
+import { observeReviewedSource, type ReviewedSource } from "../source/reviewed";
 import { createSourceForTarget } from "../source/resolve";
 import type { SandboxProvider } from "../sandbox/types";
 import { type CodeSource, DemoTargetSchema, type ReviewTarget } from "../source/types";
@@ -140,15 +141,28 @@ export interface ReviewTargetOptions {
   fetch?: typeof fetch;
   /** Clock for the wall-time limit and `durationMs`; defaults to `performance.now()`. */
   now?: AgentClock;
+  /**
+   * Refuse GitHub repositories that are not public, as if they did not exist. For surfaces that strangers use, because
+   * `config.github.token` may read private code. Default false.
+   */
+  publicOnly?: boolean;
+  /**
+   * Receives the commit and the diff under review, once, before the first model call. Only for GitHub targets that are
+   * proven public, whatever `publicOnly` says. Not redacted yet (`redactReviewedSource`). What it throws is ignored.
+   */
+  onSource?: (reviewed: ReviewedSource) => void;
 }
 
 /**
- * Options of `reviewSource`: those of `reviewTarget` without the GitHub plumbing (`config`, `fetch`: the caller built
- * the source), plus the display `label` of what is reviewed (e.g. `o/r#12`, `demo/<slug>`, a directory name). The
- * label is shown in the source step and returned as `outcome.label`; it never reaches the model (the agents' prompts
- * use the source's own `info().label`). A blank label falls back to the source's `info().label`.
+ * Options of `reviewSource`: those of `reviewTarget` without the GitHub plumbing (`config`, `fetch`, `publicOnly`,
+ * `onSource`: the caller built the source), plus the display `label` of what is reviewed (e.g. `o/r#12`,
+ * `demo/<slug>`, a directory name). The label is shown in the source step and returned as `outcome.label`; it never
+ * reaches the model (the agents' prompts use the source's own `info().label`). A blank label falls back to the source's
+ * `info().label`.
  */
-export type ReviewSourceOptions = Omit<ReviewTargetOptions, "config" | "fetch"> & { label: string };
+export type ReviewSourceOptions = Omit<ReviewTargetOptions, "config" | "fetch" | "publicOnly" | "onSource"> & {
+  label: string;
+};
 
 /**
  * What `reviewSource` returns: the run's outcome, with `label` set to the caller's display label. A single-agent
@@ -188,7 +202,13 @@ export async function reviewTarget(input: unknown, options: ReviewTargetOptions)
     mode = parseReviewMode(options.mode);
     limits = resolveAgentLimits(options.limits);
     const config = options.config ?? getConfig();
-    source = createSourceForTarget(target, { config, fetch: options.fetch, maxFileBytes: limits.maxFileBytes });
+    source = createSourceForTarget(target, {
+      config,
+      fetch: options.fetch,
+      maxFileBytes: limits.maxFileBytes,
+      publicOnly: options.publicOnly,
+    });
+    if (options.onSource) source = observeReviewedSource(source, options.onSource);
   } catch (error) {
     emitSetupError(runId, options.emit, error);
     throw error;

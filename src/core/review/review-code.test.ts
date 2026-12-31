@@ -3,9 +3,12 @@ import { describe, expect, it } from "vitest";
 import { InputError, OutputValidationError, ProviderError } from "../errors";
 import { RunEventSchema, type RunEvent } from "../events";
 import { createMockProvider, mockTextResponse } from "../llm/mock";
+import { costUsd, getModelPrice } from "../llm/pricing";
+import type { LLMProvider } from "../llm/types";
 import { buildReviewSystemPrompt } from "./prompt";
 import { REVIEW_RESULT_FORMAT_NAME, REVIEW_STEP_ID, reviewCode } from "./review-code";
 import { type ReviewResult, ReviewResultSchema } from "./schema";
+import { MAX_FINDING_TITLE_CHARS } from "./title";
 
 const VALID_RESULT: ReviewResult = {
   summary: "Two issues found.",
@@ -222,5 +225,76 @@ describe("reviewCode", () => {
 
     expect(events.map((event) => event.type)).toEqual(["step_started", "error"]);
     expect(events[1]).toMatchObject({ code: "internal_error" });
+  });
+});
+
+describe("reviewCode: titles", () => {
+  /** `VALID_RESULT` with its first finding changed, as a model would send it. */
+  async function firstFinding(extra: Record<string, unknown>) {
+    const [first, ...rest] = VALID_RESULT.findings;
+    const provider = createMockProvider({
+      script: [mockTextResponse(JSON.stringify({ ...VALID_RESULT, findings: [{ ...first, ...extra }, ...rest] }))],
+    });
+    const { events, sink } = collect();
+    const outcome = await reviewCode(INPUT, { provider, emit: sink, runId: "run-title" });
+    // One request: a bad title is never a reason to ask the model again.
+    expect(provider.requests).toHaveLength(1);
+    expectValidStream(events, "run-title");
+    expect(events[1]).toMatchObject({ type: "finding", finding: outcome.result.findings[0] });
+    return outcome.result.findings[0];
+  }
+
+  it("cleans the title the model gave", async () => {
+    expect((await firstFinding({ title: "# SQL is built\nfrom strings." })).title).toBe("SQL is built from strings");
+  });
+
+  it("shortens a title that is too long", async () => {
+    const { title = "" } = await firstFinding({ title: "word ".repeat(1_000) });
+    expect(title.length).toBeLessThanOrEqual(MAX_FINDING_TITLE_CHARS);
+    expect(title.endsWith("\u2026")).toBe(true);
+  });
+
+  it.each([
+    ["missing", {}],
+    ["null", { title: null }],
+    ["blank", { title: "  " }],
+    ["a number", { title: 7 }],
+    ["an object", { title: { a: 1 } }],
+  ])("leaves the title out when it is %s", async (_name, extra) => {
+    expect(await firstFinding(extra)).toStrictEqual({ ...VALID_RESULT.findings[0], id: "f1" });
+  });
+});
+
+describe("reviewCode: cost", () => {
+  const usage = { inputTokens: 3_000, outputTokens: 500 };
+
+  async function review(provider: LLMProvider) {
+    const { events, sink } = collect();
+    const outcome = await reviewCode(INPUT, { provider, emit: sink, runId: "run-cost" });
+    expectValidStream(events, "run-cost");
+    return { outcome, done: events.at(-1) };
+  }
+
+  function provider(id: LLMProvider["id"], model: string, simulated = false): LLMProvider {
+    const mock = createMockProvider({ script: [mockTextResponse(JSON.stringify(VALID_RESULT), { model, usage })] });
+    return { id, model, simulated, chat: mock.chat, stream: mock.stream };
+  }
+
+  it("states what a review with a known price cost, in the outcome and on done", async () => {
+    const price = getModelPrice("openai", "gpt-5");
+    if (price === null) throw new Error("no price for the model under test");
+    const { outcome, done } = await review(provider("openai", "gpt-5"));
+    expect(outcome.costUsd).toBeCloseTo(costUsd(usage, price), 6);
+    expect(done).toMatchObject({ type: "done", costUsd: outcome.costUsd });
+  });
+
+  it.each([
+    ["an unknown model", provider("anthropic", "unpriced-model")],
+    ["a simulated provider", provider("openai", "gpt-5", true)],
+    ["the Mock provider", createMockProvider()],
+  ])("leaves the cost out for %s", async (_name, given) => {
+    const { outcome, done } = await review(given);
+    expect(outcome).not.toHaveProperty("costUsd");
+    expect(done).not.toHaveProperty("costUsd");
   });
 });

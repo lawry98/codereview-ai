@@ -10,6 +10,7 @@ import {
   DEFAULT_RATE_LIMIT_PER_DAY,
   DEFAULT_SHARE_TTL_DAYS,
   MOCK_MODEL,
+  resetAccountsWarningForTests,
   resetSandboxDetection,
   resetStoreForTests,
   type SandboxAvailability,
@@ -95,6 +96,11 @@ const ENV_VARS = [
   "GITHUB_APP_DAILY_LIMIT",
   "MCP_AUTH_TOKEN",
   "PUBLIC_BASE_URL",
+  "GITHUB_APP_CLIENT_ID",
+  "GITHUB_APP_CLIENT_SECRET",
+  "GITHUB_APP_SLUG",
+  "SESSION_SECRET",
+  "NODE_ENV",
 ] as const;
 
 /** What the body reports when no sandbox can be used. */
@@ -102,6 +108,7 @@ const NO_SANDBOX = { available: false, kind: null } as const;
 /** What the body reports with no App credentials and no MCP token (zero-secret mode). */
 const NO_APP = { configured: false } as const;
 const MCP_CREDITS = { auth: "credits" } as const;
+const NO_ACCOUNTS = { enabled: false } as const;
 
 /** Counts read straight from the generated catalog file, independently of the route's use of the barrel. */
 function expectedDemo(): { examples: number; recordings: number; simulatedRecordings: number } {
@@ -181,6 +188,7 @@ describe("GET /api/health", () => {
       sandbox: NO_SANDBOX,
       githubApp: NO_APP,
       mcp: MCP_CREDITS,
+      accounts: NO_ACCOUNTS,
     });
   });
 
@@ -203,6 +211,7 @@ describe("GET /api/health", () => {
       sandbox: NO_SANDBOX,
       githubApp: NO_APP,
       mcp: MCP_CREDITS,
+      accounts: NO_ACCOUNTS,
     });
     expectNoSecrets(res.text, [UPSTASH_URL]);
   });
@@ -267,6 +276,7 @@ describe("GET /api/health", () => {
       sandbox: null,
       githubApp: null,
       mcp: null,
+      accounts: null,
       error: expect.stringContaining("DEMO_SIGNING_SECRET"),
     });
     expectNoSecrets(res.text, [shortSecret]);
@@ -317,6 +327,7 @@ describe("GET /api/health", () => {
       sandbox: null,
       githubApp: null,
       mcp: null,
+      accounts: null,
       error: expect.stringContaining("ANTHROPIC_API_KEY"),
     });
     expectNoSecrets(res.text, [UPSTASH_URL]);
@@ -419,6 +430,61 @@ describe("GET /api/health GitHub App and MCP", () => {
   });
 });
 
+describe("GET /api/health accounts", () => {
+  const ACCOUNTS_ENV = {
+    GITHUB_APP_CLIENT_ID: "Iv23.health-test-client",
+    GITHUB_APP_CLIENT_SECRET: ["health", "client", "secret", "Hc7".repeat(6)].join("-"),
+    SESSION_SECRET: ["health", "session", "secret", "Hs8".repeat(8)].join("-"),
+    GITHUB_APP_SLUG: "health-test-app",
+  } as const;
+  const warn = vi.fn();
+
+  beforeEach(() => {
+    warn.mockReset();
+    vi.spyOn(console, "warn").mockImplementation(warn);
+    resetAccountsWarningForTests();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetAccountsWarningForTests();
+  });
+
+  it("says that people can sign in, and nothing about how", async () => {
+    setEnv({
+      ...ACCOUNTS_ENV,
+      NODE_ENV: "production",
+      PUBLIC_BASE_URL: "https://health-test.example.com",
+      UPSTASH_REDIS_REST_URL: UPSTASH_URL,
+      UPSTASH_REDIS_REST_TOKEN: SECRETS.UPSTASH_REDIS_REST_TOKEN,
+    });
+
+    const res = await callHealth();
+
+    expect((res.body as { accounts: object }).accounts).toEqual({ enabled: true });
+    expectNoSecrets(res.text, [...Object.values(ACCOUNTS_ENV), "health-test.example.com", UPSTASH_URL]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("says no when only a part is set, and tells the log once what is missing, by name", async () => {
+    setEnv({ ...ACCOUNTS_ENV, GITHUB_APP_CLIENT_SECRET: "short" });
+
+    const res = await callHealth();
+    await callHealth();
+
+    expect(res.body).toMatchObject({ status: "ok", accounts: NO_ACCOUNTS });
+    expect(res.text).not.toMatch(/CLIENT_SECRET|SESSION_SECRET|missing/i);
+    expect(warn.mock.calls).toEqual([["Sign-in is off: missing or invalid GITHUB_APP_CLIENT_SECRET"]]);
+  });
+
+  it("is reported in a degraded body when the configuration was read", async () => {
+    setEnv(ACCOUNTS_ENV);
+    providerFailure.current = new ConfigError("AI_PROVIDER health-test provider failure.");
+
+    expect((await callHealth()).body).toMatchObject({ status: "degraded", accounts: { enabled: true } });
+  });
+});
+
 describe("GET /api/health sandbox", () => {
   it("reports no sandbox with SANDBOX_PROVIDER=off, without the reason text", async () => {
     const res = await callHealth();
@@ -484,7 +550,7 @@ describe("GET /api/health sandbox", () => {
     expect(res.text).not.toContain("health-test detection bug");
   });
 
-  it("waits at most HEALTH_SANDBOX_WAIT_MS for detection, then reports no sandbox", async () => {
+  it("waits at most HEALTH_SANDBOX_WAIT_MS for detection, then says that it is not known yet", async () => {
     vi.useFakeTimers();
     setEnv({ SANDBOX_PROVIDER: "docker" });
     sandboxOverride.current = () => new Promise<never>(() => {});
@@ -500,7 +566,7 @@ describe("GET /api/health sandbox", () => {
 
     const res = await pending;
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ status: "ok", sandbox: NO_SANDBOX });
+    expect(await res.json()).toMatchObject({ status: "ok", sandbox: { available: null, kind: null } });
     expect(HEALTH_SANDBOX_WAIT_MS).toBeLessThanOrEqual(5_000);
   });
 

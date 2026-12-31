@@ -103,8 +103,10 @@ describe("buildRunReport on real Mock runs", () => {
 
   it.each(REVIEW_MODES)("matches the outcome and the done event of every demo example (%s)", async (mode) => {
     expect(examples.length).toBeGreaterThan(0);
+    let droppedSeen = 0;
     for (const example of examples) {
       const { outcome, events, done } = await demoRun(example.slug, mode);
+      droppedSeen += droppedIds(events).size;
       const report = buildRunReport(events, { label: outcome.label, runBy: MOCK_RUN_BY });
 
       expect(RunReportSchema.safeParse(report).success).toBe(true);
@@ -124,6 +126,7 @@ describe("buildRunReport on real Mock runs", () => {
         findings: outcome.result.findings,
         droppedCount: droppedIds(events).size,
         usage: done.usage,
+        costUsd: null, // a simulated run costs nothing worth reporting
         durationMs: done.durationMs,
         stopReason: done.stopReason,
         sandbox: mode === "multi-agent" ? "off" : null,
@@ -138,6 +141,8 @@ describe("buildRunReport on real Mock runs", () => {
         expect(report.droppedCount).toBe(0);
       }
     }
+    // At least one multi-agent run exercises the dropped-verdict subtraction.
+    if (mode === "multi-agent") expect(droppedSeen).toBeGreaterThan(0);
   });
 
   it("does not share objects with the events", async () => {
@@ -151,27 +156,30 @@ describe("buildRunReport on real Mock runs", () => {
 });
 
 describe("buildRunReport on the bundled recordings", () => {
-  it("builds a valid, simulated report for every recording, with the dropped findings removed", () => {
+  it("builds a valid report for every recording, simulated or not, with the dropped findings removed", () => {
     const recordings = getDemoCatalog().recordings;
     expect(recordings.length).toBeGreaterThan(0);
-    let droppedSeen = 0;
     for (const recording of recordings) {
       const report = buildRunReport(recording.events, {
         label: recording.label,
         runBy: { provider: recording.provider, model: recording.model, simulated: recording.simulated },
       });
       expect(RunReportSchema.safeParse(report).success).toBe(true);
-      expect(report).toMatchObject({ simulated: true, status: "done", label: recording.label, error: null });
+      expect(report).toMatchObject({
+        simulated: recording.simulated,
+        provider: recording.provider,
+        model: recording.model,
+        status: "done",
+        label: recording.label,
+        error: null,
+      });
       const dropped = droppedIds(recording.events);
       const kept = recording.events.flatMap((event) =>
         event.type === "finding" && !dropped.has(event.finding.id) ? [event.finding] : [],
       );
       expect(report.findings).toEqual(kept);
       expect(report.droppedCount).toBe(dropped.size);
-      droppedSeen += dropped.size;
     }
-    // At least one recording exercises the dropped-verdict subtraction.
-    expect(droppedSeen).toBeGreaterThan(0);
   });
 });
 
@@ -208,6 +216,7 @@ describe("buildRunReport on error runs and unfinished streams", () => {
       findings: [],
       droppedCount: 0,
       usage: null,
+      costUsd: null,
       durationMs: null,
       stopReason: null,
       sandbox: null,
@@ -394,6 +403,46 @@ describe("formatRunReportText", () => {
     expect(real.findings.length).toBeGreaterThan(0);
     for (const item of real.findings) expect(realText).toContain(`${item.file}:${item.line}`);
     expect(realText).toContain("Mode: multi-agent");
+  });
+
+  it("puts the title in the finding's line and the issue below it", () => {
+    const report = doneReport([
+      finding("f1", "critical", { file: "a.ts", line: 3, title: "SQL built from input", issue: "The id is\nconcatenated." }),
+      finding("f2", "critical", { file: "b.ts", line: 4 }),
+    ]);
+    expect(report.findings[0].title).toBe("SQL built from input");
+    expect("title" in report.findings[1]).toBe(false);
+    const text = formatRunReportText(report);
+    expect(text).toContain(
+      [
+        "- [critical] bug a.ts:3 SQL built from input",
+        "    Issue: The id is concatenated.",
+        "    Suggestion: Suggestion f1",
+        "- [critical] bug b.ts:4 Issue f2",
+        "    Suggestion: Suggestion f2",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("keeps an untrusted title on its line", () => {
+    const esc = String.fromCharCode(27);
+    const text = formatRunReportText(doneReport([finding("f1", "warning", { title: `a${esc}[2J\nb \u202ec` })]));
+    expect(text).not.toContain(esc);
+    expect(text).toMatch(/^- \[warning\] .* a \[2J b c$/m);
+  });
+
+  it.each([
+    [undefined, null, null],
+    [0.0375, 0.0375, "Cost: about $0.04 at list price"],
+    [1.5, 1.5, "Cost: about $1.50 at list price"],
+    [0.004, 0.004, "Cost: under $0.01 at list price"],
+  ])("reports a cost of %s", (costUsd, reported, line) => {
+    const report = doneReport([], { costUsd });
+    expect(report.costUsd).toBe(reported);
+    const lines = formatRunReportText(report).split("\n");
+    expect(lines.filter((entry) => entry.startsWith("Cost:"))).toEqual(line === null ? [] : [line]);
+    if (line !== null) expect(lines.indexOf(line)).toBe(lines.findIndex((entry) => entry.startsWith("Score:")) + 1);
   });
 
   it("says No findings., shows the dropped count and the error of an error run", () => {

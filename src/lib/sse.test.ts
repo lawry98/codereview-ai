@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createRunEmitter, type RunEvent } from '@/core/events';
+import { MAX_REVIEWED_LIST_BYTES, MAX_REVIEWED_SOURCE_BYTES } from '@/core/source/reviewed';
+import type { SavedFrame } from '@/lib/run-protocol';
+import { reviewedSource } from '@/test/run-fixtures';
 
 import {
   encodeSseEvent,
+  encodeSseFrame,
+  MAX_SSE_FRAME_CHARS,
   readRunEventStream,
   SSE_CONTENT_TYPE,
   SSE_HEARTBEAT_FRAME,
@@ -237,7 +242,115 @@ describe('readRunEventStream', () => {
   });
 });
 
+describe('frames that are not run events', () => {
+  const SAVED: SavedFrame = {
+    id: 'AbCdEfGhIjKlMnOpQrSt_-',
+    expiresAt: '2027-01-28T09:30:00.000Z',
+    durable: true,
+    inHistory: false,
+  };
+
+  /** Everything the handlers got, in order. */
+  async function readAll(body: ReadableStream<Uint8Array>): Promise<Array<[string, unknown]>> {
+    const seen: Array<[string, unknown]> = [];
+    await readRunEventStream(body, (event) => seen.push([event.type, event]), {
+      onSource: (source) => seen.push(['source', source]),
+      onSaved: (saved) => seen.push(['saved', saved]),
+    });
+    return seen;
+  }
+
+  it('have a name, one line of JSON and no id', () => {
+    const lines = encodeSseFrame('saved', { ...SAVED, id: 'a\nb' }).split('\n');
+    expect(lines).toHaveLength(4);
+    expect(lines[0]).toBe('event: saved');
+    expect(lines[1]).toMatch(/^data: \{/);
+    expect(lines.slice(2)).toEqual(['', '']);
+  });
+
+  it('reach their handlers in the order of the stream, split into random chunks, for LF and CRLF', async () => {
+    const [first, ...others] = sampleEvents();
+    const source = reviewedSource();
+    const text =
+      encodeSseEvent(first) +
+      encodeSseFrame('source', source) +
+      SSE_HEARTBEAT_FRAME +
+      others.map(encodeSseEvent).join('') +
+      encodeSseFrame('saved', SAVED);
+    const expected = [[first.type, first], ['source', source], ...others.map((event) => [event.type, event]), ['saved', SAVED]];
+    for (const wire of [text, text.replaceAll('\n', '\r\n')]) {
+      const chunks = randomChunks(new TextEncoder().encode(wire), 11, 97);
+      expect(await readAll(streamOf(chunks))).toEqual(expected);
+    }
+  });
+
+  it('go unnoticed without a handler, and never count as run events', async () => {
+    const events = sampleEvents();
+    const wire = encodeSseFrame('source', reviewedSource()) + events.map(encodeSseEvent).join('') + encodeSseFrame('saved', SAVED);
+    expect(await collect(textStream(wire))).toEqual(events);
+  });
+
+  it.each([
+    ['a source that is not JSON', 'event: source\ndata: {"headSha":\n\n'],
+    ['a source without a commit id', encodeSseFrame('source', { ...reviewedSource(), headSha: 'main' })],
+    ['a source of another shape', encodeSseFrame('source', { patch: '@@' })],
+    ['a run event under the name source', encodeSseEvent(sampleEvents()[0]).replace('event: step_started', 'event: source')],
+    ['a saved frame that is not JSON', 'event: saved\ndata: yes\n\n'],
+    ['a saved frame with a path as its id', encodeSseFrame('saved', { ...SAVED, id: '../../evil' })],
+    ['a saved frame with an empty id', encodeSseFrame('saved', { ...SAVED, id: '' })],
+    ['a saved frame without a date', encodeSseFrame('saved', { ...SAVED, expiresAt: 'tomorrow' })],
+    ['a saved frame without the other fields', encodeSseFrame('saved', { id: SAVED.id, expiresAt: SAVED.expiresAt })],
+  ])('are ignored when invalid: %s', async (_name, frame) => {
+    const events = sampleEvents();
+    const seen = await readAll(textStream(frame + events.map(encodeSseEvent).join('') + frame));
+    expect(seen).toEqual(events.map((event) => [event.type, event]));
+  });
+
+  it('drop keys they do not know', async () => {
+    const seen = await readAll(textStream(encodeSseFrame('saved', { ...SAVED, account: 'someone' })));
+    expect(seen).toEqual([['saved', SAVED]]);
+  });
+
+  it('do not open a way around the other checks', async () => {
+    // An event of an unknown name is still an error, and so is a frame that is too large, whatever its name.
+    await expect(readAll(textStream('event: sourced\ndata: {}\n\n'))).rejects.toThrow(SseProtocolError);
+    const huge = `event: source\ndata: "${'x'.repeat(MAX_SSE_FRAME_CHARS)}"\n\n`;
+    await expect(readAll(textStream(huge))).rejects.toThrow('oversized');
+  });
+
+  it('fit into one frame: the largest reviewed source is far below what a browser reads', () => {
+    expect(MAX_REVIEWED_SOURCE_BYTES + MAX_REVIEWED_LIST_BYTES).toBeLessThan(0.6 * MAX_SSE_FRAME_CHARS);
+  });
+
+  it('cancel the stream when their handler throws, like an event', async () => {
+    const failing = readRunEventStream(textStream(encodeSseFrame('saved', SAVED)), () => {}, {
+      onSaved: () => {
+        throw new Error('handler');
+      },
+    });
+    await expect(failing).rejects.toThrow('handler');
+  });
+});
+
 describe('sseResponse', () => {
+  it('sends the other frames between the events, and none after the stream has closed', async () => {
+    const [event] = sampleEvents();
+    let late: (() => void) | undefined;
+    const response = sseResponse(
+      async (send, _signal, frame) => {
+        send(event);
+        frame('source', reviewedSource());
+        frame('saved', { id: 'x' });
+        late = () => frame('saved', { id: 'late' });
+      },
+      { heartbeatMs: 0 },
+    );
+    expect(await readText(response)).toBe(
+      encodeSseEvent(event) + encodeSseFrame('source', reviewedSource()) + encodeSseFrame('saved', { id: 'x' }),
+    );
+    expect(() => late?.()).not.toThrow();
+  });
+
   it('streams the events sent by run and closes when run resolves, with SSE headers', async () => {
     const events = sampleEvents();
     const response = sseResponse(async (send) => {

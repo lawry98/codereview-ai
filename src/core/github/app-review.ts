@@ -36,6 +36,7 @@ import { InputError, SourceError, toErrorInfo } from "../errors";
 import type { RunEvent } from "../events";
 import { createProvider } from "../llm";
 import type { LLMProvider } from "../llm/types";
+import { COMMIT_ID_PATTERN } from "../patterns";
 import { redactSecrets } from "../runs/sanitize";
 import { cachedSource } from "../source/cache";
 import { createSourceForTarget } from "../source/resolve";
@@ -113,8 +114,6 @@ export function appReviewQuotaKey(installationId: number, now: Date): string {
   return `ghapp:quota:${installationId}:${utcDay(now)}`;
 }
 
-const SHA_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-
 /** Re-checks the fields the keys, the token request and the source use (the route passes `parseWebhookEvent`'s). */
 function isValidEvent(event: PullRequestWebhookEvent): boolean {
   return (
@@ -130,7 +129,7 @@ function isValidEvent(event: PullRequestWebhookEvent): boolean {
     event.number >= 1 &&
     event.number <= MAX_PR_NUMBER &&
     typeof event.headSha === "string" &&
-    SHA_PATTERN.test(event.headSha)
+    COMMIT_ID_PATTERN.test(event.headSha)
   );
 }
 

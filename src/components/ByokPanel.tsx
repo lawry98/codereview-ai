@@ -1,17 +1,21 @@
 'use client';
 
-import { useId, useState, type KeyboardEvent } from 'react';
-import { ChevronDown, KeyRound, ShieldCheck, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { ChevronDown } from 'lucide-react';
 
 import {
   BYOK_INVALID_MESSAGE,
   BYOK_KEY_MAX_LENGTH,
+  BYOK_KEY_MIN_LENGTH,
   BYOK_PROVIDERS,
   ByokSchema,
   type Byok,
   type ByokProvider,
 } from '@/core/byok';
+import FieldError from '@/components/launch/FieldError';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, selectFieldClasses, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 
 /**
@@ -23,6 +27,9 @@ import { cn } from '@/lib/utils';
  * renders the key once applied. The input is a password field outside any `<form>` (no submit, so browsers have no
  * form to offer saving), with autocomplete, spellcheck and password-manager autofill turned off. Validation uses the
  * server's `ByokSchema`, whose messages are fixed strings that never echo the value.
+ *
+ * Its parts are items of the flex row around it (`display: contents`): the link sits beside the credits, the form and
+ * the applied state take a row of their own.
  */
 
 export const BYOK_PROVIDER_LABELS: Record<ByokProvider, string> = {
@@ -42,32 +49,37 @@ export interface ByokPanelProps {
   onChange: (value: Byok | null) => void;
   /** Disables every control (e.g. while a run is starting). */
   disabled?: boolean;
-  className?: string;
+  /** Free runs are used up, so a key is the way on: the link becomes a button. */
+  prominent?: boolean;
+  /** A new object opens the form and goes to its key field: the visitor asked for a review that needs a key. */
+  openRequest?: object | null;
 }
 
-type Invalid = { message: string; reason: string | null };
+/** One sentence per rule of `ByokSchema`, by the code of its issue. Fixed text: the value is never part of it. */
+const KEY_RULES: Readonly<Record<string, string>> = {
+  too_small: `An API key has at least ${BYOK_KEY_MIN_LENGTH} characters.`,
+  too_big: `An API key has at most ${BYOK_KEY_MAX_LENGTH} characters.`,
+  invalid_format: 'An API key has only plain letters, digits and signs, without spaces.',
+};
 
-function validate(provider: ByokProvider, apiKey: string): { ok: true; value: Byok } | ({ ok: false } & Invalid) {
-  if (apiKey.trim() === '') {
-    return { ok: false, message: 'Enter your API key.', reason: null };
-  }
+function validate(provider: ByokProvider, apiKey: string): { ok: true; value: Byok } | { ok: false; message: string } {
+  if (apiKey.trim() === '') return { ok: false, message: 'Enter your API key.' };
   const result = ByokSchema.safeParse({ provider, apiKey });
   if (result.success) return { ok: true, value: result.data };
-  // Schema messages are fixed strings (byok.ts); the received value is never part of them.
-  return { ok: false, message: BYOK_INVALID_MESSAGE, reason: result.error.issues[0]?.message ?? null };
+  return { ok: false, message: KEY_RULES[result.error.issues[0]?.code ?? ''] ?? BYOK_INVALID_MESSAGE };
 }
 
-const fieldClass = cn(
-  'h-9 rounded-md border border-input bg-transparent px-3 py-1.5 text-sm shadow-xs outline-none',
-  'transition-[color,box-shadow] dark:bg-input/30 disabled:cursor-not-allowed disabled:opacity-50',
-  'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
-);
-
-export default function ByokPanel({ value, onChange, disabled = false, className }: ByokPanelProps) {
+export default function ByokPanel({
+  value,
+  onChange,
+  disabled = false,
+  prominent = false,
+  openRequest = null,
+}: ByokPanelProps) {
   const [expanded, setExpanded] = useState(false);
   const [provider, setProvider] = useState<ByokProvider>('anthropic');
   const [draft, setDraft] = useState('');
-  const [invalid, setInvalid] = useState<Invalid | null>(null);
+  const [invalid, setInvalid] = useState<string | null>(null);
 
   const id = useId();
   const contentId = `${id}-content`;
@@ -75,6 +87,27 @@ export default function ByokPanel({ value, onChange, disabled = false, className
   const keyId = `${id}-key`;
   const errorId = `${id}-error`;
   const hintId = `${id}-hint`;
+
+  // Applying and forgetting a key both remove the button that was pressed, so focus moves to the one that took its place.
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const forgetRef = useRef<HTMLButtonElement>(null);
+  const keyRef = useRef<HTMLInputElement>(null);
+  const [answered, setAnswered] = useState(openRequest);
+  if (openRequest !== answered) {
+    setAnswered(openRequest);
+    setExpanded(true);
+  }
+  useEffect(() => {
+    if (openRequest !== null) keyRef.current?.focus();
+  }, [openRequest]);
+
+  const moveFocus = useRef(false);
+  const applied = value !== null;
+  useEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    (applied ? forgetRef : toggleRef).current?.focus();
+  }, [applied]);
 
   const toggle = () => {
     if (expanded) {
@@ -89,17 +122,21 @@ export default function ByokPanel({ value, onChange, disabled = false, className
     if (disabled) return;
     const result = validate(provider, draft);
     if (!result.ok) {
-      setInvalid({ message: result.message, reason: result.reason });
+      setInvalid(result.message);
+      keyRef.current?.focus();
       return;
     }
     setInvalid(null);
     setDraft('');
+    setExpanded(false);
+    moveFocus.current = true;
     onChange(result.value);
   };
 
   const forget = () => {
     setDraft('');
     setInvalid(null);
+    moveFocus.current = true;
     onChange(null);
   };
 
@@ -111,81 +148,81 @@ export default function ByokPanel({ value, onChange, disabled = false, className
   };
 
   if (value) {
-    const label = BYOK_PROVIDER_LABELS[value.provider];
     return (
-      <section aria-label="Your API key" className={cn('rounded-lg border bg-muted/40 p-3 text-sm', className)}>
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <p role="status" className="flex items-start gap-2">
-            <ShieldCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-            <span>
-              <span className="font-medium">Using your {label} key:</span> kept in this tab&apos;s memory only, sent
-              with each review, never stored or shared.
-            </span>
+      <div role="group" aria-label="Your API key" className="contents">
+        <div className="flex basis-full items-start justify-between gap-4 text-sm">
+          <p role="status">
+            Using your {BYOK_PROVIDER_LABELS[value.provider]} key.{' '}
+            <span className="text-muted-foreground">It is kept only while this page is open and is never saved.</span>
           </p>
-          <Button type="button" variant="outline" size="sm" onClick={forget} disabled={disabled} className="shrink-0">
-            <X aria-hidden />
+          <Button
+            ref={forgetRef}
+            type="button"
+            variant="link"
+            size="sm"
+            onClick={forget}
+            disabled={disabled}
+          >
             Forget key
           </Button>
         </div>
-      </section>
+      </div>
     );
   }
 
   return (
-    <section aria-label="Your API key" className={cn('rounded-lg border p-3 text-sm', className)}>
-      <button
+    <div role="group" aria-label="Your API key" className="contents">
+      <Button
+        ref={toggleRef}
         type="button"
+        variant={prominent ? 'outline' : 'link'}
         aria-expanded={expanded}
         aria-controls={contentId}
         onClick={toggle}
-        className={cn(
-          'flex w-full items-center justify-between gap-2 rounded-md text-left font-medium outline-none',
-          'focus-visible:ring-[3px] focus-visible:ring-ring/50',
-        )}
+        size={prominent ? 'default' : 'sm'}
+        className={cn(!prominent && 'text-sm')}
       >
-        <span className="flex items-center gap-2">
-          <KeyRound aria-hidden className="size-4 text-muted-foreground" />
-          Use your own API key
-        </span>
-        <ChevronDown
-          aria-hidden
-          className={cn('size-4 text-muted-foreground transition-transform', expanded && 'rotate-180')}
-        />
-      </button>
+        Use your own API key
+        <ChevronDown aria-hidden className={cn('text-muted-foreground', expanded && 'rotate-180')} />
+      </Button>
 
       {expanded && (
-        <div id={contentId} className="mt-3 space-y-3">
+        <div id={contentId} className="basis-full animate-disclose space-y-3 pb-1 text-sm">
           <p id={hintId} className="text-muted-foreground">
-            Runs on your key skip the free daily limit. The key stays in this tab&apos;s memory, is sent only with your
-            review requests, and is never saved, logged or included in share links.
+            Runs on your key skip the free daily limit. The key is kept only while this page is open, is sent only with
+            your review requests, and is never saved, logged or included in share links.
           </p>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-            <div className="flex flex-col gap-1">
-              <label htmlFor={providerId} className="text-xs font-medium text-muted-foreground">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="max-md:basis-full">
+              <label htmlFor={providerId} className="mb-1.5 block font-medium">
                 Provider
               </label>
-              <select
-                id={providerId}
+              <Select
                 value={provider}
                 disabled={disabled}
-                onChange={(event) => {
-                  setProvider(event.target.value as ByokProvider);
+                onValueChange={(next: ByokProvider) => {
+                  setProvider(next);
                   setInvalid(null);
                 }}
-                className={cn(fieldClass, 'sm:w-36')}
               >
-                {BYOK_PROVIDERS.map((option) => (
-                  <option key={option} value={option}>
-                    {BYOK_PROVIDER_LABELS[option]}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id={providerId} className={cn(selectFieldClasses, 'min-w-28 max-md:w-full')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {BYOK_PROVIDERS.map((option) => (
+                    <SelectItem key={option} value={option}>
+                      {BYOK_PROVIDER_LABELS[option]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <label htmlFor={keyId} className="text-xs font-medium text-muted-foreground">
+            <div className="min-w-32 flex-1">
+              <label htmlFor={keyId} className="mb-1.5 block font-medium">
                 API key
               </label>
-              <input
+              <Input
+                ref={keyRef}
                 id={keyId}
                 type="password"
                 autoComplete="off"
@@ -207,26 +244,18 @@ export default function ByokPanel({ value, onChange, disabled = false, className
                 onKeyDown={handleKeyDown}
                 aria-invalid={invalid !== null}
                 aria-describedby={invalid ? `${errorId} ${hintId}` : hintId}
-                className={cn(
-                  fieldClass,
-                  'w-full min-w-0 font-mono placeholder:text-muted-foreground',
-                  'aria-invalid:border-destructive aria-invalid:ring-destructive/20',
-                  'dark:aria-invalid:ring-destructive/40',
-                )}
+                className="font-mono text-code"
               />
             </div>
-            <Button type="button" onClick={apply} disabled={disabled} className="sm:min-w-[96px]">
+            <Button type="button" variant="outline" size="field" onClick={apply} disabled={disabled}>
               Use key
             </Button>
           </div>
           {invalid && (
-            <div id={errorId} role="alert" className="space-y-0.5 text-destructive">
-              <p>{invalid.message}</p>
-              {invalid.reason && <p className="text-xs opacity-90">{invalid.reason}</p>}
-            </div>
+            <FieldError id={errorId}>{invalid}</FieldError>
           )}
         </div>
       )}
-    </section>
+    </div>
   );
 }

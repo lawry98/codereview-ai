@@ -1,3 +1,5 @@
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import { zodResponsesFunction, zodTextFormat } from "openai/helpers/zod";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { z } from "zod";
 
@@ -8,12 +10,16 @@ import {
   groupFindingsByCategory,
   LANGUAGE_IDS,
   MAX_CODE_LENGTH,
+  ModelFindingSchema,
   ReviewInputSchema,
   ReviewResultSchema,
+  toFinding,
   type Finding,
   type FindingWithId,
+  type ModelFinding,
   type ReviewResult,
 } from "./schema";
+import { MAX_FINDING_TITLE_CHARS } from "./title";
 
 const finding = (overrides: Partial<Finding> = {}): Finding => ({
   category: "bug",
@@ -94,7 +100,8 @@ describe("ReviewInputSchema", () => {
 
 describe("FindingSchema / ReviewResultSchema", () => {
   it("accepts a valid result, including an empty findings list", () => {
-    expect(ReviewResultSchema.parse(result())).toEqual(result());
+    const titled = result({ findings: [finding({ title: "Loop runs once too often" })] });
+    expect(ReviewResultSchema.parse(titled)).toEqual(titled);
     expect(ReviewResultSchema.safeParse(result({ findings: [] })).success).toBe(true);
   });
 
@@ -147,8 +154,9 @@ describe("FindingSchema / ReviewResultSchema", () => {
       Object.values(record).forEach(walk);
     };
     walk(z.toJSONSchema(ReviewResultSchema));
-
     expect(objects).toHaveLength(2); // the result and the finding
+    walk(z.toJSONSchema(ModelFindingSchema));
+    expect(objects).toHaveLength(3);
     for (const object of objects) {
       const keys = Object.keys(object.properties as object).sort();
       expect([...(object.required as string[])].sort()).toEqual(keys);
@@ -162,6 +170,67 @@ describe("FindingSchema / ReviewResultSchema", () => {
     expect(FindingWithIdSchema.safeParse({ ...finding(), id: "" }).success).toBe(false);
     expectTypeOf<FindingWithId>().toExtend<Finding & { id: string }>();
     expectTypeOf<Finding & { id: string }>().toExtend<FindingWithId>();
+  });
+});
+
+describe("finding titles", () => {
+  const modelFinding = (overrides: Record<string, unknown> = {}) => ({ ...finding(), title: "Off by one", ...overrides });
+
+  it("keeps findings without a title exactly as they are", () => {
+    const old = { ...finding(), id: "f1" };
+    expect(JSON.stringify(FindingWithIdSchema.parse(old))).toBe(JSON.stringify(old));
+    expect("title" in FindingSchema.parse(finding())).toBe(false);
+  });
+
+  it("stores a title of 1 to 80 characters between endLine and issue", () => {
+    for (const title of ["x", "x".repeat(MAX_FINDING_TITLE_CHARS)]) {
+      expect(FindingSchema.parse(finding({ title })).title).toBe(title);
+    }
+    for (const title of ["", "x".repeat(MAX_FINDING_TITLE_CHARS + 1), null, 3]) {
+      expect(FindingSchema.safeParse({ ...finding(), title }).success).toBe(false);
+    }
+    const keys = ["category", "severity", "file", "line", "endLine", "title", "issue", "suggestion", "fixedCode"];
+    expect(Object.keys(FindingSchema.shape)).toEqual(keys);
+    expect(Object.keys(ModelFindingSchema.shape)).toEqual(keys);
+  });
+
+  it("never rejects model output for its title", () => {
+    expect(ModelFindingSchema.parse(finding()).title).toBeNull();
+    for (const title of [null, undefined, 7, ["x"], {}]) {
+      expect(ModelFindingSchema.parse(modelFinding({ title })).title).toBeNull();
+    }
+    const long = "x".repeat(5_000);
+    expect(ModelFindingSchema.parse(modelFinding({ title: long })).title).toBe(long);
+    expect(ReviewResultSchema.parse(result()).findings[0].title).toBeNull();
+    // Everything else is as strict as before.
+    expect(ModelFindingSchema.safeParse(modelFinding({ issue: "" })).success).toBe(false);
+  });
+
+  it("turns model output into the stored form", () => {
+    const stored = toFinding(ModelFindingSchema.parse(modelFinding({ title: " **Off by one.**\n" })));
+    expect(stored).toEqual(finding({ title: "Off by one" }));
+    expect(FindingSchema.parse(stored)).toEqual(stored);
+    for (const title of [null, "", "  ", "**"]) {
+      expect("title" in toFinding(modelFinding({ title }) as ModelFinding)).toBe(false);
+    }
+    expect(toFinding(modelFinding({ title: "word ".repeat(40) }) as ModelFinding).title?.length).toBeLessThanOrEqual(80);
+  });
+
+  it("asks both providers for the title, with its description and as a required key", () => {
+    const tool = { name: "report_finding", description: "x", parameters: ModelFindingSchema };
+    const requests = [
+      z.toJSONSchema(ModelFindingSchema, { io: "input" }),
+      zodResponsesFunction(tool).parameters,
+      zodTextFormat(ReviewResultSchema, "review_result").schema,
+      zodOutputFormat(ReviewResultSchema).schema,
+    ];
+    for (const request of requests) {
+      const json = JSON.stringify(request);
+      expect(json).toContain("The problem in at most 80 characters: one line, no trailing period.");
+      expect(json).toMatch(/"required":\[[^\]]*"endLine","title","issue"/);
+    }
+    // OpenAI's strict mode refuses defaults.
+    expect(JSON.stringify(requests.slice(1, 3))).not.toContain('"default"');
   });
 });
 

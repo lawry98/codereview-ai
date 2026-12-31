@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { getDemoCatalog, getDemoExample } from "../demo/catalog";
 import { DEFAULT_DEMO_EXAMPLES_ROOT } from "../demo/fs";
@@ -67,8 +67,13 @@ async function loadError(options: Parameters<typeof loadEvalCases>[0]): Promise<
 }
 
 describe("loadEvalCases (repository suite)", () => {
-  it("loads every demo example (origin demo) and eval case with the one builder, ids unique and sorted", async () => {
-    const cases = await loadEvalCases();
+  /** Loaded once: over 300 files, one after the other, are slow to read on a busy machine. */
+  let cases: EvalCase[];
+  beforeAll(async () => {
+    cases = await loadEvalCases();
+  });
+
+  it("loads every demo example (origin demo) and eval case with the one builder, ids unique and sorted", () => {
     const ids = cases.map((entry) => entry.id);
     const demoSlugs = getDemoCatalog().examples.map((example) => example.slug);
 
@@ -94,7 +99,7 @@ describe("loadEvalCases (repository suite)", () => {
   });
 
   it("summarises the same suite to the same digest on every load", async () => {
-    const first = summarizeSuite(await loadEvalCases());
+    const first = summarizeSuite(cases);
     const second = summarizeSuite(await loadEvalCases());
     expect(second).toEqual(first);
     expect(first.digest).toMatch(/^[0-9a-f]{64}$/);
@@ -102,8 +107,8 @@ describe("loadEvalCases (repository suite)", () => {
     expect(first.caseCount).toBe(first.demoCount + first.evalCount);
   });
 
-  it("summarises the repository suite to a valid SuiteSummarySchema value", async () => {
-    const summary = summarizeSuite(await loadEvalCases());
+  it("summarises the repository suite to a valid SuiteSummarySchema value", () => {
+    const summary = summarizeSuite(cases);
     expect(SuiteSummarySchema.parse(summary)).toEqual(summary);
   });
 });

@@ -12,9 +12,11 @@ import {
   runEndpoint,
   SHARE_ID_HEADER,
   type CreditsErrorBody,
+  type SavedFrame,
 } from '@/lib/run-protocol';
-import { encodeSseEvent, SSE_CONTENT_TYPE, SSE_HEARTBEAT_FRAME } from '@/lib/sse';
+import { encodeSseEvent, encodeSseFrame, SSE_CONTENT_TYPE, SSE_HEARTBEAT_FRAME } from '@/lib/sse';
 import { REVIEW_RUN_MESSAGES, useReviewRun } from '@/lib/use-review-run';
+import { reviewedSource } from '@/test/run-fixtures';
 
 const PR_URL = 'https://github.com/lawry98/codereview-ai/pull/1';
 const SHARE_ID = 'AbCdEfGhIjKlMnOpQrStUv';
@@ -60,6 +62,16 @@ const RUN_ERROR: RunEventInput = {
 };
 
 const LIVE_EVENTS = stamp([...STEPS, DONE]);
+
+const saved = (overrides: Partial<SavedFrame> = {}): SavedFrame => ({
+  id: SHARE_ID,
+  expiresAt: '2026-01-31T00:00:00.000Z',
+  durable: true,
+  inHistory: false,
+  ...overrides,
+});
+/** A whole live run that the server has saved. */
+const savedFrames = (frame = saved()) => [...LIVE_EVENTS.map(encodeSseEvent), encodeSseFrame('saved', frame)];
 
 function recordingOf(events: RunEvent[], id = 'demo-sql-injection'): RunRecording {
   return RunRecordingSchema.parse({
@@ -143,6 +155,8 @@ describe('useReviewRun: live runs', () => {
       error: null,
       mode: null,
       shareId: null,
+      source: null,
+      saved: null,
       credits: null,
       creditsExhausted: false,
       simulated: null,
@@ -167,7 +181,7 @@ describe('useReviewRun: live runs', () => {
     expect(endpoint).toBe(REVIEW_ENDPOINT);
     expect(init?.method).toBe('POST');
     expect(new Headers(init?.headers).get('content-type')).toBe('application/json');
-    expect(requestBody()).toEqual({ url: PR_URL });
+    expect(requestBody()).toEqual({ url: PR_URL, extras: true });
   });
 
   it('POSTs { url } and { demo } objects without byok unless a key is given', async () => {
@@ -183,13 +197,13 @@ describe('useReviewRun: live runs', () => {
     act(() => result.current.start({ demo: 'sql-injection' }, { byok: BYOK }));
     await waitFor(() => expect(result.current.status).toBe('done'));
 
-    expect(requestBody(0)).toEqual({ url: PR_URL });
-    expect(requestBody(1)).toEqual({ demo: 'sql-injection' });
-    expect(requestBody(2)).toEqual({ demo: 'sql-injection' });
-    expect(requestBody(3)).toEqual({ demo: 'sql-injection', byok: BYOK });
+    expect(requestBody(0)).toEqual({ url: PR_URL, extras: true });
+    expect(requestBody(1)).toEqual({ demo: 'sql-injection', extras: true });
+    expect(requestBody(2)).toEqual({ demo: 'sql-injection', extras: true });
+    expect(requestBody(3)).toEqual({ demo: 'sql-injection', byok: BYOK, extras: true });
   });
 
-  it('sends mode only for a multi-agent run, leaving single-agent bodies unchanged', async () => {
+  it('sends mode only for a multi-agent run', async () => {
     fetchMock.mockImplementation(async () => sseResponse(LIVE_EVENTS.map(encodeSseEvent)));
     const { result } = renderHook(() => useReviewRun());
     const starts: Parameters<typeof result.current.start>[] = [
@@ -210,14 +224,14 @@ describe('useReviewRun: live runs', () => {
       expect(JSON.stringify(result.current)).not.toContain(BYOK.apiKey);
     }
 
-    expect(requestBody(0)).toEqual({ url: PR_URL, mode: 'multi-agent' });
-    expect(requestBody(1)).toEqual({ demo: 'sql-injection', mode: 'multi-agent' });
-    expect(requestBody(2)).toEqual({ url: PR_URL, byok: BYOK, mode: 'multi-agent' });
+    expect(requestBody(0)).toEqual({ url: PR_URL, mode: 'multi-agent', extras: true });
+    expect(requestBody(1)).toEqual({ demo: 'sql-injection', mode: 'multi-agent', extras: true });
+    expect(requestBody(2)).toEqual({ url: PR_URL, byok: BYOK, mode: 'multi-agent', extras: true });
     for (const call of [3, 4, 5]) {
-      expect(requestBody(call)).toEqual({ demo: 'sql-injection' });
+      expect(requestBody(call)).toEqual({ demo: 'sql-injection', extras: true });
       expect(requestBody(call)).not.toHaveProperty('mode');
     }
-    expect(requestBody(6)).toEqual({ demo: 'sql-injection', byok: BYOK });
+    expect(requestBody(6)).toEqual({ demo: 'sql-injection', byok: BYOK, extras: true });
     expect(requestBody(6)).not.toHaveProperty('mode');
   });
 
@@ -236,7 +250,7 @@ describe('useReviewRun: live runs', () => {
   it('keeps the personal key out of state, Web Storage, cookies and error messages', async () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
     fetchMock
-      .mockResolvedValueOnce(sseResponse(LIVE_EVENTS.map(encodeSseEvent), { [SHARE_ID_HEADER]: SHARE_ID }))
+      .mockResolvedValueOnce(sseResponse(savedFrames()))
       .mockResolvedValueOnce(jsonResponse({ error: 'The API key format is not valid.' }, 400));
     const { result } = renderHook(() => useReviewRun());
 
@@ -256,7 +270,7 @@ describe('useReviewRun: live runs', () => {
     expect(document.cookie).toBe('');
   });
 
-  it('exposes the X-Share-Id only once the stream has ended cleanly after its terminal event', async () => {
+  it('has the share link once the server says that the run is saved, before the stream ends', async () => {
     const stream = controlledSseBody();
     fetchMock.mockResolvedValueOnce(sseResponse(stream.body, { [SHARE_ID_HEADER]: SHARE_ID }));
     const { result } = renderHook(() => useReviewRun());
@@ -264,14 +278,32 @@ describe('useReviewRun: live runs', () => {
     act(() => result.current.start({ demo: 'sql-injection' }));
     for (const event of LIVE_EVENTS) stream.push(encodeSseEvent(event));
     await waitFor(() => expect(result.current.status).toBe('done'));
-    expect(result.current.shareId).toBeNull();
+    // The header came before the run: a promise, no more.
+    expect(result.current).toMatchObject({ shareId: null, saved: null });
+
+    await act(async () => stream.push(encodeSseFrame('saved', saved())));
+    await waitFor(() => expect(result.current.shareId).toBe(SHARE_ID));
+    expect(result.current.saved).toEqual(saved());
 
     await act(async () => stream.close());
-    await waitFor(() => expect(result.current.shareId).toBe(SHARE_ID));
-    expect(result.current.mode).toBe('live');
+    expect(result.current).toMatchObject({ mode: 'live', status: 'done', shareId: SHARE_ID, saved: saved() });
   });
 
-  it('withholds the share id when the connection drops after the terminal event, but keeps the result', async () => {
+  it('knows that a run was not saved when the stream ends without the word', async () => {
+    fetchMock.mockResolvedValueOnce(sseResponse(LIVE_EVENTS.map(encodeSseEvent), { [SHARE_ID_HEADER]: SHARE_ID }));
+    const { result } = renderHook(() => useReviewRun());
+
+    act(() => result.current.start(PR_URL));
+    await waitFor(() => expect(result.current.saved).toBe('not_saved'));
+    expect(result.current).toMatchObject({ status: 'done', error: null, shareId: null });
+
+    // The next run starts without what was known of this one.
+    fetchMock.mockResolvedValueOnce(sseResponse(controlledSseBody().body));
+    act(() => result.current.start(PR_URL));
+    expect(result.current.saved).toBeNull();
+  });
+
+  it('does not know it when the connection drops after the terminal event, but keeps the result', async () => {
     const stream = controlledSseBody();
     fetchMock.mockResolvedValueOnce(sseResponse(stream.body, { [SHARE_ID_HEADER]: SHARE_ID }));
     const { result } = renderHook(() => useReviewRun());
@@ -282,15 +314,15 @@ describe('useReviewRun: live runs', () => {
     await act(async () => stream.error());
 
     await waitFor(() => expect(result.current.events).toHaveLength(LIVE_EVENTS.length));
-    expect(result.current).toMatchObject({ status: 'done', error: null, shareId: null });
+    expect(result.current).toMatchObject({ status: 'done', error: null, shareId: null, saved: null });
     // The run has settled: cancel() is a no-op.
     act(() => result.current.cancel());
     expect(result.current.status).toBe('done');
   });
 
-  it('withholds the share id when the stream ends without its terminal event', async () => {
+  it('has no share link when the stream ends without its terminal event, whatever it said before', async () => {
     fetchMock.mockResolvedValueOnce(
-      sseResponse(stamp(STEPS).map(encodeSseEvent), { [SHARE_ID_HEADER]: SHARE_ID }),
+      sseResponse([...stamp(STEPS).map(encodeSseEvent), encodeSseFrame('saved', saved())], { [SHARE_ID_HEADER]: SHARE_ID }),
     );
     const { result } = renderHook(() => useReviewRun());
 
@@ -298,12 +330,12 @@ describe('useReviewRun: live runs', () => {
     await waitFor(() => expect(result.current.status).toBe('error'));
     expect(result.current.error).toBe(REVIEW_RUN_MESSAGES.incomplete);
     expect(result.current.events).toHaveLength(STEPS.length);
-    expect(result.current.shareId).toBeNull();
+    expect(result.current).toMatchObject({ shareId: null, saved: null });
   });
 
-  it('offers the share id of a run that ended with an error event', async () => {
+  it('has the share link of a run that ended with an error event', async () => {
     fetchMock.mockResolvedValueOnce(
-      sseResponse(stamp([...STEPS, RUN_ERROR]).map(encodeSseEvent), { [SHARE_ID_HEADER]: SHARE_ID }),
+      sseResponse([...stamp([...STEPS, RUN_ERROR]).map(encodeSseEvent), encodeSseFrame('saved', saved())]),
     );
     const { result } = renderHook(() => useReviewRun());
 
@@ -312,14 +344,39 @@ describe('useReviewRun: live runs', () => {
     expect(result.current).toMatchObject({ status: 'error', error: null, simulated: null });
   });
 
-  it('ignores a malformed X-Share-Id header', async () => {
-    fetchMock.mockResolvedValueOnce(sseResponse(LIVE_EVENTS.map(encodeSseEvent), { [SHARE_ID_HEADER]: '../etc' }));
+  it('treats a frame it cannot trust as if it were not there', async () => {
+    fetchMock.mockResolvedValueOnce(
+      sseResponse([encodeSseFrame('source', { files: 'none' }), ...savedFrames(saved({ id: '../etc' }))]),
+    );
     const { result } = renderHook(() => useReviewRun());
 
     act(() => result.current.start(PR_URL));
+    await waitFor(() => expect(result.current.saved).toBe('not_saved'));
+    expect(result.current).toMatchObject({ status: 'done', shareId: null, source: null });
+  });
+
+  it('keeps the diff under review from the moment it arrives, for this run only', async () => {
+    const stream = controlledSseBody();
+    fetchMock.mockResolvedValueOnce(sseResponse(stream.body));
+    const { result } = renderHook(() => useReviewRun());
+
+    act(() => result.current.start(PR_URL));
+    stream.push(encodeSseEvent(LIVE_EVENTS[0]));
+    await waitFor(() => expect(result.current.events).toHaveLength(1));
+    expect(result.current.source).toBeNull();
+    await act(async () => stream.push(encodeSseFrame('source', reviewedSource())));
+    await waitFor(() => expect(result.current.source).toEqual(reviewedSource()));
+    // It is no event.
+    expect(result.current.events).toHaveLength(1);
+    const { source } = result.current;
+
+    for (const event of LIVE_EVENTS.slice(1)) stream.push(encodeSseEvent(event));
     await waitFor(() => expect(result.current.status).toBe('done'));
-    await waitFor(() => expect(result.current.events).toHaveLength(LIVE_EVENTS.length));
-    expect(result.current.shareId).toBeNull();
+    expect(result.current.source).toBe(source);
+
+    fetchMock.mockResolvedValueOnce(sseResponse(controlledSseBody().body));
+    act(() => result.current.start({ demo: 'sql-injection' }));
+    expect(result.current.source).toBeNull();
   });
 
   it('reads demo credits from the response headers and keeps them for runs without headers', async () => {
@@ -448,9 +505,9 @@ describe('useReviewRun: live runs', () => {
     fetchMock
       .mockImplementationOnce(async (_input, init) => {
         firstSignal = init?.signal ?? undefined;
-        return sseResponse(first.body, { [SHARE_ID_HEADER]: 'firstRunShareId0000000' });
+        return sseResponse(first.body);
       })
-      .mockResolvedValueOnce(sseResponse(LIVE_EVENTS.map(encodeSseEvent), { [SHARE_ID_HEADER]: SHARE_ID }));
+      .mockResolvedValueOnce(sseResponse(savedFrames()));
     const { result } = renderHook(() => useReviewRun());
 
     act(() => result.current.start(PR_URL));

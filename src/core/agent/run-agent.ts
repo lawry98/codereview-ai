@@ -21,6 +21,7 @@
  */
 import { InputError, ProviderError, toErrorInfo } from "../errors";
 import { AGENT_ID_PATTERN, createRunEmitter, truncateText, type RunEmitter, type RunEventSink } from "../events";
+import { runCostUsd } from "../llm/pricing";
 import { addUsage } from "../llm/structured";
 import type { LLMProvider, Message, TokenUsage, UserPart } from "../llm/types";
 import { cachedSource } from "../source/cache";
@@ -152,6 +153,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<AgentL
   const messages: Message[] = [{ role: "user", content: buildAgentUserPrompt(info, changedFiles) }];
 
   let usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
+  let unansweredCalls = 0;
   let model = provider.model;
   let steps = 0;
   let toolCalls = 0;
@@ -160,11 +162,13 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<AgentL
 
   /** One model turn and its tool calls. Mutates the run state above; throws provider, source and abort errors. */
   const runTurn = async (stepId: string, stepSignal: AbortSignal): Promise<TurnOutcome> => {
+    unansweredCalls += 1;
     const response = await provider.chat(
       // A copy: the history keeps growing, and providers (or tests) may hold on to the request.
       { system, messages: [...messages], tools, maxTokens: limits.maxOutputTokensPerTurn },
       { signal: stepSignal },
     );
+    unansweredCalls -= 1;
     if (response.stopReason === "refusal") throw new ProviderError("refusal");
     usage = addUsage(usage, response.usage);
     if (response.model) model = response.model;
@@ -257,6 +261,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<AgentL
     summary: finish?.summary ?? null,
     overallScore: finish?.overallScore ?? null,
     usage,
+    unansweredCalls,
     steps,
     toolCalls,
     stopReason,
@@ -353,6 +358,13 @@ export async function runAgentReview(options: RunAgentReviewOptions): Promise<Ag
         ? { summary: loop.summary, overallScore: loop.overallScore }
         : { summary: stoppedEarlySummary(loop.stopReason, findings.length), overallScore: scoreFromFindings(findings) };
     const durationMs = Math.max(0, Math.round(now() - startedAt));
+    const costUsd = runCostUsd({
+      provider: provider.id,
+      simulated: provider.simulated,
+      usage: loop.usage,
+      unansweredCalls: loop.unansweredCalls,
+      models: [loop.model],
+    });
 
     const outcome: AgentOutcome = {
       runId,
@@ -378,6 +390,7 @@ export async function runAgentReview(options: RunAgentReviewOptions): Promise<Ag
       durationMs,
       stopReason: loop.stopReason,
       steps: loop.steps,
+      ...(costUsd === undefined ? {} : { costUsd }),
     });
     terminalEmitted = true;
     return outcome;

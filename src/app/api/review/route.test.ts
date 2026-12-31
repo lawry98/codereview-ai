@@ -13,13 +13,17 @@ import {
   getRun,
   getStore,
   GITHUB_URL_ERROR_MESSAGE,
+  hashClientIp,
   INVALID_REVIEW_MODE_MESSAGE,
   type KeyValueStore,
+  MAX_RECORDING_BYTES,
   MOCK_MODEL,
   ProviderError,
   REDACTED,
   resetSandboxDetection,
   resetStoreForTests,
+  resolveSigningSecret,
+  type ReviewedSource,
   type ReviewTargetOptions,
   RunEventSchema,
   runKey,
@@ -32,6 +36,7 @@ import {
   type LLMProvider,
   type RunEvent,
   type RunRecording,
+  utcDay,
 } from '@/core';
 import { UNKNOWN_DEMO_MESSAGE } from '@/core/demo/source';
 import notFoundJson from '@/core/github/__fixtures__/not-found.json';
@@ -42,10 +47,12 @@ import { MAX_TOOL_INPUT_STRING_CHARS } from '@/core/agent/tools';
 import { FINDING_VERDICT_FORMAT } from '@/core/agent/verify-protocol';
 import { MOCK_SUMMARY_PREFIX } from '@/core/llm/mock-agent';
 import { SANDBOX_PLAN_FORMAT } from '@/core/sandbox/protocol';
+import { GET as getStoredRun } from '@/app/api/runs/[id]/route';
 import {
   CREDITS_LIMIT_HEADER,
   CREDITS_REMAINING_HEADER,
   type CreditsErrorBody,
+  type SavedFrame,
   SHARE_ID_HEADER,
   VISITOR_COOKIE,
 } from '@/lib/run-protocol';
@@ -88,6 +95,7 @@ vi.mock('@/core', async (importOriginal) => {
 });
 
 import { dynamic, maxDuration, POST, runtime } from './route';
+import { countOwnKeySave, MAX_OWN_KEY_SAVES_PER_DAY } from './save-limit';
 
 const FIXTURES = [prJson, repoJson, notFoundJson] as GitHubFixture[];
 const PR_URL = 'https://github.com/lawry98/codereview-ai/pull/1';
@@ -655,7 +663,8 @@ describe('POST /api/review with a personal API key (BYOK)', () => {
     // The stored metadata follows the `done` event: the model is the one the (Mock-backed) responses reported.
     expect(await storedRun(id)).toMatchObject({ id, provider: 'anthropic', model: MOCK_MODEL });
 
-    expect(incr).not.toHaveBeenCalled();
+    // The only counter it touches is that of its saves.
+    expect(incr.mock.calls.map(([key]) => key)).toEqual([expect.stringMatching(/^rl:byok-save:/)]);
     expect(consoleDump()).not.toContain(BYOK_KEY);
 
     // The single daily credit is still there.
@@ -733,6 +742,553 @@ describe('POST /api/review with a personal API key (BYOK)', () => {
     expect(headerDump(response)).not.toContain(BYOK_KEY.slice(0, 10));
     expect(consoleDump()).not.toContain(BYOK_KEY.slice(0, 10));
     expect(providerOverride.calls).toHaveLength(0);
+  });
+});
+
+describe('POST /api/review with configured server secrets', () => {
+  const SERVER_KEY = ['sk', 'ant', 'api03', 'Qz7Lm4Xp9Rt2Vb6'.repeat(3)].join('-');
+  const SERVER_TOKEN = ['github', 'pat', '11Hq4Zt8Lm2Vb6Nc0Xs5'.repeat(2)].join('_');
+  const SHORT_SECRET = 'webhook-secret';
+
+  /** What the visitor sees of a run on branch `ref`: the run's text with `ref` blanked, or null when none is saved. */
+  async function visibleRun(ref: string): Promise<string | null> {
+    const byok = { provider: 'anthropic', apiKey: BYOK_KEY };
+    const response = await post({ url: `https://github.com/octo/hello/tree/${ref}`, byok });
+    expect(response.status).toBe(200);
+    await readStream(response);
+    const run = await storedRun(shareIdOf(response));
+    return run && JSON.stringify({ target: run.target, label: run.label }).replaceAll(ref, '<ref>');
+  }
+
+  it.each([
+    ['ANTHROPIC_API_KEY', SERVER_KEY],
+    ['GITHUB_TOKEN', SERVER_TOKEN],
+  ])('answers the same whether or not a branch name is the start of %s', async (name, secret) => {
+    vi.stubEnv(name, secret);
+    for (const lead of ['', 'x']) {
+      for (const length of [8, 13, 14, 20, 30, secret.length - 1]) {
+        const start = secret.slice(0, length);
+        const other = `${start.slice(0, -1)}${start.endsWith('0') ? '1' : '0'}`;
+        const seen = await visibleRun(`${lead}${start}`);
+        expect(seen, `${lead}, ${length} characters`).toBe(await visibleRun(`${lead}${other}`));
+        // Without a letter in front, a longer start is key-shaped and hidden whatever the server's key is.
+        if (lead) expect(seen).toContain('<ref>');
+      }
+    }
+  });
+
+  it('answers the same whether or not a branch name is a short configured secret', async () => {
+    vi.stubEnv('GITHUB_APP_WEBHOOK_SECRET', SHORT_SECRET);
+    const seen = await visibleRun(SHORT_SECRET);
+    expect(seen).toContain('<ref>');
+    expect(seen).toBe(await visibleRun('webhook-secreT'));
+  });
+});
+
+interface PullOverrides {
+  title?: string;
+  /** Fields of the base repository, and of the repository itself. */
+  repository?: object;
+  /** The answer to the first request instead of the pull request or the repository. */
+  status?: number;
+  /** Changes the changed files; more than 100 are served in pages. */
+  files?: (files: RawFile[]) => RawFile[];
+  /** GitHub's own count of them; null leaves it out. */
+  changedFiles?: number | null;
+}
+
+interface RawFile {
+  filename: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  patch?: string;
+}
+
+const PULL_PATH = '/repos/lawry98/codereview-ai/pulls/1';
+const REPO_PATH = '/repos/lawry98/codereview-ai';
+const HEAD_SHA = 'a9c2f7f811d69645b124b4553b378d1f93051f39';
+
+/** Serves the recorded pull request and repository with changes; everything else as recorded. */
+function serveGitHub({ title, repository, status, files, changedFiles }: PullOverrides = {}): void {
+  const fixtures = structuredClone(FIXTURES);
+  const extra: GitHubFixture = { recordedAt: '', description: '', entries: [] };
+  for (const { entries } of fixtures) {
+    for (const entry of entries) {
+      if (entry.path === PULL_PATH || entry.path === REPO_PATH) {
+        if (status !== undefined) Object.assign(entry, { status, body: { message: 'Not for you' } });
+        const body = entry.body as { title?: string; changed_files?: number; base?: { repo?: object } };
+        if (title !== undefined && entry.path === PULL_PATH) body.title = title;
+        if (changedFiles === null) delete body.changed_files;
+        else if (changedFiles !== undefined) body.changed_files = changedFiles;
+        Object.assign(body.base?.repo ?? body, repository);
+      } else if (entry.path.startsWith(`${PULL_PATH}/files?`) && files) {
+        const all = files(entry.body as RawFile[]);
+        for (let page = 1; (page - 1) * 100 <= all.length; page += 1) {
+          const path = `${PULL_PATH}/files?page=${page}&per_page=100`;
+          extra.entries.push({ ...entry, path, body: all.slice((page - 1) * 100, page * 100) });
+        }
+      }
+    }
+  }
+  fixtureFetch = vi.fn(createFixtureFetch([extra, ...fixtures]));
+  vi.stubGlobal('fetch', fixtureFetch);
+}
+
+/** Every frame of a stream in order: the event types, and `source` and `saved` with their data. */
+async function readFrames(response: Response) {
+  const text = await response.text();
+  const order: string[] = [];
+  const events: RunEvent[] = [];
+  const sources: ReviewedSource[] = [];
+  const saves: SavedFrame[] = [];
+  await readRunEventStream(
+    new Response(text).body!,
+    (event) => {
+      order.push(event.type);
+      events.push(event);
+    },
+    {
+      onSource: (source) => {
+        order.push('source');
+        sources.push(source);
+      },
+      onSaved: (saved) => {
+        order.push('saved');
+        saves.push(saved);
+      },
+    }
+  );
+  expectWellFormed(events);
+  // An ignored frame would be missing here without a trace.
+  expect(text.match(/^event: /gm)).toHaveLength(order.length);
+  return { text, order, events, source: sources.at(0), saved: saves.at(0), sources, saves };
+}
+
+/** What somebody with the link gets. */
+async function sharedText(id: string): Promise<string> {
+  const response = await getStoredRun(new Request(`http://localhost/api/runs/${id}`), { params: Promise.resolve({ id }) });
+  return response.text();
+}
+
+const EXTRAS = { url: PR_URL, extras: true };
+
+describe('POST /api/review source and saved frames', () => {
+  it.each(['single-agent', 'multi-agent'])('sends the source before the model steps and saved at the very end (%s)', async (mode) => {
+    const response = await post({ ...EXTRAS, mode });
+    const id = shareIdOf(response);
+    const { text, order, events, source, saved, sources, saves } = await readFrames(response);
+
+    expect(order.slice(0, 2)).toEqual(['step_started', 'source']);
+    expect(order.slice(-2)).toEqual(['done', 'saved']);
+    expect(sources).toHaveLength(1);
+    expect(saves).toHaveLength(1);
+    // Named frames without an id, so a run event keeps its number.
+    expect(text).toMatch(/\n\nevent: source\ndata: \{/);
+    expect(text).toMatch(/\n\nevent: saved\ndata: \{[^\n]*\}\n\n$/);
+
+    expect(source).toMatchObject({
+      headSha: HEAD_SHA,
+      title: 'Move to claude-opus-5-5 so reviews work again',
+      moreFiles: false,
+    });
+    expect(source?.files.map(({ path, omitted, truncated }) => [path, omitted, truncated])).toEqual([
+      ['README.md', null, false],
+      ['src/app/api/analyze/route.ts', null, false],
+      ['src/lib/anthropic.ts', null, false],
+    ]);
+
+    const stored = await storedRun(id);
+    expect(saved).toEqual({ id, expiresAt: stored?.expiresAt, durable: true, inHistory: false });
+    expect(stored?.source).toEqual(source);
+    expect(stored?.events).toEqual(events);
+    expect(JSON.parse(await sharedText(id))).toEqual(stored);
+  });
+
+  it('sends the commit of a repository, without files or a title', async () => {
+    const { order, source, saved } = await readFrames(await post({ url: REPO_URL, extras: true }));
+    expect(order.slice(0, 2)).toEqual(['step_started', 'source']);
+    expect(source).toEqual({ headSha: HEAD_SHA, title: null, files: [], moreFiles: false });
+    expect((await storedRun(saved!.id))?.source).toEqual(source);
+  });
+
+  it('sends no source for a demo, but confirms that it is saved', async () => {
+    const { order, saved } = await readFrames(await post({ demo: DEMO_SLUG, extras: true }));
+    expect(order).not.toContain('source');
+    expect(order.at(-1)).toBe('saved');
+    expect(await storedRun(saved!.id)).not.toHaveProperty('source');
+  });
+
+  it.each([
+    ['absent', {}],
+    ['false', { extras: false }],
+    ['"true"', { extras: 'true' }],
+    ['1', { extras: 1 }],
+    ['null', { extras: null }],
+  ])('sends only run events when extras is %s, and still saves the diff', async (_name, extras) => {
+    const response = await post({ url: PR_URL, ...extras });
+    expect(response.status).toBe(200);
+    const id = shareIdOf(response);
+    const text = await response.text();
+    const names = [...text.matchAll(/^event: (.+)$/gm)].map(([, name]) => name);
+    expect(names.length).toBeGreaterThan(3);
+    expect(names).not.toContain('source');
+    expect(names).not.toContain('saved');
+    expect(text.match(/^id: /gm)).toHaveLength(names.length);
+    expect((await storedRun(id))?.source?.files).toHaveLength(3);
+  });
+
+  it.each([
+    ['the memory of one instance on Vercel', '1', false],
+    ['the memory of a single server', '', true],
+  ])('says whether another server would find the run: %s', async (_name, vercel, durable) => {
+    vi.stubEnv('VERCEL', vercel);
+    const { saved } = await readFrames(await post({ demo: DEMO_SLUG, extras: true }));
+    expect(saved?.durable).toBe(durable);
+  });
+
+  it('cleans the title of the pull request', async () => {
+    serveGitHub({ title: `  Fix\n\tthe \u202elogin\u0007  ${'very '.repeat(60)}long` });
+    const { source, saved } = await readFrames(await post(EXTRAS));
+    expect(source?.title).toMatch(/^Fix the login very very /);
+    expect(source!.title!.length).toBeLessThanOrEqual(200);
+    expect((await storedRun(saved!.id))?.source?.title).toBe(source?.title);
+  });
+});
+
+describe('POST /api/review with a repository that is not public', () => {
+  beforeEach(() => {
+    vi.stubEnv('GITHUB_TOKEN', GITHUB_SECRET);
+  });
+
+  /** All that a visitor can see of a refused run, without what differs between any two runs. */
+  async function refusal(url: string, overrides: PullOverrides) {
+    serveGitHub(overrides);
+    const response = await post({ url, extras: true });
+    const id = shareIdOf(response);
+    const { text, order, events } = await readFrames(response);
+    expect(order).toEqual(['step_started', 'error', 'saved']);
+    expect(events.at(-1)).toMatchObject({ type: 'error', code: 'source_not_found', retryable: false });
+    expect(fixtureFetch).toHaveBeenCalledTimes(1);
+    const shared = await sharedText(id);
+    expect(JSON.parse(shared)).not.toHaveProperty('source');
+    const plain = (value: string) =>
+      value
+        .replaceAll(id, '<id>')
+        .replaceAll(events[0].runId, '<run>')
+        .replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, '<time>');
+    return {
+      status: response.status,
+      headers: [...response.headers.keys()],
+      stream: plain(text),
+      shared: plain(shared),
+      logs: consoleDump(),
+    };
+  }
+
+  it.each([
+    ['a pull request', PR_URL],
+    ['a repository', 'https://github.com/lawry98/codereview-ai'],
+  ])('answers for %s exactly as if there were none', async (_name, url) => {
+    const cases: PullOverrides[] = [
+      { status: 404 },
+      { repository: { private: true, visibility: 'private' } },
+      { repository: { private: true, visibility: 'internal' } },
+      { repository: { private: undefined, visibility: undefined } },
+      { status: 403 },
+    ];
+    const answers = new Set<string>();
+    for (const overrides of cases) {
+      vi.mocked(console.error).mockClear();
+      answers.add(JSON.stringify(await refusal(url, overrides)));
+    }
+    expect(answers.size).toBe(1);
+    expect(reviewTargetCalls.options.every((options) => options.publicOnly === true)).toBe(true);
+  });
+
+  it('says that the token of the server is refused, which is not about the repository', async () => {
+    serveGitHub({ status: 401 });
+    const { events } = await readFrames(await post(EXTRAS));
+    expect(events.at(-1)).toMatchObject({ type: 'error', code: 'source_auth' });
+  });
+});
+
+describe('POST /api/review keeps keys out of the live events', () => {
+  // Assembled at runtime: one key by its form, one that only its value gives away.
+  const QUOTED = ['ghp', 'Ab1'.repeat(12)].join('_');
+  const SERVER_SECRET = ['server', 'configured', 'key', 'Hy6Tg5Rf4Ed3Ws2Qa1'].join('_');
+
+  it.each([
+    ['on the key of the server', undefined],
+    ["on the visitor's own key", { provider: 'anthropic', apiKey: BYOK_KEY }],
+  ])('when the model quotes one from the code (%s)', async (_name, byok) => {
+    vi.stubEnv('GITHUB_TOKEN', SERVER_SECRET);
+    providerOverride.current = () => keyEchoingProvider(`${QUOTED} and ${SERVER_SECRET}`);
+    const response = await post({ demo: DEMO_SLUG, ...(byok === undefined ? {} : { byok }) });
+    const id = shareIdOf(response);
+    const { text, events } = await readStream(response);
+    expectWellFormed(events);
+    for (const secret of [QUOTED, SERVER_SECRET]) expect(text).not.toContain(secret);
+    expect(events.at(-1)).toMatchObject({ summary: expect.stringContaining(`${REDACTED} and ${REDACTED}`) });
+    // The page and the saved run say the same.
+    expect((await storedRun(id))?.events).toEqual(events);
+  });
+
+  it('but says nothing about a part of a secret of the server', async () => {
+    vi.stubEnv('GITHUB_TOKEN', SERVER_SECRET);
+    const start = SERVER_SECRET.slice(0, -1);
+    providerOverride.current = () => keyEchoingProvider(start);
+    const { text } = await readStream(await post({ demo: DEMO_SLUG }));
+    expect(text).toContain(start);
+  });
+});
+
+describe('POST /api/review keeps keys out of the source', () => {
+  /** Matches no key-shaped pattern: only the exact value can hide it. */
+  const SERVER_SECRET = ['server', 'configured', 'key', 'Hy6Tg5Rf4Ed3Ws2Qa1'].join('_');
+  const OWN_KEY = { provider: 'anthropic', apiKey: BYOK_KEY };
+  const pem = (word: string) => `-----${word} RSA PRIVATE KEY-----`;
+  const KEY_LINES = [pem('BEGIN'), 'MIIEowIBAAKCAQEA'.repeat(4), 'q7VbT0yN3uYcR1sD'.repeat(4), 'Zm9vYmFy', pem('END')];
+
+  const withPatch = (patch: string) => (files: RawFile[]) => files.map((file) => ({ ...file, patch }));
+
+  it.each([
+    ['on the key of the server', false],
+    ["on the visitor's own key", true],
+  ])('redacts the live frame and the stored run without moving a line (%s)', async (_name, ownKey) => {
+    vi.stubEnv('ANTHROPIC_API_KEY', SERVER_SECRET);
+    if (ownKey) providerOverride.current = () => createMockProvider();
+    const lines = [
+      '@@ -1,2 +1,9 @@',
+      ' const before = 1;',
+      ...KEY_LINES.map((line) => `+${line}`),
+      `+const server = "${SERVER_SECRET}";`,
+      `+const own = "${BYOK_KEY}";`,
+      `+const token = "ghp_${'Ab1'.repeat(12)}";`,
+      ' const after = 2;',
+    ];
+    serveGitHub({ title: `Replace ${SERVER_SECRET} now`, files: withPatch(lines.join('\n')) });
+    const { source, saved } = await readFrames(await post({ ...EXTRAS, ...(ownKey ? { byok: OWN_KEY } : {}) }));
+    const shared = await sharedText(saved!.id);
+
+    for (const secret of [SERVER_SECRET, 'ghp_Ab1', KEY_LINES[1], KEY_LINES[2], KEY_LINES[3], ...(ownKey ? [BYOK_KEY] : [])]) {
+      expect(JSON.stringify(source)).not.toContain(secret);
+      expect(shared).not.toContain(secret);
+    }
+    expect(source?.title).toBe(`Replace ${REDACTED} now`);
+    const redacted = source!.files[0].patch!.split('\n');
+    expect(redacted).toHaveLength(lines.length);
+    expect(redacted.map((line) => line[0])).toEqual(lines.map((line) => line[0]));
+    expect(redacted[1]).toBe(' const before = 1;');
+    expect(redacted[7]).toBe(`+const server = "${REDACTED}";`);
+    expect(redacted[8]).toBe(ownKey ? `+const own = "${REDACTED}";` : `+const own = "${BYOK_KEY}";`);
+    expect(redacted.at(-1)).toBe(' const after = 2;');
+    expect((JSON.parse(shared) as RunRecording).source).toEqual(source);
+  });
+
+  it.each([
+    ['ANTHROPIC_API_KEY', SERVER_SECRET],
+    ['GITHUB_TOKEN', ['github', 'pat', '11Hq4Zt8Lm2Vb6Nc0Xs5'.repeat(2)].join('_')],
+  ])('answers the same whether or not a text of the pull request holds the start of %s', async (name, secret) => {
+    vi.stubEnv(name, secret);
+    providerOverride.current = () => createMockProvider();
+    /** What the author of the pull request can see, live and through the link, with the guess blanked. */
+    const visible = async (guess: string): Promise<string> => {
+      serveGitHub({
+        title: `Use ${guess}`,
+        files: (files) =>
+          files.map((file, index) => ({
+            ...file,
+            patch: `@@ -1 +1,2 @@ ${guess}\n+// ${guess}\n+${guess}\u2026`,
+            ...(index === 0 ? { filename: `docs/${guess}` } : {}),
+          })),
+      });
+      // With a key of their own, because only then is a cut start looked for at all.
+      const { source, saved } = await readFrames(await post({ ...EXTRAS, byok: OWN_KEY }));
+      const stored = (JSON.parse(await sharedText(saved!.id)) as RunRecording).source;
+      expect(source?.files).toHaveLength(3);
+      expect(stored?.files).toHaveLength(3);
+      return JSON.stringify([source, stored]).replaceAll(guess, '<guess>');
+    };
+    for (const lead of ['', 'x']) {
+      for (const length of [8, 13, 20, secret.length - 1]) {
+        const start = secret.slice(0, length);
+        const other = `${start.slice(0, -1)}${start.endsWith('0') ? '1' : '0'}`;
+        const seen = await visible(`${lead}${start}`);
+        expect(seen, `${lead}, ${length} characters`).toBe(await visible(`${lead}${other}`));
+        if (lead) expect(seen).toContain('<guess>');
+      }
+    }
+  });
+
+  it.each([
+    ['live and stored, on the visitor\'s own key', true],
+    ['stored, on the key of the server', false],
+  ])('answers the same whether or not the model repeats the start of a server secret (%s)', async (_name, ownKey) => {
+    vi.stubEnv('ANTHROPIC_API_KEY', SERVER_SECRET);
+    /** A run whose summary ends in `guess`, which a hostile pull request can make a model write. */
+    const visible = async (guess: string): Promise<string> => {
+      providerOverride.current = () => keyEchoingProvider(guess);
+      const response = await post({ demo: DEMO_SLUG, ...(ownKey ? { byok: OWN_KEY } : {}) });
+      const id = shareIdOf(response);
+      const summaryOf = (events: readonly RunEvent[]) => events.flatMap((event) => (event.type === 'done' ? [event.summary] : []));
+      const live = summaryOf((await readStream(response)).events);
+      const stored = summaryOf((JSON.parse(await sharedText(id)) as RunRecording).events);
+      expect(stored[0]?.endsWith(guess)).toBe(true);
+      return JSON.stringify([live, stored]).replaceAll(guess, '<guess>');
+    };
+    for (const length of [8, 12, 13, 20, SERVER_SECRET.length - 1]) {
+      const start = SERVER_SECRET.slice(0, length);
+      expect(await visible(start), `${length} characters`).toBe(await visible(`${start.slice(0, -1)}#`));
+    }
+  });
+
+  it("never looks for the start of a key in a text of the pull request, not even of the visitor's own", async () => {
+    providerOverride.current = () => createMockProvider();
+    const ownStart = BYOK_KEY.slice(0, 20);
+    serveGitHub({ title: `Use ${ownStart}`, files: withPatch(`@@ -1 +1 @@\n+${ownStart}`) });
+    const { source, saved } = await readFrames(await post({ ...EXTRAS, byok: OWN_KEY }));
+    expect(source?.title).toBe(`Use ${ownStart}`);
+    expect(source?.files[0].patch).toBe(`@@ -1 +1 @@\n+${ownStart}`);
+    expect((await storedRun(saved!.id))?.source).toEqual(source);
+  });
+});
+
+describe('POST /api/review saving', () => {
+  const byok = { provider: 'anthropic', apiKey: BYOK_KEY };
+
+  const generated = (count: number, patch: string): RawFile[] =>
+    Array.from({ length: count }, (_, index) => ({
+      filename: `src/generated/file-${String(index).padStart(3, '0')}.ts`,
+      status: 'modified',
+      additions: 105,
+      deletions: 0,
+      patch,
+    }));
+
+  it('keeps every finding of a pull request with 3 MB of patches, in a frame that a browser reads', async () => {
+    const patch = `@@ -0,0 +1,105 @@\n${`+${'x'.repeat(99)}\n`.repeat(105)}`;
+    serveGitHub({ files: (files) => [...files, ...generated(297, patch)], changedFiles: 300 });
+    const { events, source, saved } = await readFrames(await post(EXTRAS));
+    expect(events.filter((event) => event.type === 'finding').length).toBeGreaterThan(0);
+    expect(source?.files).toHaveLength(300);
+    expect(source?.moreFiles).toBe(false);
+    const shown = source!.files.filter((file) => file.patch !== null);
+    // The small patches of the real files are among them.
+    expect(shown.map((file) => file.path)).toEqual(expect.arrayContaining(['README.md', 'src/lib/anthropic.ts']));
+    expect(shown.length).toBeLessThan(300);
+    expect(new Set(source!.files.map((file) => file.omitted))).toEqual(new Set([null, 'budget']));
+
+    const stored = await storedRun(saved!.id);
+    expect(stored?.events).toEqual(events);
+    expect(stored?.source?.headSha).toBe(HEAD_SHA);
+    expect(Buffer.byteLength(await sharedText(saved!.id))).toBeLessThanOrEqual(MAX_RECORDING_BYTES);
+  });
+
+  it.each([
+    [299, 299, false],
+    [300, 300, false],
+    [301, 301, true],
+    [299, null, false],
+    [300, null, true],
+  ])('says that files are missing only when they are (%s files, GitHub counts %s)', async (total, changedFiles, moreFiles) => {
+    serveGitHub({ files: (files) => [...files, ...generated(total - files.length, '@@ -1 +1 @@\n+a')], changedFiles });
+    const { source, saved } = await readFrames(await post(EXTRAS));
+    expect(source?.files).toHaveLength(Math.min(total, 300));
+    expect(source?.moreFiles).toBe(moreFiles);
+    expect((await storedRun(saved!.id))?.source?.moreFiles).toBe(moreFiles);
+  });
+
+  /** A Mock whose findings each carry a suggestion of about `chars` characters. */
+  const wordy = (chars: number) => () =>
+    keyEchoingProvider('lorem '.repeat(Math.ceil(chars / 6)), { tool: 'report_finding', field: 'suggestion' });
+
+  it('gives up patches before findings', async () => {
+    const first = await readFrames(await post(EXTRAS));
+    const findings = first.events.filter((event) => event.type === 'finding').length;
+    // Findings take about 400 KB and the patches about 240 KB: together more than a run may have.
+    providerOverride.current = wordy(400_000 / findings);
+    serveGitHub({ files: (files) => [...files, ...generated(15, `@@ -1 +1 @@\n+${'y'.repeat(16_000)}`)] });
+    const { events, source, saved } = await readFrames(await post(EXTRAS));
+    expect(source?.files.every((file) => file.patch !== null)).toBe(true);
+    const stored = await storedRun(saved!.id);
+    expect(stored?.events).toEqual(events);
+    expect(stored?.source?.files.map((file) => file.path)).toEqual(source?.files.map((file) => file.path));
+    expect(stored?.source?.files.some((file) => file.omitted === 'budget')).toBe(true);
+  });
+
+  it('sends no saved frame when the run is too large, and ends normally', async () => {
+    providerOverride.current = wordy(600_000);
+    const response = await post(EXTRAS);
+    const id = shareIdOf(response);
+    const { order } = await readFrames(response);
+    expect(order.at(-1)).toBe('done');
+    expect(await storedRun(id)).toBeNull();
+    expect(console.warn).toHaveBeenCalledWith('Review run not saved as a share link:', 'too_large');
+  });
+
+  it.each(['set', 'incr'] as const)('sends no saved frame when the store fails (%s), and ends normally', async (operation) => {
+    providerOverride.current = () => createMockProvider();
+    vi.spyOn(routeStore(), operation).mockRejectedValue(new Error(`store down, ${BYOK_KEY}`));
+    const response = await post({ ...EXTRAS, byok });
+    const id = shareIdOf(response);
+    const { order } = await readFrames(response);
+    expect(order.at(-1)).toBe('done');
+    expect(await storedRun(id)).toBeNull();
+    expect(console.error).toHaveBeenCalledWith('Failed to save the review run:', 'Error');
+    expect(consoleDump()).not.toContain(BYOK_KEY);
+  });
+
+  it('stores a failed run without the diff that was sent live', async () => {
+    providerOverride.current = (options) => keyQuotingFailingProvider(options.apiKey ?? '');
+    const { order, source, saved } = await readFrames(await post({ ...EXTRAS, byok }));
+    expect(order.slice(-2)).toEqual(['error', 'saved']);
+    expect(source?.files).toHaveLength(3);
+    const stored = await storedRun(saved!.id);
+    expect(stored?.events.at(-1)?.type).toBe('error');
+    expect(stored).not.toHaveProperty('source');
+    expect(await sharedText(saved!.id)).not.toContain('@@');
+  });
+
+  it("saves 20 runs a day with visitors' own keys from one address; the next one ends normally without a link", async () => {
+    providerOverride.current = () => createMockProvider();
+    const ip = nextIp();
+    const run = async (address: string, body: object = { byok }) => {
+      const response = await post({ demo: DEMO_SLUG, extras: true, ...body }, { ip: address });
+      return { id: shareIdOf(response), ...(await readFrames(response)) };
+    };
+    expect(MAX_OWN_KEY_SAVES_PER_DAY).toBe(20);
+    for (let count = 1; count <= 20; count += 1) expect((await run(ip)).saved, `run ${count}`).toBeDefined();
+
+    const set = vi.spyOn(routeStore(), 'set');
+    for (const provider of ['anthropic', 'openai']) {
+      const refused = await run(ip, { byok: { ...byok, provider } });
+      expect(refused.order.at(-1)).toBe('done');
+      expect(refused.saved).toBeUndefined();
+      expect(await storedRun(refused.id)).toBeNull();
+    }
+    expect(set.mock.calls.filter(([key]) => key.startsWith('run:'))).toEqual([]);
+    expect(console.warn).toHaveBeenCalledWith('Review run not saved as a share link:', 'own_key_limit');
+
+    // Another address, and a run that costs a credit, are saved as always.
+    expect((await run(nextIp())).saved).toBeDefined();
+    expect((await run(ip, {})).saved).toBeDefined();
+  });
+
+  it('counts saves per UTC day, under a hash of the address', async () => {
+    const store = routeStore();
+    const config = getConfig();
+    const request = new Request('http://localhost/api/review', { headers: { 'x-forwarded-for': '198.51.100.250' } });
+    const incr = vi.spyOn(store, 'incr');
+    const evening = new Date('2026-12-29T23:59:59.000Z');
+    for (let count = 1; count <= 21; count += 1) {
+      expect(await countOwnKeySave(request, config, store, evening)).toBe(count <= 20);
+    }
+    expect(await countOwnKeySave(request, config, store, new Date('2026-12-30T00:00:00.000Z'))).toBe(true);
+
+    const hash = await hashClientIp('198.51.100.250', resolveSigningSecret(config).secret);
+    expect(incr.mock.calls[0]).toEqual([`rl:byok-save:${hash}:${utcDay(evening)}`, { ttlSeconds: 2 * 24 * 60 * 60 }]);
+    expect(JSON.stringify(incr.mock.calls)).not.toContain('198.51.100.250');
   });
 });
 
@@ -927,7 +1483,7 @@ describe('POST /api/review review modes', () => {
     const raw = JSON.stringify(await store.get(runKey(id)));
     expect(raw).toContain(REDACTED);
     expect(raw).not.toContain(BYOK_KEY);
-    expect(incr).not.toHaveBeenCalled();
+    expect(incr.mock.calls.map(([key]) => key)).toEqual([expect.stringMatching(/^rl:byok-save:/)]);
     expect(consoleDump()).not.toContain(BYOK_KEY);
     expect(sandboxOverride.calls).toHaveLength(1);
   });

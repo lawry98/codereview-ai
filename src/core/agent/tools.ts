@@ -20,7 +20,7 @@ import { z } from "zod";
 import { formatIssues, InputError, SourceError } from "../errors";
 import { MAX_TOOL_RESULT_SUMMARY_CHARS } from "../events";
 import type { ToolCall, ToolDef } from "../llm/types";
-import { FindingSchema, type FindingWithId } from "../review/schema";
+import { ModelFindingSchema, toFinding, type FindingWithId } from "../review/schema";
 import { isPathWithin, isProbablyBinary, normaliseSourcePath } from "../source/paths";
 import { MAX_SEARCH_QUERY_CHARS, MIN_SEARCH_QUERY_CHARS, searchSource } from "../source/search";
 import type { ChangedFile, CodeSource } from "../source/types";
@@ -82,8 +82,8 @@ export const SearchCodeInputSchema = z.object({
     .describe("Directory or file to search under, relative to the repository root; null searches everything."),
 });
 
-/** `report_finding` takes exactly a `Finding`. */
-export const ReportFindingInputSchema = FindingSchema;
+/** `report_finding` takes exactly a finding as models write it. */
+export const ReportFindingInputSchema = ModelFindingSchema;
 
 export const FinishInputSchema = z.object({
   summary: z
@@ -120,7 +120,7 @@ const TOOL_DESCRIPTIONS: Record<AgentToolName, string> = {
   search_code:
     "Literal, case-insensitive text search across the code (changed files first), optionally under a path. Returns up to 50 matches as path:line: text.",
   report_finding:
-    "Records one confirmed problem. file must be an existing file's exact path and line a 1-based line number in it; endLine is the last line of a multi-line problem or null; fixedCode is a short fix snippet or null.",
+    "Records one confirmed problem. title states it in a few plain words and issue explains it; file must be an existing file's exact path and line a 1-based line number in it; endLine is the last line of a multi-line problem or null; fixedCode is a short fix snippet or null.",
   finish:
     "Ends the review with a short summary and an overall score from 1 to 10. Call it exactly once, after reporting every finding.",
 };
@@ -516,7 +516,7 @@ async function runReportFinding(
   input: z.output<typeof ReportFindingInputSchema>,
   ctx: AgentToolContext,
 ): Promise<AgentToolResult> {
-  const added = await ctx.collector.add(input);
+  const added = await ctx.collector.add(toFinding(input));
   if (!added.ok) {
     return failure(
       `The finding was not recorded:\n${added.reasons.map((reason) => `- ${reason}`).join("\n")}\nFix the problem and call report_finding again, or move on.`,

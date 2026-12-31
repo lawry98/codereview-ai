@@ -8,6 +8,7 @@ import {
   numberedExcerpt,
 } from "../agent/verify-protocol";
 import { ReviewResultSchema, type Finding } from "../review/schema";
+import { normaliseTitle } from "../review/title";
 import {
   buildMockReview,
   createMockProvider,
@@ -188,6 +189,57 @@ describe("createMockProvider", () => {
       expect(result.overallScore).toBe(1);
       expect(result.improvedCode).toContain("let total = 0;");
       expect(result.improvedCode).toContain("if (result === null) {");
+    });
+
+    it("gives every pattern a title of its own that is already in stored form", () => {
+      const LONG_LINE = `const text = "${"x".repeat(120)}";`;
+      const samples: [string, string][] = [
+        ["javascript", "eval(input);"],
+        ["go", 'q := "SELECT id FROM t WHERE id = " + id'],
+        ["ruby", 'password = "hunter2hunter2"'],
+        ["javascript", "el.innerHTML = html;"],
+        ["go", "h := md5.New()"],
+        ["java", "try { run(); } catch (Exception e) {}"],
+        ["python", "except:"],
+        ["typescript", "items.forEach(async (item) => save(item));"],
+        ["go", "SELECT * FROM t"],
+        ["javascript", "const copy = JSON.parse(JSON.stringify(value));"],
+        ["javascript", "if (a == b) {"],
+        ["javascript", "var a = 1;"],
+        ["javascript", "console.log(a);"],
+        ["python", "for i in range(len(items)):"],
+        ["rust", "// TODO: handle this"],
+        ["javascript", LONG_LINE],
+      ];
+      const titles = samples.map(([language, line]) => {
+        const { findings } = buildMockReview(line, language);
+        expect(findings, line).toHaveLength(1);
+        const [{ title, issue }] = findings;
+        expect(normaliseTitle(title), line).toBe(title);
+        expect(issue, line).not.toContain(title);
+        return title;
+      });
+      expect(new Set(titles).size).toBe(samples.length);
+      expect(titles).toMatchInlineSnapshot(`
+        [
+          "eval() runs a string as code",
+          "SQL is built from strings, which allows injection",
+          "A credential is written in the source code",
+          "HTML is written from a string and can run scripts",
+          "Hash uses MD5 or SHA-1, which are broken",
+          "Empty catch block hides every error",
+          "Bare except also catches KeyboardInterrupt and SystemExit",
+          "forEach does not wait for its async callback",
+          "SELECT * reads every column of the table",
+          "Copying through JSON loses Dates, Maps and undefined",
+          "Loose equality converts types before it compares",
+          "var ignores block scope and is hoisted",
+          "Console output was not removed",
+          "Loop goes through indexes instead of items",
+          "Comment marks unfinished work",
+          "Line is over 120 characters long",
+        ]
+      `);
     });
 
     it("applies language-specific rules only to their languages", () => {

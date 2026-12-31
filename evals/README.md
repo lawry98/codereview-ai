@@ -10,7 +10,7 @@ unchanged review agent and scored against their answer keys. To run it, see [Run
 ## Suite layout
 
 ```
-demo/examples/<slug>/      the 6 demo examples, reused in place (gallery and suite)
+demo/examples/<slug>/      the 6 demo examples, reused in place (start page and suite)
 evals/cases/<id>/          the 34 eval cases, in the same format
   example.json             metadata and the pull request title and description the reviewer sees
   answer-key.json          the planted bugs and optional neutral zones (never shown to the reviewer)
@@ -28,7 +28,7 @@ evals/local/               simulated runs and --case subsets (gitignored)
   and `evals/cases` (the loader rejects a duplicate). The `ctx-*` and `clean-*-ctx-*` cases are context-required: the
   defect, or the reason the code is correct, is only visible in an unchanged file the agent has to read.
 - Every case is reviewed exactly like a demo pull request (`createExampleSource`): the model sees the PR title and
-  description and the head tree, never the case id, the gallery title or summary, the answer key or an `evals/` path.
+  description and the head tree, never the case id, the example's title or summary, the answer key or an `evals/` path.
   The bias guard in `src/core/evals/run.test.ts` loops over every loaded case and fails if any of those reach a model
   request.
 
@@ -43,7 +43,7 @@ A clean case has `"bugs": []`: the change is correct, idiomatic and plausibly te
 there is a false positive. All 12 clean cases are decoys: each looks like a classic bug but is correct, for example SQL
 placeholders assembled in a template string with the values bound separately, a deliberately inclusive `<=` over a
 closed range of days, or a loop variable captured by goroutines under Go 1.22+ semantics. The case's `summary` names
-the decoy; summaries are gallery-only and never reach a model.
+the decoy; summaries are for the start page only and never reach a model.
 
 ## Neutral zones
 
@@ -146,7 +146,7 @@ goes to `evals/results/<YYYY-MM-DD>-<mode>-<provider>-<model>.json` (`<mode>` is
 configuration, or the newest partial one if none is complete; the mode is part of the configuration, so `/evals` shows
 single-agent and multi-agent results of the same model side by side). Live results files are committed together with
 the index; `npm run eval:index` rebuilds the index by hand, and a test fails when the committed index is stale. Until a
-live results file is committed, `/evals` shows "No results yet" and the README table says "pending".
+live results file is committed, `/evals` shows "No results published yet" and the README table says "pending".
 
 ## Results files
 

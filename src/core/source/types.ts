@@ -13,6 +13,9 @@ import { z } from "zod";
 /** GitHub user/organisation name: alphanumerics and single-character hyphens, 1..39 chars, no leading hyphen. */
 export const GITHUB_OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 
+/** Links to GitHub are shown to people, so nothing else may stand in their place. */
+export const GitHubUrlSchema = z.url().startsWith("https://github.com/").max(2_000);
+
 /** GitHub repository name, 1..100 chars. `.` and `..` match the charset but are rejected separately. */
 export const GITHUB_REPO_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
 
@@ -143,10 +146,23 @@ export interface SourceInfo {
   baseRef: string | null;
   /** Canonical web URL of the target, when there is one. */
   url: string | null;
+  /**
+   * Whether everyone can read the target on GitHub. Only GitHub sources set it, and `public` needs proof: anything that
+   * is not known to be public is `private` (`internal` repositories too). Absent for every other source.
+   */
+  visibility?: "public" | "private";
+  /**
+   * How many files the pull request changes, as GitHub counts them. `changedFiles()` can return fewer, because it stops at
+   * a limit. Absent when GitHub does not say, and for every other source.
+   */
+  changedFileCount?: number;
 }
 
 export const CHANGED_FILE_STATUSES = ["added", "modified", "removed", "renamed", "other"] as const;
 export type ChangedFileStatus = (typeof CHANGED_FILE_STATUSES)[number];
+
+/** Last line of a `ChangedFile.patch` that a source cut because it was too long. */
+export const PATCH_TRUNCATED_MARKER = "... (patch truncated)";
 
 /** One file changed by a pull request. */
 export interface ChangedFile {
@@ -157,7 +173,10 @@ export interface ChangedFile {
   status: ChangedFileStatus;
   additions: number;
   deletions: number;
-  /** Unified diff hunk text; null when the file is binary or the diff is too large. Untrusted. */
+  /**
+   * Unified diff hunk text, ending with a `PATCH_TRUNCATED_MARKER` line when it was cut; null when the file is binary or
+   * the diff is too large. Untrusted.
+   */
   patch: string | null;
 }
 

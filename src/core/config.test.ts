@@ -3,6 +3,10 @@ import { generateKeyPairSync } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  accountsCredentials,
+  accountsEnabled,
+  accountsOrigin,
+  accountsStatus,
   DEFAULT_ANTHROPIC_MODEL,
   DEFAULT_DEMO_DAILY_LIMIT,
   DEFAULT_GITHUB_APP_DAILY_LIMIT,
@@ -14,16 +18,20 @@ import {
   getSandboxConfig,
   GITHUB_APP_REQUIRED_VARS,
   githubAppStatus,
+  reviewsAutomatically,
   MAX_SHARE_TTL_DAYS,
   MIN_DEMO_SIGNING_SECRET_LENGTH,
   MIN_MCP_AUTH_TOKEN_LENGTH,
+  MIN_REDACTED_SECRET_LENGTH,
+  MIN_SESSION_SECRET_LENGTH,
+  resetAccountsWarningForTests,
   SANDBOX_PROVIDER_SETTINGS,
   secretValues,
   type Env,
 } from "./config";
 import { ConfigError } from "./errors";
 
-const ANTHROPIC_KEY = "sk-ant-test-secret";
+const ANTHROPIC_KEY = "sk-ant-test-secret-key";
 const OPENAI_KEY = "sk-openai-test-secret";
 const GITHUB_TOKEN = "ghp_test-secret-token";
 const UPSTASH_TOKEN = "upstash-test-secret-token";
@@ -56,6 +64,10 @@ const APP_KEY_PAIR = generateKeyPairSync("rsa", {
 const APP_PRIVATE_KEY = APP_KEY_PAIR.privateKey.trim();
 const WEBHOOK_SECRET = ["webhook", "test", "Wh5".repeat(6)].join("-");
 const MCP_TOKEN = ["mcp", "test", "Mc8".repeat(10)].join("-");
+const CLIENT_ID = "Iv23.example-client";
+const CLIENT_SECRET = ["client", "test", "Cs4".repeat(8)].join("-");
+const SESSION_SECRET = ["session", "test", "Ss6".repeat(10)].join("-");
+const ACCOUNTS_DEFAULT = { clientId: null, clientSecret: null, sessionSecret: null, appSlug: null, requested: false };
 
 /** Calls getConfig expecting a ConfigError and returns it. */
 function configError(env: Env): ConfigError {
@@ -83,6 +95,8 @@ describe("getConfig provider resolution", () => {
       githubApp: GITHUB_APP_DEFAULT,
       mcp: MCP_DEFAULT,
       publicBaseUrl: null,
+      accounts: ACCOUNTS_DEFAULT,
+      production: false,
     });
     expect(DEFAULT_ANTHROPIC_MODEL).toBe("claude-opus-5-5");
     expect(DEFAULT_OPENAI_MODEL).toBe("gpt-5");
@@ -518,6 +532,21 @@ describe("GitHub App, MCP and public URL configuration (P5)", () => {
   });
 });
 
+describe("reviewsAutomatically", () => {
+  const pem = ["BEGIN", "END"].map((word) => `-----${word} RSA PRIVATE KEY-----`).join("\nbm90IGEga2V5\n");
+  const app = { GITHUB_APP_ID: "4711", GITHUB_APP_PRIVATE_KEY: pem, GITHUB_APP_WEBHOOK_SECRET: "for tests" };
+
+  it.each([undefined, "single-agent", "multi-agent", "off"])("is true with a webhook, in the mode %j too", (mode) => {
+    expect(reviewsAutomatically(getConfig({ ...app, GITHUB_APP_REVIEW_MODE: mode }))).toBe(true);
+  });
+
+  it("is false when a part of it is missing, or with sign-in alone", () => {
+    expect(reviewsAutomatically(getConfig({}))).toBe(false);
+    for (const name of Object.keys(app)) expect(reviewsAutomatically(getConfig({ ...app, [name]: "" }))).toBe(false);
+    expect(reviewsAutomatically(getConfig({ GITHUB_APP_CLIENT_ID: "Iv23.x", GITHUB_APP_SLUG: "x" }))).toBe(false);
+  });
+});
+
 describe("githubAppStatus", () => {
   const complete: Env = {
     GITHUB_APP_ID: "123456",
@@ -579,8 +608,12 @@ describe("secretValues", () => {
       GITHUB_APP_WEBHOOK_SECRET: WEBHOOK_SECRET,
       MCP_AUTH_TOKEN: MCP_TOKEN,
       PUBLIC_BASE_URL: "https://review.example.com",
+      GITHUB_APP_CLIENT_ID: CLIENT_ID,
+      GITHUB_APP_CLIENT_SECRET: CLIENT_SECRET,
+      GITHUB_APP_SLUG: "codereview-ai",
+      SESSION_SECRET,
     });
-    // The Vercel team and project ids, the App id and the public URL are identifiers, not secrets.
+    // The Vercel team and project ids, the App and client ids, its slug and the public URL are identifiers, not secrets.
     expect(secretValues(config).sort()).toEqual(
       [
         ANTHROPIC_KEY,
@@ -592,6 +625,8 @@ describe("secretValues", () => {
         APP_PRIVATE_KEY,
         WEBHOOK_SECRET,
         MCP_TOKEN,
+        CLIENT_SECRET,
+        SESSION_SECRET,
       ].sort(),
     );
   });
@@ -604,6 +639,12 @@ describe("secretValues", () => {
     expect(secretValues(getConfig({ GITHUB_APP_ID: "123456", MCP_AUTH_TOKEN: "short" }))).toEqual([]);
   });
 
+  it("includes the client secret and the session secret, also while accounts are off", () => {
+    expect(secretValues(getConfig({ GITHUB_APP_CLIENT_SECRET: CLIENT_SECRET }))).toEqual([CLIENT_SECRET]);
+    expect(secretValues(getConfig({ SESSION_SECRET, NODE_ENV: "production" }))).toEqual([SESSION_SECRET]);
+    expect(secretValues(getConfig({ GITHUB_APP_CLIENT_ID: CLIENT_ID, SESSION_SECRET: "too short" }))).toEqual([]);
+  });
+
   it("includes the Vercel token alone (sandbox off or not)", () => {
     expect(secretValues(getConfig({ VERCEL_TOKEN }))).toEqual([VERCEL_TOKEN]);
     expect(secretValues(getConfig({ VERCEL_TOKEN, SANDBOX_PROVIDER: "off" }))).toEqual([VERCEL_TOKEN]);
@@ -613,12 +654,167 @@ describe("secretValues", () => {
     expect(secretValues(getConfig({ UPSTASH_REDIS_REST_TOKEN: UPSTASH_TOKEN }))).toEqual([]);
   });
 
+  it("leaves out values short enough to be guessed", () => {
+    const secret = "w".repeat(MIN_REDACTED_SECRET_LENGTH);
+    expect(secretValues(getConfig({ GITHUB_APP_WEBHOOK_SECRET: secret }))).toEqual([secret]);
+    expect(secretValues(getConfig({ GITHUB_APP_WEBHOOK_SECRET: secret.slice(1) }))).toEqual([]);
+  });
+
   it("deduplicates values shared by several variables", () => {
     const shared = "shared-secret-value-".padEnd(MIN_DEMO_SIGNING_SECRET_LENGTH, "y");
     const config = getConfig({ ANTHROPIC_API_KEY: shared, OPENAI_API_KEY: shared, DEMO_SIGNING_SECRET: shared });
     expect(secretValues(config)).toEqual([shared]);
     const p5 = getConfig({ GITHUB_APP_WEBHOOK_SECRET: shared, MCP_AUTH_TOKEN: shared, GITHUB_TOKEN: shared });
     expect(secretValues(p5)).toEqual([shared]);
+  });
+});
+
+describe("accounts", () => {
+  const COMPLETE = {
+    GITHUB_APP_CLIENT_ID: CLIENT_ID,
+    GITHUB_APP_CLIENT_SECRET: CLIENT_SECRET,
+    SESSION_SECRET,
+    PUBLIC_BASE_URL: "https://review.example.com",
+    UPSTASH_REDIS_REST_URL: "https://example.upstash.io",
+    UPSTASH_REDIS_REST_TOKEN: UPSTASH_TOKEN,
+  };
+  const NAMES = [
+    "GITHUB_APP_CLIENT_ID",
+    "GITHUB_APP_CLIENT_SECRET",
+    "SESSION_SECRET",
+    "PUBLIC_BASE_URL",
+    "UPSTASH_REDIS_REST_URL",
+  ] as const;
+  const CREDENTIALS = NAMES.slice(0, 3);
+  /** Every combination of settings, as the list of those that are missing. */
+  const COMBINATIONS = Array.from({ length: 2 ** NAMES.length }, (_, bits) =>
+    NAMES.filter((_name, index) => (bits & (1 << index)) !== 0),
+  );
+  const without = (missing: readonly string[], env: Env): Env =>
+    Object.fromEntries(Object.entries(env).filter(([name]) => !missing.includes(name)));
+
+  afterEach(() => {
+    resetAccountsWarningForTests();
+    vi.restoreAllMocks();
+  });
+
+  it.each(COMBINATIONS.map((missing) => [missing.join(", ") || "nothing", missing] as const))(
+    "in production with %s missing",
+    (_title, missing) => {
+      const status = accountsStatus(getConfig({ ...without(missing, COMPLETE), NODE_ENV: "production" }));
+      const nobodyAsked = CREDENTIALS.every((name) => missing.includes(name));
+      if (missing.length === 0) expect(status).toEqual({ enabled: true });
+      else expect(status).toEqual({ enabled: false, problems: nobodyAsked ? [] : missing });
+    },
+  );
+
+  it.each(COMBINATIONS.map((missing) => [missing.join(", ") || "nothing", missing] as const))(
+    "in development with %s missing: neither an address nor Upstash is needed",
+    (_title, missing) => {
+      for (const NODE_ENV of ["development", "test", undefined]) {
+        const status = accountsStatus(getConfig({ ...without(missing, COMPLETE), NODE_ENV }));
+        const problems = missing.filter((name) => (CREDENTIALS as readonly string[]).includes(name));
+        if (problems.length === 0) expect(status).toEqual({ enabled: true });
+        else expect(status).toEqual({ enabled: false, problems: problems.length === 3 ? [] : problems });
+      }
+    },
+  );
+
+  it.each([
+    ["GITHUB_APP_CLIENT_ID", "Iv1.ab"],
+    ["GITHUB_APP_CLIENT_ID", "Iv1 abcdef12345"],
+    ["GITHUB_APP_CLIENT_ID", "x".repeat(65)],
+    ["GITHUB_APP_CLIENT_SECRET", "x".repeat(19)],
+    ["GITHUB_APP_CLIENT_SECRET", "x".repeat(201)],
+    ["GITHUB_APP_CLIENT_SECRET", `${"x".repeat(20)} ${"x".repeat(20)}`],
+    ["SESSION_SECRET", "x".repeat(MIN_SESSION_SECRET_LENGTH - 1)],
+    ["PUBLIC_BASE_URL", "http://review.example.com"],
+    ["PUBLIC_BASE_URL", "http://localhost.example.com"],
+    ["PUBLIC_BASE_URL", "review.example.com"],
+  ])("counts an invalid %s as missing (%j)", (name, value) => {
+    const config = getConfig({ ...COMPLETE, [name]: value, NODE_ENV: "production" });
+    expect(accountsStatus(config)).toEqual({ enabled: false, problems: [name] });
+    expect(accountsCredentials(config)).toBeNull();
+  });
+
+  it("notices values that are all invalid, and takes blank ones for unset", () => {
+    expect(accountsStatus(getConfig({ SESSION_SECRET: "short" }))).toEqual({
+      enabled: false,
+      problems: ["GITHUB_APP_CLIENT_ID", "GITHUB_APP_CLIENT_SECRET", "SESSION_SECRET"],
+    });
+    const blank = getConfig({ GITHUB_APP_CLIENT_ID: "", GITHUB_APP_CLIENT_SECRET: "  ", SESSION_SECRET: "\n" });
+    expect(blank.accounts).toEqual(ACCOUNTS_DEFAULT);
+    expect(accountsStatus(blank)).toEqual({ enabled: false, problems: [] });
+  });
+
+  it("trims every value and hands out the three that sign-in works with", () => {
+    const config = getConfig({
+      GITHUB_APP_CLIENT_ID: ` ${CLIENT_ID} `,
+      GITHUB_APP_CLIENT_SECRET: `${CLIENT_SECRET}\n`,
+      SESSION_SECRET: ` ${SESSION_SECRET}`,
+      GITHUB_APP_SLUG: " codereview-ai ",
+    });
+    expect(config.accounts).toEqual({
+      clientId: CLIENT_ID,
+      clientSecret: CLIENT_SECRET,
+      sessionSecret: SESSION_SECRET,
+      appSlug: "codereview-ai",
+      requested: true,
+    });
+    expect(accountsCredentials(config)).toEqual({
+      clientId: CLIENT_ID,
+      clientSecret: CLIENT_SECRET,
+      sessionSecret: SESSION_SECRET,
+    });
+    expect(accountsCredentials({ ...config, production: true })).toBeNull();
+  });
+
+  it.each(["Code Review", "-codereview", "codereview/ai", "x".repeat(101)])("drops the slug %j", (slug) => {
+    const config = getConfig({ ...COMPLETE, GITHUB_APP_SLUG: slug });
+    expect(config.accounts.appSlug).toBeNull();
+    expect(accountsStatus(config)).toEqual({ enabled: true });
+  });
+
+  it.each([
+    ["https://review.example.com", "https://review.example.com"],
+    ["https://Review.Example.com:8443/some/path/", "https://review.example.com:8443"],
+    ["http://localhost:3000", "http://localhost:3000"],
+    ["http://127.0.0.1:3000/", "http://127.0.0.1:3000"],
+    ["http://[::1]:3000", "http://[::1]:3000"],
+    ["http://review.example.com", null],
+    ["http://192.168.0.2:3000", null],
+    ["https://user:pass@review.example.com", null],
+    [undefined, null],
+  ])("signs in at the origin of PUBLIC_BASE_URL=%j -> %j", (value, origin) => {
+    expect(accountsOrigin(getConfig({ PUBLIC_BASE_URL: value }))).toBe(origin);
+  });
+
+  it("does not depend on the webhook credentials, nor they on it", () => {
+    expect(githubAppStatus(getConfig(COMPLETE)).configured).toBe(false);
+    const webhookOnly = getConfig({
+      GITHUB_APP_ID: "123456",
+      GITHUB_APP_PRIVATE_KEY: APP_PRIVATE_KEY,
+      GITHUB_APP_WEBHOOK_SECRET: WEBHOOK_SECRET,
+      NODE_ENV: "production",
+    });
+    expect(githubAppStatus(webhookOnly)).toEqual({ configured: true });
+    expect(accountsStatus(webhookOnly)).toEqual({ enabled: false, problems: [] });
+  });
+
+  it("tells the owner once what is missing, by name only", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(accountsEnabled(getConfig({}))).toBe(false);
+    expect(accountsEnabled(getConfig(COMPLETE))).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
+
+    const half = getConfig({ GITHUB_APP_CLIENT_SECRET: CLIENT_SECRET, SESSION_SECRET: "short", NODE_ENV: "production" });
+    expect(accountsEnabled(half)).toBe(false);
+    expect(accountsEnabled(half)).toBe(false);
+    expect(warn.mock.calls).toEqual([
+      [
+        "Sign-in is off: missing or invalid GITHUB_APP_CLIENT_ID, SESSION_SECRET, PUBLIC_BASE_URL, UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN",
+      ],
+    ]);
   });
 });
 

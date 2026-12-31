@@ -9,8 +9,9 @@
  *   review body.
  * - Findings, summaries, categories, file names and model names are untrusted model or PR text: every such string goes
  *   through `sanitizeMarkdown` (no @-mention pings, no HTML or HTML comments, no images, no fence that could swallow
- *   the rest of the review). `fixedCode` is shown verbatim in a plain fenced block whose fence is longer than any
- *   backtick run inside it, never as a one-click `suggestion` block.
+ *   the rest of the review), and a finding's title through `escapeInline`, so it stays plain words in its bold label.
+ *   `fixedCode` is shown verbatim in a plain fenced block whose fence is longer than any backtick run inside it, never
+ *   as a one-click `suggestion` block.
  * - Mock reviews carry the Simulated banner in the body and the `[Simulated]` prefix on every comment (P5-plan-09).
  * - The body ends with `reviewMarker(commitId)`, which the poster uses to post at most one review per head commit;
  *   `hasReviewMarker` accepts the marker only as the body's last line, so a forged marker inside a code block never
@@ -21,6 +22,7 @@
 import { InputError } from "../errors";
 import type { ReviewMode } from "../events";
 import type { ProviderId } from "../llm/types";
+import { UNSAFE_IN_TEXT } from "../patterns";
 import { type FindingWithId, SEVERITIES } from "../review/schema";
 import type { ChangedFile } from "../source/types";
 
@@ -47,6 +49,10 @@ export const TRUNCATED_NOTE = "(truncated)";
 
 /** Body heading of the findings that are not on a commentable diff line. */
 export const OUTSIDE_DIFF_HEADING = "### Findings outside the diff";
+
+/** The sentence under it. */
+export const OUTSIDE_DIFF_NOTE =
+  "These findings are not on a line of the diff that GitHub accepts comments on, so they are listed here.";
 
 /** Body heading of the inline-eligible findings beyond `MAX_INLINE_COMMENTS`. */
 export const OVERFLOW_HEADING = "### More findings";
@@ -200,20 +206,20 @@ export function commentableLines(patch: string | null): DiffHunk[] {
 // ---------------------------------------------------------------------------------------------------------------
 // Markdown safety
 
-// C0 controls except tab and line feed, DEL, C1 controls, and the bidirectional embedding/override/isolate characters
-// that can reorder what a reader sees.
-const UNSAFE_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+/** The `&` of a character reference (`&#64;`, `&#x40;`, `&commat;`), which Markdown would decode. */
+const CHARACTER_REFERENCE = /&(?=#\d|#x[0-9a-f]|[a-z][a-z0-9]{0,31};)/gi;
 const REPLACEMENT_CHAR = "\ufffd";
 const ZWSP = "\u200b";
 
 /** Line breaks normalised to `\n`; control and bidi characters replaced with U+FFFD. */
 function cleanText(text: string): string {
-  return text.replace(/\r\n?/g, "\n").replace(UNSAFE_CHARS, REPLACEMENT_CHAR);
+  return text.replace(/\r\n?/g, "\n").replace(UNSAFE_IN_TEXT, REPLACEMENT_CHAR);
 }
 
 /**
  * Makes untrusted text (model output, PR-derived names) safe to render in a GitHub comment:
  * - `@name` -> `@\u200bname`: no user or team mention, so nobody is pinged (also stops e-mail autolinks);
+ * - `&` before a character reference -> `&amp;`: `&commat;name` cannot turn into a mention, and `&lt;` reads as written;
  * - `<` -> `&lt;`: no HTML, no `<img>`, no HTML comment, so the review marker cannot be forged;
  * - runs of three or more backticks or tildes get a U+200B after their first character, so no code fence can open and
  *   swallow the rest of the review;
@@ -225,6 +231,7 @@ function cleanText(text: string): string {
 export function sanitizeMarkdown(text: string): string {
   return cleanText(text)
     .replace(/@(?!\u200b)/g, `@${ZWSP}`)
+    .replace(CHARACTER_REFERENCE, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/`{3,}|~{3,}/g, (run) => `${run[0]}${ZWSP}${run.slice(1)}`)
     .replace(/!\[/g, `!${ZWSP}[`)
@@ -234,6 +241,14 @@ export function sanitizeMarkdown(text: string): string {
 /** Sanitised text on one line (whitespace runs collapsed), for headings, labels and list positions. */
 function sanitizeLine(text: string): string {
   return sanitizeMarkdown(text).replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Untrusted text as plain words inside a line of Markdown, for a finding's title in a bold label: sanitised, on one line,
+ * and with every mark that could end the label or start a code span, emphasis, link or table cell escaped.
+ */
+export function escapeInline(text: string): string {
+  return sanitizeLine(text).replace(/[\\`*_[\]~|]/g, "\\$&");
 }
 
 /** Longest run of `char` in `text`. */
@@ -256,7 +271,7 @@ function inlineCode(text: string): string {
 }
 
 /** `code` verbatim (line breaks normalised, control characters replaced) in a plain fence longer than any run in it. */
-function fencedBlock(code: string): string {
+export function fencedBlock(code: string): string {
   let content = cleanText(code);
   let end = content.length;
   while (end > 0 && content[end - 1] === "\n") end--;
@@ -308,6 +323,11 @@ function capMarkdown(text: string, max: number): string {
 
 const COMMIT_SHA = /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/;
 
+/** The last non-blank line of a body: a marker counts only there, never where somebody quoted one. */
+export function lastLine(body: string): string {
+  return body.trimEnd().split(/\r?\n/).at(-1)?.trim() ?? "";
+}
+
 /** The hidden marker that ends every review body: `<!-- codereview-ai:review commit=<sha> -->`. */
 export function reviewMarker(commitId: string): string {
   if (!COMMIT_SHA.test(commitId)) throw new InputError(INVALID_COMMIT_ID_MESSAGE);
@@ -320,8 +340,7 @@ export function reviewMarker(commitId: string): string {
  */
 export function hasReviewMarker(body: string | null | undefined, commitId: string): boolean {
   if (typeof body !== "string" || !COMMIT_SHA.test(commitId)) return false;
-  const lines = body.trimEnd().split(/\r?\n/);
-  return lines[lines.length - 1]?.trim() === reviewMarker(commitId);
+  return lastLine(body) === reviewMarker(commitId);
 }
 
 /** `body` without its trailing marker line, when it ends with one (trailing whitespace trimmed). */
@@ -333,8 +352,17 @@ function withoutMarker(body: string, commitId: string): string {
 }
 
 // The footer block (after a thematic break) that `buildPullRequestReview` ends every body with, before the marker.
-const FOOTER_BREAK = "\n\n---\n\n";
+export const FOOTER_BREAK = "\n\n---\n\n";
 const FOOTER_START = "Provider: ";
+
+/** Who ran the review, on one line. */
+export function reviewFooter({ provider, model, mode }: Pick<ReviewCommentInput, "provider" | "model" | "mode">): string {
+  return [
+    `${FOOTER_START}${sanitizeLine(provider ?? "unknown")}`,
+    `Model: ${sanitizeLine(model ?? "unknown")}`,
+    `Mode: ${sanitizeLine(String(mode))}`,
+  ].join(" | ");
+}
 
 /**
  * `content` capped so that the whole body fits `MAX_REVIEW_BODY_CHARS`, then the footer line (when there is one) and
@@ -363,22 +391,35 @@ function severityRank(severity: string): number {
   return rank < 0 ? SEVERITIES.length : rank;
 }
 
+/** Critical first; findings of the same severity keep their order. */
+export function bySeverity(findings: readonly FindingWithId[]): FindingWithId[] {
+  return [...findings].sort((a, b) => severityRank(a.severity) - severityRank(b.severity));
+}
+
 function isLineNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 
 /** `file:line(-endLine)`, `file` alone without a line, `(no file)` without a file (raw, not yet sanitised). */
-function findingLocation(finding: FindingWithId): string {
+export function findingLocation(finding: FindingWithId): string {
   if (finding.file === null || finding.file === "") return "(no file)";
   if (!isLineNumber(finding.line)) return finding.file;
   const end = isLineNumber(finding.endLine) && finding.endLine > finding.line ? `-${finding.endLine}` : "";
   return `${finding.file}:${finding.line}${end}`;
 }
 
-/** A comment body: label, issue, suggestion and the fixed code, capped at `MAX_REVIEW_BODY_CHARS`. */
-function renderFindingComment(finding: FindingWithId, simulated: boolean): string {
+/**
+ * A comment body: label (with the title, if any), issue, suggestion and the fixed code, capped at
+ * `MAX_REVIEW_BODY_CHARS`. `category` is the name of the category in the label; by default its id.
+ */
+export function renderFindingComment(
+  finding: FindingWithId,
+  simulated: boolean,
+  category: string = finding.category,
+): string {
   const severity = SEVERITY_LABELS[finding.severity] ?? sanitizeLine(String(finding.severity));
-  const label = `**${severity} - ${sanitizeLine(String(finding.category))}**`;
+  const title = finding.title === undefined ? "" : `: ${escapeInline(finding.title)}`;
+  const label = `**${severity} - ${sanitizeLine(String(category))}${title}**`;
   const parts = [simulated ? `${SIMULATED_COMMENT_PREFIX} ${label}` : label, sanitizeMarkdown(finding.issue).trim()];
   parts.push(`**Suggestion:** ${sanitizeMarkdown(finding.suggestion).trim()}`);
   if (typeof finding.fixedCode === "string" && finding.fixedCode.trim() !== "") {
@@ -388,15 +429,23 @@ function renderFindingComment(finding: FindingWithId, simulated: boolean): strin
 }
 
 /** A body entry: the location heading, then the rendered comment. */
-function renderBodyEntry(location: string, comment: string): string {
+export function renderBodyEntry(location: string, comment: string): string {
   return `#### ${inlineCode(location)}\n\n${comment}`;
 }
 
+export interface InlinePlacement {
+  path: string;
+  /** The last line of the comment. */
+  line: number;
+  /** The first line of a comment on several lines, else null. */
+  startLine: number | null;
+}
+
 /** Where a finding can be commented inline, or null. */
-function inlinePlacement(
+export function inlinePlacement(
   finding: FindingWithId,
   hunksByPath: ReadonlyMap<string, readonly DiffHunk[]>,
-): { path: string; line: number; startLine: number | null } | null {
+): InlinePlacement | null {
   const { file, line, endLine } = finding;
   if (typeof file !== "string" || !isLineNumber(line)) return null;
   const hunk = hunksByPath.get(file)?.find((candidate) => candidate.lines.has(line));
@@ -407,8 +456,13 @@ function inlinePlacement(
   return { path: file, line, startLine: null };
 }
 
+export function inlineComment({ path, line, startLine }: InlinePlacement, body: string): PullRequestReviewComment {
+  if (startLine === null) return { path, line, side: "RIGHT", body };
+  return { path, line, side: "RIGHT", start_line: startLine, start_side: "RIGHT", body };
+}
+
 /** Commentable hunks per changed, non-removed file path (first entry wins for a repeated path). */
-function hunksByChangedPath(changedFiles: readonly ChangedFile[] | null): Map<string, DiffHunk[]> {
+export function hunksByChangedPath(changedFiles: readonly ChangedFile[] | null): Map<string, DiffHunk[]> {
   const map = new Map<string, DiffHunk[]>();
   for (const file of changedFiles ?? []) {
     if (map.has(file.path) || file.status === "removed") continue;
@@ -436,32 +490,18 @@ export function buildPullRequestReview(
   if (!COMMIT_SHA.test(commitId)) throw new InputError(INVALID_COMMIT_ID_MESSAGE);
 
   const hunksByPath = hunksByChangedPath(options.changedFiles);
-  const ordered = input.findings
-    .map((finding, index) => ({ finding, index }))
-    .sort((a, b) => severityRank(a.finding.severity) - severityRank(b.finding.severity) || a.index - b.index)
-    .map(({ finding }) => finding);
-
   const comments: PullRequestReviewComment[] = [];
   const outside: string[] = [];
   const overflow: string[] = [];
-  for (const finding of ordered) {
+  for (const finding of bySeverity(input.findings)) {
     const body = renderFindingComment(finding, input.simulated);
     const placement = inlinePlacement(finding, hunksByPath);
     if (placement === null) {
       outside.push(renderBodyEntry(findingLocation(finding), body));
     } else if (comments.length >= MAX_INLINE_COMMENTS) {
       overflow.push(renderBodyEntry(findingLocation(finding), body));
-    } else if (placement.startLine === null) {
-      comments.push({ path: placement.path, line: placement.line, side: "RIGHT", body });
     } else {
-      comments.push({
-        path: placement.path,
-        line: placement.line,
-        side: "RIGHT",
-        start_line: placement.startLine,
-        start_side: "RIGHT",
-        body,
-      });
+      comments.push(inlineComment(placement, body));
     }
   }
 
@@ -479,7 +519,7 @@ export function buildPullRequestReview(
   if (outside.length > 0) {
     sections.push(
       OUTSIDE_DIFF_HEADING,
-      "These findings are not on a line of the diff that GitHub accepts comments on, so they are listed here.",
+      OUTSIDE_DIFF_NOTE,
       ...outside,
     );
   }
@@ -490,17 +530,11 @@ export function buildPullRequestReview(
       ...overflow,
     );
   }
-  const footer = [
-    `${FOOTER_START}${sanitizeLine(input.provider ?? "unknown")}`,
-    `Model: ${sanitizeLine(input.model ?? "unknown")}`,
-    `Mode: ${sanitizeLine(String(input.mode))}`,
-  ].join(" | ");
-
   return {
     payload: {
       commit_id: commitId,
       event: "COMMENT",
-      body: finishBody(sections.join("\n\n"), footer, commitId),
+      body: finishBody(sections.join("\n\n"), reviewFooter(input), commitId),
       comments,
     },
     inlineCount: comments.length,

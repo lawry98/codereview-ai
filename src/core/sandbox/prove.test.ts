@@ -684,7 +684,12 @@ describe("selectProofCandidates", () => {
   it("does nothing with no candidates", async () => {
     const sandbox = fakeSandbox();
     const { run, events, provider } = setup({ findings: [finding({ severity: "info" })], sandbox });
-    expect(await run()).toEqual({ proofs: [], usage: { inputTokens: 0, outputTokens: 0 }, calls: 0 });
+    expect(await run()).toEqual({
+      proofs: [],
+      usage: { inputTokens: 0, outputTokens: 0 },
+      calls: 0,
+      unansweredCalls: 0,
+    });
     expect(events).toEqual([]);
     expect(provider.requests).toHaveLength(0);
     expect(sandbox.creates).toHaveLength(0);

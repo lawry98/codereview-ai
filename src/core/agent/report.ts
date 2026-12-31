@@ -22,7 +22,9 @@ import {
   type RunEvent,
 } from "../events";
 import type { ProviderId } from "../llm/types";
+import { UNSAFE_IN_LINE } from "../patterns";
 import { type FindingWithId, FindingWithIdSchema, SEVERITIES, type Severity } from "../review/schema";
+import { findingHeadline } from "../review/title";
 
 /** Version of the `RunReport` shape (`v`). Changes are additive; a breaking change bumps it. */
 export const RUN_REPORT_VERSION = 1;
@@ -47,9 +49,9 @@ export const RunReportErrorSchema = z.strictObject({
  * One run, as every surface reports it. `findings` are the kept findings in event order (reported findings minus
  * those with a `dropped` verdict; equal to the outcome's `result.findings` in both modes) and `droppedCount` the number
  * of distinct dropped findings. A `done` run takes its fields from the `done` event (`mode` absent -> `single-agent`,
- * `sandbox` absent -> null); an `error` run has `error` set, `summary`/`overallScore`/`usage`/`durationMs`/
- * `stopReason`/`sandbox` null and provider, model and simulated from the caller (`runBy`). A plain strict object (no
- * refinements), so surfaces can `.extend()` it.
+ * `sandbox` absent -> null, `costUsd` absent -> null: not known); an `error` run has `error` set,
+ * `summary`/`overallScore`/`usage`/`costUsd`/`durationMs`/`stopReason`/`sandbox` null and provider, model and simulated
+ * from the caller (`runBy`). A plain strict object (no refinements), so surfaces can `.extend()` it.
  */
 export const RunReportSchema = z.strictObject({
   v: z.literal(RUN_REPORT_VERSION),
@@ -65,6 +67,8 @@ export const RunReportSchema = z.strictObject({
   findings: z.array(FindingWithIdSchema),
   droppedCount: z.number().int().nonnegative(),
   usage: TokenUsageSchema.nullable(),
+  /** USD at list price; null when it is not known (simulated runs, models without a price, failed runs). */
+  costUsd: z.number().finite().nonnegative().nullable(),
   durationMs: z.number().nonnegative().nullable(),
   stopReason: z.enum(RUN_STOP_REASONS).nullable(),
   sandbox: z.enum(DONE_SANDBOX_VALUES).nullable(),
@@ -138,6 +142,7 @@ export function buildRunReport(events: readonly RunEvent[], options: BuildRunRep
           summary: terminal.summary,
           overallScore: terminal.overallScore,
           usage: terminal.usage,
+          costUsd: terminal.costUsd ?? null,
           durationMs: terminal.durationMs,
           stopReason: terminal.stopReason ?? null,
           sandbox: terminal.sandbox ?? null,
@@ -153,6 +158,7 @@ export function buildRunReport(events: readonly RunEvent[], options: BuildRunRep
           summary: null,
           overallScore: null,
           usage: null,
+          costUsd: null,
           durationMs: null,
           stopReason: null,
           sandbox: null,
@@ -198,10 +204,10 @@ export function failsThreshold(report: RunReport, failOn: FailOn): boolean {
 
 /**
  * Renders the report as deterministic plain text (no colour or other terminal control sequences): label and status,
- * the error for error runs, `SIMULATED_REPORT_LINE` iff simulated, provider/model/mode, summary, score `/10`, the
- * findings grouped critical -> warning -> info (event order within a group) as `- [severity] category
- * file:line(-endLine) issue` with the suggestion indented below, `No findings.` when there are none, and the dropped
- * count when > 0. Every value is flattened to one line with control and bidirectional-override characters removed,
+ * the error for error runs, `SIMULATED_REPORT_LINE` iff simulated, provider/model/mode, summary, score `/10`, the cost
+ * when it is known, the findings grouped critical -> warning -> info (event order within a group) as `- [severity]
+ * category file:line(-endLine) title` with the issue and the suggestion indented below (without a title the issue takes
+ * its place), `No findings.` when there are none, and the dropped count when > 0. Every value is flattened to one line with control and bidirectional-override characters removed,
  * since model and file-name text is untrusted and may be printed to a terminal.
  */
 export function formatRunReportText(report: RunReport): string {
@@ -213,6 +219,7 @@ export function formatRunReportText(report: RunReport): string {
   lines.push(`Provider: ${provider} | Model: ${model} | Mode: ${report.mode}`);
   if (report.summary !== null) lines.push(`Summary: ${oneLine(report.summary)}`);
   if (report.overallScore !== null) lines.push(`Score: ${report.overallScore}/10`);
+  if (report.costUsd !== null) lines.push(`Cost: ${formatCost(report.costUsd)} at list price`);
 
   lines.push("");
   if (report.findings.length === 0) {
@@ -223,9 +230,10 @@ export function formatRunReportText(report: RunReport): string {
       for (const finding of report.findings) {
         if (finding.severity !== severity) continue;
         lines.push(
-          `- [${finding.severity}] ${finding.category} ${formatLocation(finding)} ${oneLine(finding.issue)}`,
-          `    Suggestion: ${oneLine(finding.suggestion)}`,
+          `- [${finding.severity}] ${finding.category} ${formatLocation(finding)} ${oneLine(findingHeadline(finding))}`,
         );
+        if (finding.title !== undefined) lines.push(`    Issue: ${oneLine(finding.issue)}`);
+        lines.push(`    Suggestion: ${oneLine(finding.suggestion)}`);
       }
     }
   }
@@ -233,6 +241,11 @@ export function formatRunReportText(report: RunReport): string {
     lines.push(`Dropped findings (merged duplicates or not confirmed by the verifier): ${report.droppedCount}`);
   }
   return `${lines.join("\n")}\n`;
+}
+
+/** An amount that would read as zero is named as what it is. */
+function formatCost(usd: number): string {
+  return usd < 0.01 ? "under $0.01" : `about $${usd.toFixed(2)}`;
 }
 
 /** `file:line-endLine`, `file:line` or `file`; `(no file)` for a finding without one (snippet reviews). */
@@ -243,11 +256,7 @@ function formatLocation(finding: FindingWithId): string {
   return `${file}:${finding.line}${range}`;
 }
 
-// C0 and C1 control characters (including ESC, so no ANSI sequence survives), DEL, and the bidirectional
-// embedding/override/isolate characters that can reorder what a terminal shows.
-const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
-
-/** One line of safe display text: unsafe characters become spaces, whitespace runs collapse, ends are trimmed. */
+/** One line of safe display text (no ANSI sequence survives): unsafe characters become spaces, whitespace runs collapse, ends are trimmed. */
 function oneLine(text: string): string {
-  return text.replace(UNSAFE_TEXT, " ").replace(/\s+/g, " ").trim();
+  return text.replace(UNSAFE_IN_LINE, " ").replace(/\s+/g, " ").trim();
 }

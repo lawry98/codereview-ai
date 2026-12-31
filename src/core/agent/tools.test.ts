@@ -5,6 +5,7 @@ import { z } from "zod";
 import { SourceError } from "../errors";
 import { MAX_TOOL_RESULT_SUMMARY_CHARS } from "../events";
 import type { Finding } from "../review/schema";
+import { MAX_FINDING_TITLE_CHARS } from "../review/title";
 import { cachedSource } from "../source/cache";
 import { createMemorySource } from "../source/memory";
 import type { ChangedFile, CodeSource } from "../source/types";
@@ -605,6 +606,64 @@ describe("executeAgentTool: report_finding", () => {
   });
 });
 
+describe("executeAgentTool: report_finding titles", () => {
+  it("records a title in stored form and leaves the texts for the model and the timeline alone", async () => {
+    const { run, collector } = setup();
+    const result = await run("report_finding", { ...finding(), title: "  **Loose comparison\nof input.** " });
+    expect(result).toEqual({
+      ok: true,
+      content: "Recorded finding f1.",
+      summary: "Recorded f1: warning bug at src/a.ts:2",
+      finding: { ...finding(), title: "Loose comparison of input", id: "f1" },
+    });
+    expect(collector.list()).toEqual([result.finding]);
+  });
+
+  it.each([
+    ["missing", {}],
+    ["null", { title: null }],
+    ["empty", { title: "" }],
+    ["blank", { title: " \n\t " }],
+    ["only marks", { title: "### **" }],
+    ["only control characters", { title: "\u0000\u202e\u0007" }],
+    ["a number", { title: 42 }],
+    ["a boolean", { title: true }],
+    ["a list", { title: ["Loose comparison"] }],
+    ["an object", { title: { text: "Loose comparison" } }],
+  ])("records the finding without a title when it is %s", async (_name, extra) => {
+    const { run, collector } = setup();
+    const result = await run("report_finding", { ...finding(), ...extra });
+    expect(result.ok).toBe(true);
+    expect(result.finding).toStrictEqual({ ...finding(), id: "f1" });
+    expect(collector.list()[0]).not.toHaveProperty("title");
+  });
+
+  it("shortens a title that is too long instead of rejecting the finding", async () => {
+    const result = await setup().run("report_finding", { ...finding(), title: "A comparison that coerces ".repeat(400) });
+    expect(result.ok).toBe(true);
+    const title = result.finding?.title ?? "";
+    expect(title.length).toBeLessThanOrEqual(MAX_FINDING_TITLE_CHARS);
+    expect(title).toMatch(/^A comparison that coerces .*\u2026$/);
+  });
+
+  it("removes control and bidirectional characters from a title", async () => {
+    const title = "Loose\u001b[31m \u202ecomparison\u2069\r\nhere";
+    const result = await setup().run("report_finding", { ...finding(), title });
+    expect(result.finding?.title).toBe("Loose [31m comparison here");
+  });
+
+  it("does not see another problem in another title, nor the same one in the same title", async () => {
+    const { run, collector } = setup();
+    expect((await run("report_finding", { ...finding(), title: "Loose comparison" })).ok).toBe(true);
+    const reworded = await run("report_finding", { ...finding(), title: "Comparison coerces types" });
+    expect(reworded.ok).toBe(false);
+    expect(reworded.content).toContain("duplicates one already recorded");
+    const other = await run("report_finding", { ...finding({ issue: "Another problem" }), title: "Loose comparison" });
+    expect(other.ok).toBe(true);
+    expect(collector.list().map((item) => item.title)).toEqual(["Loose comparison", "Loose comparison"]);
+  });
+});
+
 describe("executeAgentTool: finish", () => {
   it("finishes with a trimmed summary and score", async () => {
     const result = await setup().run("finish", { summary: "  Solid code.  ", overallScore: 7 });
@@ -766,6 +825,12 @@ describe("summariseToolInput", () => {
     const summary = summariseToolInput("read_file", { endLine: null, extra: 1, path: "src/a.ts", startLine: 3 });
     expect(Object.keys(summary as object)).toEqual(["path", "startLine", "endLine", "extra"]);
     expect(summary).toEqual({ path: "src/a.ts", startLine: 3, endLine: null, extra: 1 });
+  });
+
+  it("shows a title between the place and the issue", () => {
+    const summary = summariseToolInput("report_finding", { ...finding(), title: "Loose comparison" });
+    expect(Object.keys(summary as object).slice(4, 7)).toEqual(["endLine", "title", "issue"]);
+    expect(summariseToolInput("report_finding", finding())).not.toHaveProperty("title");
   });
 
   it("cuts strings to 200 characters", () => {

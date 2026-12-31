@@ -1,9 +1,15 @@
 /**
- * Review input and result schemas. `ReviewResultSchema` is sent to providers as structured output, so it
- * must stay strict-compatible: every key required, `.nullable()` instead of `.optional()`, no transforms,
- * no object-level refinements. Numeric limits are enforced here by core validation (adapters may strip them).
+ * Review input and result schemas. `ReviewResultSchema` is sent to providers as structured output, and
+ * `ModelFindingSchema` also as the input of `report_finding`, so both must stay strict-compatible: every key required,
+ * `.nullable()` instead of `.optional()`, no transforms, no object-level refinements. Numeric limits are enforced here
+ * by core validation (adapters may strip them).
+ *
+ * `FindingSchema` is the stored form (events, recordings, reports). It never goes to a model, so fields added later may
+ * be optional: a run saved before them parses to the same bytes.
  */
 import { z } from "zod";
+
+import { MAX_FINDING_TITLE_CHARS, normaliseTitle } from "./title";
 
 export const LANGUAGE_IDS = [
   "javascript",
@@ -57,19 +63,51 @@ export const FindingSchema = z.object({
   line: z.number().int().min(1).nullable(),
   /** 1-based last line (inclusive) for multi-line problems, else `null`. */
   endLine: z.number().int().min(1).nullable(),
+  /** The problem in a few words, cleaned by `normaliseTitle`. Absent on older runs and when the model gave none. */
+  title: z.string().min(1).max(MAX_FINDING_TITLE_CHARS).optional(),
   issue: z.string().min(1),
   suggestion: z.string().min(1),
   fixedCode: z.string().nullable(),
 });
 export type Finding = z.infer<typeof FindingSchema>;
 
+/**
+ * A finding as a model is asked for it. The title is required in the JSON Schema but never a reason to reject a
+ * finding: a missing one, or one that is not a string, reads as null. `toFinding` turns it into the stored form.
+ */
+export const ModelFindingSchema = z.object({
+  category: FindingSchema.shape.category,
+  severity: FindingSchema.shape.severity,
+  file: FindingSchema.shape.file,
+  line: FindingSchema.shape.line,
+  endLine: FindingSchema.shape.endLine,
+  // Described on the string itself: one SDK helper drops a description that stands after `.catch()`.
+  title: z
+    .string()
+    .describe(`The problem in at most ${MAX_FINDING_TITLE_CHARS} characters: one line, no trailing period.`)
+    .nullable()
+    .catch(null),
+  issue: FindingSchema.shape.issue,
+  suggestion: FindingSchema.shape.suggestion,
+  fixedCode: FindingSchema.shape.fixedCode,
+});
+export type ModelFinding = z.infer<typeof ModelFindingSchema>;
+
+/** Model output in stored form: the title is normalised, and left out when nothing usable was given. */
+export function toFinding(input: ModelFinding): Finding {
+  const { title: raw, ...finding } = input;
+  const title = normaliseTitle(raw);
+  return title === undefined ? finding : { ...finding, title };
+}
+
 export const ReviewResultSchema = z.object({
   summary: z.string().min(1),
   overallScore: z.number().int().min(1).max(10),
-  findings: z.array(FindingSchema),
+  findings: z.array(ModelFindingSchema),
   improvedCode: z.string().nullable(),
 });
-export type ReviewResult = z.infer<typeof ReviewResultSchema>;
+/** A review result with its findings in stored form (`toFinding`), not as the model wrote them. */
+export type ReviewResult = Omit<z.infer<typeof ReviewResultSchema>, "findings"> & { findings: Finding[] };
 
 /** A finding after core validation, with its run-unique id (`f1`, `f2`, ...). Used by events and surfaces. */
 export const FindingWithIdSchema = FindingSchema.extend({ id: z.string().min(1) });

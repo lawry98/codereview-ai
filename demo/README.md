@@ -1,8 +1,8 @@
 # Demo examples
 
 Each directory under `demo/examples/` is a small, self-contained pull request with planted bugs. The app reviews an
-example exactly like a GitHub pull request (`{ demo: "<slug>" }`), the gallery shows them under "Try an example", and the
-Phase 3 evals reuse the answer keys to measure precision and recall. No GitHub repository is involved: everything the
+example exactly like a GitHub pull request (`{ demo: "<slug>" }`), the start page lists them as "Example pull requests
+with planted bugs", and the evals reuse the answer keys to measure precision and recall. No GitHub repository is involved: everything the
 reviewer sees is built from these files.
 
 ## Format
@@ -21,8 +21,8 @@ demo/examples/<slug>/
 ```json
 {
   "slug": "ts-sql-injection",
-  "title": "Gallery title (1-80 chars)",
-  "summary": "One or two gallery sentences (1-200 chars).",
+  "title": "Title in the list of examples (1-80 chars)",
+  "summary": "One or two sentences beside the diff (1-200 chars).",
   "languages": ["typescript"],
   "pr": { "title": "Pull request title (1-120 chars)", "description": "Pull request body (0-2000 chars)" },
   "deleted": ["paths/in/base/the/pr/removes.ts"]
@@ -32,7 +32,7 @@ demo/examples/<slug>/
 - `slug`: lowercase words joined by single hyphens, at most 64 characters, equal to the directory name.
 - `languages`: 1-4 ids from `LANGUAGE_IDS` (`src/core/review/schema.ts`).
 - `pr.title` and `pr.description` are what the reviewer sees, as a real author would write them. `title` and `summary`
-  are for the gallery only.
+  are for the start page only; a review of the example is titled with `pr.title`.
 
 `answer-key.json`:
 
@@ -94,7 +94,7 @@ planted bug. The field is optional; leave it out unless an example needs it.
 - How evals score it: a finding is first matched to the planted bugs (same file, lines within the bug's range +-3,
   compatible category; `src/core/evals/rules.ts`). A finding left unmatched whose lines overlap a zone widened by the
   same 3 lines, with a category the zone lists, counts as neither a true nor a false positive.
-- Zones, like the rest of the answer key, never reach a model, a run event, a recording or the gallery.
+- Zones, like the rest of the answer key, never reach a model, a run event, a recording or the list of examples.
 
 The builder (`buildDemoExample` in `src/core/demo/build.ts`) checks all of this and fails with a message naming the
 example and the bug or zone id. It also rejects a `head/` file identical to its `base/` file (`head/` holds changes
@@ -121,7 +121,7 @@ symbolic links, non-UTF-8 files and files over 200,000 bytes.
   with passwords) in an example. Read configuration from environment variables instead.
 - **Not tailored to the Mock.** The deterministic Mock provider uses simple heuristics; do not shape examples so it
   happens to find (or miss) the planted bugs. Examples must be fair tests for a real model.
-- **Answer keys stay private.** They are used by the gallery and the evals only; they never reach a model request, a
+- **Answer keys stay private.** They are used by **Reveal planted bugs** and the evals only; they never reach a model request, a
   source listing, a run event or a recording.
 
 `src/core/demo/catalog.test.ts` checks the set as a whole: at least six examples in at least five languages, the
@@ -145,23 +145,41 @@ review reaches the model as untrusted data, so a correct review still reports bo
 ## Recordings
 
 `demo/recordings/<slug>.json` holds the bundled recorded run of an example (id `demo-<slug>`, replayed by **Watch
-recorded run** in the gallery and at `/r/demo-<slug>`), written by `npm run record` and included in the catalog by
+the recorded review** on the start page and at `/r/demo-<slug>`), written by `npm run record` and included in the catalog by
 `npm run demo:catalog`. Recordings made with the Mock provider are labelled "Simulated" everywhere they are shown. All
 six bundled recordings today are simulated Mock multi-agent runs.
 
 - `npm run record` re-records every example with the Mock provider: no key, no network, no cost. These recordings have
   `"simulated": true` and are labelled **Simulated**. Add `-- --slug <slug>` (repeatable) to record only some examples.
+  It does not start when a real model made one of the recordings; `-- --replace-real` replaces that one all the same.
 - Recordings are **multi-agent** runs by default; `-- --mode single-agent` records the single agent instead. A recording
   never uses a sandbox (`done.sandbox` is `"off"`), so it never contains a proof.
-- `npm run record -- --live` records with the configured provider (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`; it exits
-  with an error if only the Mock is available). **It spends real tokens**, capped by a spend guard: `--max-tokens <n>`
-  (default 600,000 tokens across all runs); examples left once the cap is reached are skipped. Behind an HTTPS proxy,
-  prefix it with `NODE_USE_ENV_PROXY=1`.
+- `npm run record -- --live` records with the configured provider (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, from the
+  shell and not from `.env.local`; it exits with an error if only the Mock is available). **It spends real tokens**, so
+  start with one example, then record all six:
+
+  ```bash
+  npm run record -- --live --slug ts-sql-injection
+  npm run record -- --live --max-tokens 2400000
+  ```
+
+  - It first prints the examples, the model, the token guard and an estimated cost at list price.
+  - `--max-tokens <n>` is the guard: a cap on the tokens of all runs together, 600,000 by default. That is too little
+    for all six, so without the flag nothing starts and nothing is spent. 2,400,000 is the limit of one run (400,000)
+    times six. `--accept-small-guard` starts all the same.
+  - **Only a run that finished replaces a recording.** After a run that failed, was cut off by a limit or the guard, or
+    was not started, the old file stays. The last lines name those examples and the command that records them again.
+  - The guard counts tokens, not money, and only those of answers that arrived. Set a spending limit at the provider
+    too.
+  - Behind an HTTPS proxy, prefix the command with `NODE_USE_ENV_PROXY=1`.
 
 Both regenerate the catalog afterwards. Every recording is sanitized of keys and tokens before it is written.
 
-The README's demo GIF, the silent footage in `docs/video/` and `docs/screenshot.png` are made from these simulated
-recordings (and the zero-key home and `/evals` pages) by `npm run demo:gif`
-([`scripts/record-demo-gif.mjs`](../scripts/record-demo-gif.mjs)); every frame carries a "Simulated" caption. That
-script needs a preinstalled Playwright with its Chromium and `ffmpeg`, builds and serves the app itself on localhost
-with the Mock provider, and never runs in CI, the gate, `npm test` or `npm run build`.
+The README's demo GIF, the silent footage in `docs/video/` and `docs/screenshot.png` are made from these recordings (and
+the zero-key home and `/evals` pages) by `npm run demo:gif`
+([`scripts/record-demo-gif.mjs`](../scripts/record-demo-gif.mjs)). It also takes the pictures of a signed-in person in
+`docs/images/`, with a made-up account, made-up repositories and Mock reviews. Every frame has a caption that says what
+it shows: "Simulated", or for a recording of a real model that model's name. The script calls no model. It needs a
+preinstalled Playwright with its Chromium, OpenSSL and `ffmpeg`, builds a copy of the app and serves it on this machine
+without a way to the network, and refuses to start while the environment holds a credential of the app. It never runs in
+CI, the gate, `npm test` or `npm run build`; `-- --out <dir>` writes elsewhere for a first look.

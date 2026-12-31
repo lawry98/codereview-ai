@@ -1,8 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Ban, KeyRound, Sparkles } from 'lucide-react';
-import { z } from 'zod';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { CREDITS_ENDPOINT, type CreditsStatusBody } from '@/lib/run-protocol';
 import { cn } from '@/lib/utils';
@@ -14,16 +12,16 @@ import { cn } from '@/lib/utils';
  * live run or analysis. `CreditsNotice` renders the count, the BYOK state or the exhausted message in a polite live region.
  */
 
-const count = z.number().int().nonnegative();
+const isCount = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
 
-/** Validates the `GET CREDITS_ENDPOINT` body; a reply of any other shape is ignored. */
-const CreditsStatusBodySchema = z.object({
-  limit: count,
-  remaining: count,
-  globalLimit: count,
-  globalRemaining: count,
-  resetAt: z.string().min(1),
-}) satisfies z.ZodType<CreditsStatusBody>;
+/** The `GET CREDITS_ENDPOINT` body, or null for any other one. Checked by hand: a schema would bring its whole library. */
+function creditsStatusOf(body: unknown): CreditsStatusBody | null {
+  if (typeof body !== 'object' || body === null) return null;
+  const { limit, remaining, globalLimit, globalRemaining, resetAt } = body as Record<string, unknown>;
+  if (!isCount(limit) || !isCount(remaining) || !isCount(globalLimit) || !isCount(globalRemaining)) return null;
+  if (typeof resetAt !== 'string' || resetAt === '') return null;
+  return { limit, remaining, globalLimit, globalRemaining, resetAt };
+}
 
 export interface UseCreditsResult {
   /** Latest status from the server, or `null` before the first successful read (or if it failed). */
@@ -42,16 +40,15 @@ async function readCredits(signal: AbortSignal): Promise<CreditsStatusBody | nul
       headers: { accept: 'application/json' },
       signal,
     });
-    if (!response.ok) return null;
-    const parsed = CreditsStatusBodySchema.safeParse(await response.json());
-    return parsed.success ? parsed.data : null;
+    return response.ok ? creditsStatusOf(await response.json()) : null;
   } catch {
     return null;
   }
 }
 
-export function useCredits(): UseCreditsResult {
-  const [credits, setCredits] = useState<CreditsStatusBody | null>(null);
+/** `known`: the status that another page has read a moment ago. It is read again all the same. */
+export function useCredits(known: CreditsStatusBody | null = null): UseCreditsResult {
+  const [credits, setCredits] = useState(known);
   const controllerRef = useRef<AbortController | null>(null);
 
   const refresh = useCallback(() => {
@@ -91,68 +88,43 @@ export interface CreditsNoticeProps {
   byokActive: boolean;
   /** The latest live request was refused with `credits_exhausted`. */
   exhausted: boolean;
+  /** What to do when no free runs are left; by default what the start page offers. */
+  whenExhausted?: ReactNode;
   className?: string;
 }
 
-type Notice = { tone: 'info' | 'byok' | 'exhausted'; text: string; detail?: string } | null;
+export type CreditsTone = 'info' | 'byok' | 'exhausted' | 'none';
 
-function noticeFor({ credits, byokActive, exhausted }: CreditsNoticeProps): Notice {
-  if (byokActive) {
-    return { tone: 'byok', text: 'Using your own key: free runs are not used' };
-  }
-  // Any cap (visitor, IP or the shared daily one) ends free runs until the next UTC midnight.
-  if (exhausted || credits?.remaining === 0 || credits?.globalRemaining === 0) {
-    return {
-      tone: 'exhausted',
-      text: 'No free live runs left today.',
-      detail:
-        'Add your own API key to keep reviewing, or watch a recorded run (no key needed). ' +
-        'Free runs reset at midnight UTC.',
-    };
-  }
-  if (credits) {
-    return { tone: 'info', text: `${credits.remaining} of ${credits.limit} free live runs left today` };
-  }
-  return null;
+/** Any cap (visitor, IP or the shared daily one) ends free runs until the next UTC midnight. */
+export function creditsTone({
+  credits,
+  byokActive,
+  exhausted,
+}: Pick<CreditsNoticeProps, 'credits' | 'byokActive' | 'exhausted'>): CreditsTone {
+  if (byokActive) return 'byok';
+  if (exhausted || credits?.remaining === 0 || credits?.globalRemaining === 0) return 'exhausted';
+  return credits === null ? 'none' : 'info';
 }
 
-const ICONS = { info: Sparkles, byok: KeyRound, exhausted: Ban } as const;
-
 export default function CreditsNotice(props: CreditsNoticeProps) {
-  const notice = noticeFor(props);
-  const Icon = notice ? ICONS[notice.tone] : null;
+  const { credits, whenExhausted = 'Use your own API key, or watch a recorded review.', className } = props;
+  const tone = creditsTone(props);
 
   // The live region is always mounted, so screen readers announce changes to its text.
   return (
     <div
       role="status"
       aria-live="polite"
-      data-tone={notice?.tone ?? 'none'}
-      className={cn(
-        'text-sm',
-        notice?.tone === 'exhausted'
-          ? [
-              'rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900',
-              'dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200',
-            ]
-          : 'text-muted-foreground',
-        !notice && 'sr-only',
-        props.className,
-      )}
+      data-tone={tone}
+      className={cn('text-sm text-muted-foreground', tone === 'none' && 'sr-only', className)}
     >
-      {notice && Icon && (
-        <p className="flex items-start gap-2">
-          <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
-          <span>
-            <span className={cn(notice.tone === 'exhausted' && 'font-medium')}>{notice.text}</span>
-            {notice.detail && (
-              <>
-                {' '}
-                <span className="block">{notice.detail}</span>
-              </>
-            )}
-          </span>
-        </p>
+      {tone === 'byok' && 'Free live runs are not used.'}
+      {tone === 'info' && credits !== null && `${credits.remaining} of ${credits.limit} free live runs left today`}
+      {tone === 'exhausted' && (
+        <>
+          <strong className="font-medium text-foreground">No free live runs left today.</strong> They reset at midnight
+          UTC. {whenExhausted}
+        </>
       )}
     </div>
   );

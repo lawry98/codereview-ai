@@ -10,7 +10,8 @@ import {
   type MockProvider,
   type MockScriptEntry,
 } from "../llm/mock";
-import type { ChatRequest, ChatResponse, LLMProvider, Message, ToolCall, UserPart } from "../llm/types";
+import { costUsd, getModelPrice } from "../llm/pricing";
+import type { ChatRequest, ChatResponse, LLMProvider, Message, TokenUsage, ToolCall, UserPart } from "../llm/types";
 import type { Finding } from "../review/schema";
 import { cachedSource } from "../source/cache";
 import { createMemorySource } from "../source/memory";
@@ -788,6 +789,80 @@ describe("runAgentReview", () => {
   });
 });
 
+describe("runAgentReview: titles and cost", () => {
+  /** Two turns that report one finding, answered as `id` by the given models. */
+  function realProvider(id: LLMProvider["id"], models: [string, string], usage?: TokenUsage): LLMProvider {
+    const spent = usage ?? { inputTokens: 1_000, outputTokens: 200, cacheReadTokens: 10_000 };
+    const mock = createMockProvider({
+      script: [
+        mockToolCallResponse([call("report_finding", { ...finding(), title: "Loose comparison." })], {
+          model: models[0],
+          usage: spent,
+        }),
+        mockToolCallResponse([finish()], { model: models[1], usage: spent }),
+      ],
+    });
+    return { id, model: models[1], simulated: false, chat: mock.chat, stream: mock.stream };
+  }
+
+  it("puts the title on the finding event and in the result", async () => {
+    const { outcome, events } = await run({ provider: realProvider("anthropic", ["claude-opus-5-5", "claude-opus-5-5"]) });
+    expectValidStream(events);
+    expect(outcome.result.findings).toEqual([{ ...finding(), title: "Loose comparison", id: "f1" }]);
+    expect(events.find((event) => event.type === "finding")).toMatchObject({ finding: outcome.result.findings[0] });
+  });
+
+  it("states on done what the run cost at list price, cache tokens included", async () => {
+    const model = "claude-opus-5-5";
+    const { events } = await run({ provider: realProvider("anthropic", [model, `${model}-20261101`]) });
+    const price = getModelPrice("anthropic", model);
+    if (price === null) throw new Error("no price for the model under test");
+    const usage = { inputTokens: 2_000, outputTokens: 400, cacheReadTokens: 20_000 };
+    expect(doneEvent(events).usage).toMatchObject(usage);
+    expect(doneEvent(events).costUsd).toBeCloseTo(costUsd(usage, price), 6);
+    expect(doneEvent(events).costUsd).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["a model without a price", realProvider("anthropic", ["unpriced-model", "unpriced-model"])],
+    ["a model of the other provider", realProvider("openai", ["claude-opus-5-5", "claude-opus-5-5"])],
+    ["no tokens", realProvider("openai", ["gpt-5", "gpt-5"], { inputTokens: 0, outputTokens: 0 })],
+    ["the Mock provider", createMockProvider()],
+    ["a simulated provider", { ...realProvider("openai", ["gpt-5", "gpt-5"]), simulated: true }],
+  ])("leaves the cost out for %s", async (_name, provider) => {
+    const { events } = await run({ provider });
+    expect(doneEvent(events)).not.toHaveProperty("costUsd");
+  });
+
+  it("leaves the cost out when the last answer was cut off: the provider may bill it", async () => {
+    const provider = realProvider("anthropic", ["claude-opus-5-5", "claude-opus-5-5"]);
+    let calls = 0;
+    const { events } = await run({
+      limits: { maxWallTimeMs: 100 },
+      provider: {
+        ...provider,
+        chat: (request, options) => {
+          calls += 1;
+          if (calls === 1) return provider.chat(request, options);
+          return new Promise((_, reject) => {
+            options?.signal?.addEventListener("abort", () => reject(options.signal?.reason));
+          });
+        },
+      },
+    });
+    expect(calls).toBe(2);
+    expect(doneEvent(events)).toMatchObject({ stopReason: "time_limit", usage: { inputTokens: 1_000 } });
+    expect(doneEvent(events)).not.toHaveProperty("costUsd");
+  });
+
+  it("states the cost of a run that a limit ended between two answers", async () => {
+    const provider = realProvider("anthropic", ["claude-opus-5-5", "claude-opus-5-5"]);
+    const { events } = await run({ provider, limits: { maxSteps: 1 } });
+    expect(doneEvent(events).stopReason).toBe("step_limit");
+    expect(doneEvent(events).costUsd).toBeGreaterThan(0);
+  });
+});
+
 describe("runAgentLoop", () => {
   it("runs parallel loops on one emitter and one collector without emitting done or error (P4 shape)", async () => {
     const events: RunEvent[] = [];
@@ -832,6 +907,7 @@ describe("runAgentLoop", () => {
       summary: "Security: one problem.",
       overallScore: 4,
       usage: expect.objectContaining({ inputTokens: 0 }),
+      unansweredCalls: 0,
       steps: 2,
       toolCalls: 2,
       stopReason: "finished",

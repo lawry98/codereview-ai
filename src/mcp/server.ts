@@ -50,6 +50,7 @@ import {
   type CoreConfig,
   type KeyValueStore,
   type LLMProvider,
+  type ReviewedSource,
   type ReviewMode,
   type ReviewTarget,
   type RunRecorder,
@@ -133,6 +134,11 @@ export interface CodeReviewMcpDeps {
   shareBaseUrl?: string | null;
   /** Fetch for GitHub API requests (tests pass `createFixtureFetch`). Defaults to the global fetch. */
   fetch?: typeof fetch;
+  /**
+   * Refuse repositories that are not public, as if they did not exist: for a server that others reach, because
+   * `config.github.token` may read more than they may. Default false (a local server on the user's own token).
+   */
+  publicOnly?: boolean;
 }
 
 type ToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
@@ -179,6 +185,8 @@ const GET_RUN_INPUT = {
     .describe("A shareId returned by review_pr or review_repo, or a bundled demo run id (demo-<slug>)."),
 };
 
+const PUBLIC_ONLY_NOTE = "Public repositories only.";
+
 const SIMULATED_NOTE =
   "Reports with simulated: true come from the Mock provider (pattern heuristics, not an AI review).";
 
@@ -188,6 +196,7 @@ const SIMULATED_NOTE =
  */
 export function createCodeReviewMcpServer(deps: CodeReviewMcpDeps): McpServer {
   const secrets = secretValues(deps.config);
+  const readOnlyNote = `Read-only: nothing is posted.${deps.publicOnly ? ` ${PUBLIC_ONLY_NOTE}` : ""}`;
   const server = new McpServer(
     { name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION },
     { instructions: MCP_SERVER_INSTRUCTIONS, maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS },
@@ -199,7 +208,7 @@ export function createCodeReviewMcpServer(deps: CodeReviewMcpDeps): McpServer {
       title: "Review a GitHub pull request",
       description:
         "Reviews the changes of a GitHub pull request and returns a structured report: findings (file, line, " +
-        `severity, category, issue, suggestion), summary and score. Read-only: nothing is posted. ${SIMULATED_NOTE}`,
+        `severity, category, title, issue, suggestion), summary and score. ${readOnlyNote} ${SIMULATED_NOTE}`,
       inputSchema: REVIEW_PR_INPUT,
       outputSchema: McpRunReportSchema,
       annotations: { readOnlyHint: true, openWorldHint: true },
@@ -213,7 +222,7 @@ export function createCodeReviewMcpServer(deps: CodeReviewMcpDeps): McpServer {
       title: "Review a GitHub repository",
       description:
         "Reviews the code of a GitHub repository (default branch, or the branch or commit in the URL) and returns a " +
-        `structured report: findings, summary and score. Read-only: nothing is posted. ${SIMULATED_NOTE}`,
+        `structured report: findings, summary and score. ${readOnlyNote} ${SIMULATED_NOTE}`,
       inputSchema: REVIEW_REPO_INPUT,
       outputSchema: McpRunReportSchema,
       annotations: { readOnlyHint: true, openWorldHint: true },
@@ -284,6 +293,7 @@ async function runReview(
     mode === "multi-agent" && deps.resolveSandbox ? await deps.resolveSandbox().catch(() => null) : null;
 
   const recorder = createRunRecorder();
+  let source: ReviewedSource | null = null;
   const progressToken = extra._meta?.progressToken;
   let progress = 0;
   // Every event is redacted before it is recorded or turned into a progress message.
@@ -298,7 +308,20 @@ async function runReview(
   try {
     await reviewTarget(
       { url: args.url },
-      { provider, mode, sandbox, config: deps.config, emit, signal: extra.signal, fetch: deps.fetch },
+      {
+        provider,
+        mode,
+        sandbox,
+        config: deps.config,
+        emit,
+        signal: extra.signal,
+        fetch: deps.fetch,
+        publicOnly: deps.publicOnly,
+        // For the share link only: neither the report nor a progress message holds any of it.
+        onSource: (reviewed) => {
+          source = reviewed;
+        },
+      },
     );
   } catch {
     // The run's `error` event (recorded above) carries the fixed code and message.
@@ -319,7 +342,7 @@ async function runReview(
 
   // Failed runs are saved too (as on `/api/review`): their error event is part of the story.
   const shareId = deps.store
-    ? await saveShareLink(deps.store, recorder, { target, label, provider, deps, secrets })
+    ? await saveShareLink(deps.store, recorder, { target, source, label, provider, deps, secrets })
     : null;
   return reportResult(
     { ...report, shareId, shareUrl: shareUrlFor(deps.shareBaseUrl, shareId) },
@@ -343,6 +366,8 @@ async function lookUpRun(id: string, deps: CodeReviewMcpDeps, secrets: SecretLis
 
 interface ShareLinkMeta {
   target: ReviewTarget;
+  /** The commit and the diff, for a public repository; `saveRun` redacts it. */
+  source: ReviewedSource | null;
   label: string;
   provider: LLMProvider;
   deps: CodeReviewMcpDeps;
@@ -369,6 +394,7 @@ async function saveShareLink(store: KeyValueStore, recorder: RunRecorder, meta: 
       provider: runBy.provider,
       model: runBy.model,
       simulated: runBy.simulated,
+      source: meta.source,
     });
     const saved = await saveRun(store, recording, {
       ttlSeconds: meta.deps.config.share.ttlSeconds,

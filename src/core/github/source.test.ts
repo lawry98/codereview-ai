@@ -2,7 +2,7 @@ import { inspect } from "node:util";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { SourceError } from "../errors";
+import { SourceError, toErrorInfo } from "../errors";
 import type { GitHubPrTarget, GitHubRepoTarget } from "../source/types";
 import notFoundJson from "./__fixtures__/not-found.json";
 import prJson from "./__fixtures__/pr-1.json";
@@ -143,6 +143,8 @@ describe("createGitHubSource: pull request (recorded fixture)", () => {
       ref: HEAD_SHA,
       baseRef: PULL.base.sha,
       url: "https://github.com/lawry98/codereview-ai/pull/1",
+      visibility: "public",
+      changedFileCount: 3,
     });
     expect(PULL.base.sha).toMatch(/^[0-9a-f]{40}$/);
   });
@@ -357,6 +359,7 @@ describe("createGitHubSource: repository target", () => {
       ref: HEAD_SHA,
       baseRef: null,
       url: REPO_BODY.html_url,
+      visibility: "public",
     });
     expect(await source.changedFiles()).toBeNull();
     const files = await source.listFiles();
@@ -531,6 +534,186 @@ describe("createGitHubSource: synthetic responses", () => {
       maxFileBytes: 20,
     });
     expect((await sourceError(source.readFile("a.ts"))).code).toBe("source_too_large");
+  });
+});
+
+describe("createGitHubSource: who can read the repository", () => {
+  const SHA = "2222222222222222222222222222222222222222";
+  const PR: GitHubPrTarget = { ...PR_TARGET, number: 7 };
+  const BRANCH: GitHubRepoTarget = { ...REPO_TARGET, ref: "main" };
+  const PULL_PATH = `${BASE}/pulls/7`;
+  const SSO = { "x-github-sso": "required; url=https://github.com/orgs/acme/sso" };
+
+  function pullOf(repository: unknown, extra: object = {}): GitHubFixtureEntry {
+    const base = { sha: SHA, repo: repository };
+    return jsonEntry(PULL_PATH, { title: "t", body: null, html_url: null, head: { sha: SHA }, base, ...extra });
+  }
+
+  /** Everything after the first request, so a refused source could read on if it wanted to. */
+  const rest = [
+    jsonEntry(`${PULL_PATH}/files?page=1&per_page=100`, [
+      { filename: "a.ts", status: "added", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+a" },
+    ]),
+    textEntry(`${BASE}/commits/main`, SHA, "application/vnd.github.v3.sha; charset=utf-8"),
+    jsonEntry(`${BASE}/git/trees/${SHA}?recursive=true`, {
+      sha: SHA,
+      tree: [{ path: "a.ts", mode: "100644", type: "blob", size: 1 }],
+    }),
+    textEntry(contentPath("a.ts", SHA), "a"),
+  ];
+
+  /** A pull request and a branch of a repository with these fields. */
+  function targets(repository: object | null): Array<[GitHubPrTarget | GitHubRepoTarget, GitHubFixture]> {
+    return [
+      [PR, fixture([pullOf(repository), ...rest])],
+      [BRANCH, fixture([jsonEntry(BASE, { default_branch: "main", ...repository }), ...rest])],
+    ];
+  }
+
+  it.each<[string, object | null, "public" | "private"]>([
+    ["private: false", { private: false }, "public"],
+    ["public in both fields", { private: false, visibility: "public" }, "public"],
+    ["private", { private: true, visibility: "private" }, "private"],
+    ["internal", { private: true, visibility: "internal" }, "private"],
+    ["fields that contradict each other", { private: false, visibility: "internal" }, "private"],
+    ["an unknown visibility", { private: false, visibility: null }, "private"],
+    ["no fields", {}, "private"],
+    ["a wrong type", { private: "false" }, "private"],
+    ["no repository", null, "private"],
+  ])("is known for %s, and by default nothing is refused", async (_name, repository, visibility) => {
+    for (const [target, fixtures] of targets(repository)) {
+      const { source } = makeSource(target, fixtures);
+      expect((await source.info()).visibility).toBe(visibility);
+      expect((await source.readFile("a.ts")).content).toBe("a");
+      expect(await source.changedFiles()).toEqual(target.kind === "github_pr" ? [expect.any(Object)] : null);
+    }
+  });
+
+  it.each([
+    [300, 300],
+    [0, 0],
+    [undefined, undefined],
+    [null, undefined],
+    ["3", undefined],
+    [-1, undefined],
+    [1.5, undefined],
+  ])("takes GitHub's count of changed files only as a whole number (%s)", async (changed_files, count) => {
+    const { source } = makeSource(PR, fixture([pullOf({ private: false }, { changed_files })]));
+    const info = await source.info();
+    expect(info.changedFileCount).toBe(count);
+    expect("changedFileCount" in info).toBe(count !== undefined);
+  });
+
+  it("goes by the base repository of a pull request, not by the fork", async () => {
+    for (const fork of [null, { private: true }]) {
+      const pull = pullOf({ private: false, visibility: "public" }, { head: { sha: SHA, repo: fork } });
+      const { source } = makeSource(PR, fixture([pull, ...rest]), { publicOnly: true });
+      expect((await source.info()).visibility).toBe("public");
+      expect(await source.changedFiles()).toHaveLength(1);
+    }
+    const intoPrivate = pullOf({ private: true }, { head: { sha: SHA, repo: { private: false } } });
+    const { source } = makeSource(PR, fixture([intoPrivate, ...rest]), { publicOnly: true });
+    expect((await sourceError(source.info())).code).toBe("source_not_found");
+  });
+
+  it("goes by the repository that answers when the old name redirects", async () => {
+    const moved = { full_name: "acme/secret-app", html_url: "https://github.com/acme/secret-app" };
+    for (const [target, fixtures] of targets({ ...moved, private: true, visibility: "private" })) {
+      const { source, requests } = makeSource(target, fixtures, { publicOnly: true, token: TOKEN });
+      const error = await sourceError(source.info());
+      expect(error.code).toBe("source_not_found");
+      expect(inspect(error, { depth: Infinity })).not.toContain("secret-app");
+      expect(requests).toHaveLength(1);
+    }
+    for (const [target, fixtures] of targets({ ...moved, private: false, visibility: "public" })) {
+      expect((await makeSource(target, fixtures, { publicOnly: true }).source.info()).visibility).toBe("public");
+    }
+  });
+
+  it.each([
+    ["without a token", null],
+    ["with a token", TOKEN],
+  ])("publicOnly %s: a repository that is not public is the same as none, after one request", async (_name, token) => {
+    const refusals: Array<[string, (path: string, pull: boolean) => GitHubFixtureEntry]> = [
+      ["404", (path) => jsonEntry(path, { message: "Not Found" }, 404)],
+      ["private", (path, pull) => (pull ? pullOf({ private: true }) : jsonEntry(path, { private: true }))],
+      [
+        "internal",
+        (path, pull) => {
+          const internal = { private: true, visibility: "internal" };
+          return pull ? pullOf(internal) : jsonEntry(path, internal);
+        },
+      ],
+      ["no proof", (path, pull) => (pull ? pullOf(undefined) : jsonEntry(path, { default_branch: "main" }))],
+      ["403 behind single sign-on", (path) => jsonEntry(path, { message: "Resource protected" }, 403, SSO)],
+    ];
+    for (const target of [PR, BRANCH]) {
+      const isPull = target.kind === "github_pr";
+      const path = isPull ? PULL_PATH : BASE;
+      const seen = new Set<string>();
+      for (const [name, answer] of refusals) {
+        const { source, requests } = makeSource(target, fixture([answer(path, isPull), ...rest]), { publicOnly: true, token });
+        const error = await sourceError(source.info());
+        seen.add(JSON.stringify({ ...toErrorInfo(error), name: error.name, kind: error.kind, status: error.status }));
+        expect(requests, name).toEqual([`GET ${path}`]);
+      }
+      expect([...seen]).toHaveLength(1);
+      expect([...seen][0]).toContain('"code":"source_not_found"');
+    }
+  });
+
+  it("publicOnly reads nothing of a private repository, whatever is asked for first", async () => {
+    for (const [target, fixtures] of targets({ private: true })) {
+      const path = target.kind === "github_pr" ? PULL_PATH : BASE;
+      for (const method of ["listFiles", "changedFiles", "readFile"] as const) {
+        if (target.kind === "github_repo" && method === "changedFiles") continue; // null without a request
+        const { source, requests } = makeSource(target, fixtures, { publicOnly: true });
+        const call = method === "readFile" ? source.readFile("a.ts") : source[method]();
+        expect((await sourceError(call)).code).toBe("source_not_found");
+        expect(requests).toEqual([`GET ${path}`]);
+      }
+    }
+  });
+
+  it("publicOnly reads a public repository with the same requests as before", async () => {
+    for (const [target, fixtures] of targets({ private: false, visibility: "public" })) {
+      const reads = [false, true].map(async (publicOnly) => {
+        const { source, requests } = makeSource(target, fixtures, { publicOnly });
+        await source.info();
+        await source.changedFiles();
+        await source.readFile("a.ts");
+        return requests;
+      });
+      const [open, strict] = await Promise.all(reads);
+      expect(strict).toEqual(open);
+    }
+  });
+
+  it("publicOnly still tells a refused token and a rate limit from a missing repository", async () => {
+    const answers: Array<[number, Record<string, string>, string]> = [
+      [401, {}, "source_auth"],
+      [403, { "x-ratelimit-remaining": "0" }, "source_rate_limit"],
+      [403, { "retry-after": "60" }, "source_rate_limit"],
+      [429, {}, "source_rate_limit"],
+      [503, {}, "source_unavailable"],
+    ];
+    for (const [status, headers, code] of answers) {
+      const limited = fixture([jsonEntry(PULL_PATH, { message: "no" }, status, headers)]);
+      const { source } = makeSource(PR, limited, { publicOnly: true });
+      expect((await sourceError(source.info())).code).toBe(code);
+    }
+  });
+
+  it("a 403 says what it is without publicOnly, and once the repository is known to be public", async () => {
+    const forbidden = fixture([jsonEntry(PULL_PATH, { message: "Resource protected" }, 403, SSO)]);
+    expect((await sourceError(makeSource(PR, forbidden).source.info())).code).toBe("source_auth");
+
+    const noFiles = fixture([
+      pullOf({ private: false }),
+      jsonEntry(`${PULL_PATH}/files?page=1&per_page=100`, { message: "Forbidden" }, 403),
+    ]);
+    const { source } = makeSource(PR, noFiles, { publicOnly: true });
+    expect((await sourceError(source.changedFiles())).code).toBe("source_auth");
   });
 });
 

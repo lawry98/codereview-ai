@@ -7,6 +7,7 @@ import { BUDGET_EXCEEDED_MESSAGE, BudgetExceededError } from "../evals/budget";
 import { isTerminalEvent, RunEventSchema, type RunEvent, type RunEventOf } from "../events";
 import { createMockProvider, MOCK_MODEL, mockTextResponse, mockToolCallResponse } from "../llm/mock";
 import { MOCK_PROVER_DECLINE_REASON } from "../llm/mock-verify";
+import { costUsd, getModelPrice } from "../llm/pricing";
 import type { ChatRequest, ChatResponse, LLMProvider, TokenUsage, ToolCall } from "../llm/types";
 import type { Finding, FindingCategory } from "../review/schema";
 import { SANDBOX_PLAN_FORMAT, type SandboxPlan } from "../sandbox/protocol";
@@ -888,6 +889,106 @@ describe("runMultiAgentReview", () => {
       expect(source.calls).toEqual([]);
       expect(provider.requests).toHaveLength(0);
     }
+  });
+});
+
+describe("runMultiAgentReview: titles and cost", () => {
+  const MODEL = "claude-opus-5-5";
+  const USAGE: TokenUsage = { inputTokens: 1_000, outputTokens: 100 };
+
+  interface Models {
+    security?: string;
+    performance?: string;
+    verifier?: string;
+  }
+
+  /** Two specialists, one titled finding, one verifier call: every answer costs `USAGE` and names its model. */
+  function pricedProvider(models: Models = {}, model = MODEL): LLMProvider {
+    const provider = scriptedProvider({
+      id: "anthropic",
+      simulated: false,
+      agent: ({ specialist }) => {
+        const titled = call("report_finding", { ...SUM_FINDING, title: "sum subtracts." });
+        return mockToolCallResponse(specialist === "security" ? [titled, finish()] : [finish()], {
+          model: models[specialist as keyof Models] ?? MODEL,
+          usage: USAGE,
+        });
+      },
+      verifier: () => verdictResponse("kept", SCRIPTED_KEEP, { model: models.verifier ?? MODEL, usage: USAGE }),
+      prover: () =>
+        planResponse(
+          { testable: false, reason: SCRIPTED_DECLINE, testPath: null, testCode: null, edits: [] },
+          { usage: USAGE },
+        ),
+    });
+    return Object.assign(provider, { model });
+  }
+
+  const priced = (provider: LLMProvider, sandbox: SandboxProvider | null = null) =>
+    run({ provider, source: countingSource(SUM_FILES), specialists: ["security", "performance"], sandbox });
+
+  function expectedCost(usage: TokenUsage): number {
+    const price = getModelPrice("anthropic", MODEL);
+    if (price === null) throw new Error("no price for the model under test");
+    return costUsd(usage, price);
+  }
+
+  it("carries a title through merge and verification, and tells the verifier nothing about it", async () => {
+    const provider = pricedProvider() as ScriptedProvider;
+    const { outcome, events } = await priced(provider);
+    expectValidStream(events);
+    const titled = { ...SUM_FINDING, title: "sum subtracts", id: "f1" };
+    expect(ofType(events, "finding").map((event) => event.finding)).toEqual([titled]);
+    expect(outcome.result.findings).toEqual([titled]);
+    const [verifierRequest] = provider.requests.filter(isVerifierRequest);
+    expect(requestTexts(verifierRequest).join("\n")).not.toMatch(/"title"|sum subtracts(?! instead)/);
+  });
+
+  it("adds up what specialists, verifier and prover cost", async () => {
+    const verified = await priced(pricedProvider());
+    expect(doneEvent(verified.events).costUsd).toBeCloseTo(expectedCost({ inputTokens: 3_000, outputTokens: 300 }), 6);
+
+    const proven = await priced(pricedProvider(), fakeSandbox().provider);
+    expect(doneEvent(proven.events).costUsd).toBeCloseTo(expectedCost({ inputTokens: 4_000, outputTokens: 400 }), 6);
+  });
+
+  it.each([
+    ["one specialist answered with a model of another price", pricedProvider({ performance: "claude-sonnet-5-6" })],
+    ["one specialist answered with an unknown model", pricedProvider({ security: "unpriced-model" })],
+    ["the verifier answered with a model of another price", pricedProvider({ verifier: "claude-sonnet-5-6" })],
+  ])("leaves the cost out when %s", async (_name, provider) => {
+    expect(doneEvent((await priced(provider)).events)).not.toHaveProperty("costUsd");
+  });
+
+  it.each(["the verifier", "the prover"])("leaves the cost out when %s was asked and did not answer", async (who) => {
+    const answers = pricedProvider() as ScriptedProvider;
+    const isAsked = who === "the verifier" ? isVerifierRequest : isProverRequest;
+    let failed = 0;
+    const provider: LLMProvider = {
+      ...answers,
+      chat: async (request, options) => {
+        if (!isAsked(request)) return answers.chat(request, options);
+        failed += 1;
+        throw new ProviderError("overloaded");
+      },
+    };
+    const { events } = await priced(provider, fakeSandbox().provider);
+    expect(failed).toBeGreaterThan(0);
+    expect(doneEvent(events).usage.inputTokens).toBeGreaterThan(0);
+    expect(doneEvent(events)).not.toHaveProperty("costUsd");
+  });
+
+  it("counts the prover's model only when the prover was asked", async () => {
+    const without = await priced(pricedProvider({}, "unpriced-model"));
+    expect(doneEvent(without.events).costUsd).toBeGreaterThan(0);
+    const withProver = await priced(pricedProvider({}, "unpriced-model"), fakeSandbox().provider);
+    expect(doneEvent(withProver.events)).not.toHaveProperty("costUsd");
+  });
+
+  it("states no cost for a Mock run", async () => {
+    const { events } = await run({ provider: createMockProvider(), source: createDemoSource(SLUG) });
+    expect(ofType(events, "finding").every((event) => event.finding.title !== undefined)).toBe(true);
+    expect(doneEvent(events)).not.toHaveProperty("costUsd");
   });
 });
 

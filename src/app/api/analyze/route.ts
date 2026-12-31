@@ -67,11 +67,13 @@ export async function POST(request: NextRequest) {
       simulated: outcome.simulated,
       provider: outcome.provider,
       model: outcome.model,
+      usage: outcome.usage,
+      ...(outcome.costUsd === undefined ? {} : { costUsd: outcome.costUsd }),
       // A BYOK review is not capped, so it reports no remaining count.
       ...(access.byok ? {} : { rateLimit: { remaining: access.remaining, limit: config.rateLimitPerDay } }),
     };
     // Defence in depth, as for BYOK streams: should a provider ever echo the visitor's key, it is redacted.
-    const body = byok ? redactSecrets(response, [byok.apiKey]) : response;
+    const body = byok ? redactSecrets(response, [byok.apiKey], { cutSecrets: [byok.apiKey] }) : response;
     return Response.json(body, { status: 200, headers });
   } catch (error) {
     return withHeaders(mapError(error, usesByok), headers);

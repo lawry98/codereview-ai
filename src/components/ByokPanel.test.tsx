@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import ByokPanel from '@/components/ByokPanel';
-import { BYOK_INVALID_MESSAGE, type Byok } from '@/core/byok';
+import type { Byok } from '@/core/byok';
 
 // Test-only value in the shape of a key; never a real credential.
 const KEY = 'sk-ant-test-0123456789abcdefghijklmnop';
@@ -36,6 +36,9 @@ let consoleSpies: MockInstance[];
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
+  // jsdom has neither, and the menu of the provider calls both.
+  Element.prototype.hasPointerCapture = () => false;
+  Element.prototype.scrollIntoView = vi.fn();
   storageSetItem = vi.spyOn(Storage.prototype, 'setItem');
   consoleSpies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
     vi.spyOn(console, method).mockImplementation(() => {}),
@@ -74,15 +77,17 @@ describe('ByokPanel', () => {
     expect(input).toHaveAttribute('spellcheck', 'false');
     expect(input).not.toHaveAttribute('name');
     expect(input.closest('form')).toBeNull();
-    expect(screen.getByLabelText('Provider')).toHaveValue('anthropic');
-    expect(screen.getByRole('option', { name: 'Anthropic' })).toBeInTheDocument();
+    const provider = screen.getByRole('combobox', { name: 'Provider' });
+    expect(provider).toHaveTextContent('Anthropic');
+    await user.click(provider);
+    expect(screen.getByRole('option', { name: 'Anthropic' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('option', { name: 'OpenAI' })).toBeInTheDocument();
   });
 
   it.each([
     ['an empty key', '', 'Enter your API key.'],
-    ['a key shorter than 20 characters', 'sk-ant-short', 'API key must be at least 20 characters'],
-    ['a key with whitespace inside', 'sk-ant-test 0123456789abcdef', 'API key must be printable ASCII without spaces'],
+    ['a key shorter than 20 characters', 'sk-ant-short', 'An API key has at least 20 characters.'],
+    ['a key with whitespace inside', 'sk-ant-test 0123456789abcdef', 'An API key has only plain letters, digits and signs, without spaces.'],
   ])('rejects %s with an inline error that never echoes the key', async (_label, typed, reason) => {
     const user = userEvent.setup();
     const onChange = vi.fn();
@@ -93,13 +98,15 @@ describe('ByokPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Use key' }));
 
     const alert = screen.getByRole('alert');
-    expect(alert).toHaveTextContent(reason);
+    // One sentence, and only that.
+    expect(alert.textContent).toBe(reason);
     if (typed) {
-      expect(alert).toHaveTextContent(BYOK_INVALID_MESSAGE);
       expect(alert.textContent).not.toContain(typed);
       expect(alert.textContent).not.toContain(typed.trim().slice(0, 10));
     }
     expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveFocus();
+    expect(input).toHaveAccessibleDescription(expect.stringContaining(reason));
     expect(onChange).not.toHaveBeenCalled();
 
     // Editing the key clears the message.
@@ -120,8 +127,10 @@ describe('ByokPanel', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenCalledWith({ provider: 'anthropic', apiKey: KEY });
     expect(screen.getByRole('status')).toHaveTextContent(
-      "Using your Anthropic key: kept in this tab's memory only, sent with each review, never stored or shared.",
+      "Using your Anthropic key. It is kept only while this page is open and is never saved.",
     );
+    // The field and its button are gone, so focus moves to what replaced them, and back again.
+    expect(screen.getByRole('button', { name: 'Forget key' })).toHaveFocus();
 
     // The key is gone from the DOM: no input holds it and no text or attribute renders it.
     expect(screen.queryByLabelText('API key')).not.toBeInTheDocument();
@@ -134,11 +143,12 @@ describe('ByokPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Forget key' }));
     expect(onChange).toHaveBeenLastCalledWith(null);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Use your own API key' })).toBeInTheDocument();
+    const toggle = screen.getByRole('button', { name: 'Use your own API key' });
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
 
     // A fresh form starts empty: the forgotten key is not restored anywhere.
-    const again = screen.queryByLabelText('API key') as HTMLInputElement | null;
-    expect(again?.value ?? '').toBe('');
+    expect((await expand(user)).value).toBe('');
     expect(document.body.innerHTML).not.toContain(KEY);
     expectKeyNowhere(KEY);
   });
@@ -149,14 +159,41 @@ describe('ByokPanel', () => {
     render(<Harness onChange={onChange} />);
     const input = await expand(user);
 
-    await user.selectOptions(screen.getByLabelText('Provider'), 'openai');
+    await user.click(screen.getByRole('combobox', { name: 'Provider' }));
+    await user.click(screen.getByRole('option', { name: 'OpenAI' }));
     expect(input).toHaveAttribute('placeholder', 'sk-…');
     await user.type(input, `${OPENAI_KEY}{Enter}`);
 
     expect(onChange).toHaveBeenCalledWith({ provider: 'openai', apiKey: OPENAI_KEY });
-    expect(screen.getByRole('status')).toHaveTextContent('Using your OpenAI key:');
+    expect(screen.getByRole('status')).toHaveTextContent('Using your OpenAI key.');
     expect(document.body.innerHTML).not.toContain(OPENAI_KEY);
     expectKeyNowhere(OPENAI_KEY);
+  });
+
+  it('opens at its key field each time a review needs a key, and leaves the focus alone otherwise', async () => {
+    const user = userEvent.setup();
+    const panel = (openRequest: object | null) => (
+      <>
+        <button type="button">Elsewhere</button>
+        <ByokPanel value={null} onChange={() => {}} openRequest={openRequest} />
+      </>
+    );
+    const { rerender } = render(panel(null));
+    await user.click(screen.getByRole('button', { name: 'Elsewhere' }));
+    expect(screen.queryByLabelText('API key')).not.toBeInTheDocument();
+
+    const first = {};
+    rerender(panel(first));
+    expect(screen.getByLabelText('API key')).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Elsewhere' }));
+    rerender(panel(first));
+    expect(screen.getByRole('button', { name: 'Elsewhere' })).toHaveFocus();
+
+    // Closed by hand, and asked for again.
+    await user.click(screen.getByRole('button', { name: 'Use your own API key' }));
+    expect(screen.queryByLabelText('API key')).not.toBeInTheDocument();
+    rerender(panel({}));
+    expect(screen.getByLabelText('API key')).toHaveFocus();
   });
 
   it('drops an unapplied draft when collapsed', async () => {
@@ -178,7 +215,7 @@ describe('ByokPanel', () => {
 
   it('renders an applied value from the parent without exposing it', () => {
     render(<ByokPanel value={{ provider: 'openai', apiKey: OPENAI_KEY }} onChange={() => {}} />);
-    expect(screen.getByRole('status')).toHaveTextContent('Using your OpenAI key:');
+    expect(screen.getByRole('status')).toHaveTextContent('Using your OpenAI key.');
     expect(screen.queryByLabelText('API key')).not.toBeInTheDocument();
     expect(document.body.innerHTML).not.toContain(OPENAI_KEY);
   });
